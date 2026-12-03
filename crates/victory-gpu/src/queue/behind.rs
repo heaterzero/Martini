@@ -303,7 +303,9 @@ impl<W: Work> Lane<W> {
     /// What the line stands at when nothing in it is free to run: lists
     /// still being translated if a queue's first entry is such (nothing goes
     /// before they are, [`Lane::step`]), else the wait the oldest first entry
-    /// of a queue stands at, if one does.
+    /// of a queue stands at, if one does. Of more than 16 queues, those
+    /// seen after the 16th are not looked at: their entries could not be
+    /// told from the first of their queue's.
     fn standing(state: &State<W>) -> Standing {
         let mut queues = [0usize; 16];
         let mut known = 0;
@@ -312,10 +314,11 @@ impl<W: Work> Lane<W> {
             if queues[..known].contains(&e.queue) {
                 continue;
             }
-            if known < queues.len() {
-                queues[known] = e.queue;
-                known += 1;
-            }
+            let Some(place) = queues.get_mut(known) else {
+                break;
+            };
+            *place = e.queue;
+            known += 1;
             match e.what.standing() {
                 Standing::Lists => return Standing::Lists,
                 Standing::Nothing => {}
@@ -1305,5 +1308,54 @@ mod tests {
         while log.lock().unwrap().len() < 6 {
             std::thread::yield_now();
         }
+    }
+
+    /// An entry that only says what it stands at.
+    struct At(Standing);
+
+    impl Work for At {
+        type Ask = ();
+        fn ask(&self) -> Option<()> {
+            None
+        }
+        fn met(_: &()) -> bool {
+            true
+        }
+        fn shows(&self) -> bool {
+            false
+        }
+        fn runs(&self) -> bool {
+            false
+        }
+        fn go(self, _: bool) {}
+        fn standing(&self) -> Standing {
+            self.0
+        }
+    }
+
+    /// What the line stands at is read from the first entry of each queue
+    /// only: lists first, else the oldest wait; of more than 16 queues, no
+    /// entry of those after the 16th is taken for a first one.
+    #[test]
+    fn the_line_stands_at_what_the_first_entry_of_a_queue_stands_at() {
+        let line = |entries: &[(usize, Standing)]| {
+            let lane = Lane::new();
+            let mut state = lane.lock();
+            for &(queue, at) in entries {
+                Lane::put(&mut state, queue, At(at), 0);
+            }
+            Lane::standing(&state)
+        };
+        use Standing::{FenceWait, Lists, MemoryValue, Nothing};
+        assert_eq!(line(&[]), Nothing);
+        assert_eq!(line(&[(1, Nothing), (1, Lists), (2, MemoryValue), (3, FenceWait)]), MemoryValue);
+        assert_eq!(line(&[(1, FenceWait), (2, Lists)]), Lists);
+        // 16 queues with nothing at their first entries, then a 17th whose
+        // second entry holds lists: it may not be taken for a first one.
+        let mut many: Vec<(usize, Standing)> = (1..=16).map(|q| (q, Nothing)).collect();
+        many.extend([(17, Nothing), (17, Lists), (18, FenceWait), (16, Lists)]);
+        assert_eq!(line(&many), Nothing);
+        many[15].1 = FenceWait;
+        assert_eq!(line(&many), FenceWait);
     }
 }

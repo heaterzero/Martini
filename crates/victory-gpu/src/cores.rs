@@ -184,7 +184,8 @@ pub fn core_plan() -> Option<CorePlan> {
             logical = plan.logical,
             storage_workers = plan.storage_workers,
             pipeline_workers = plan.pipeline_workers,
-            "threads of ours by the processor's cores (VICTORY_CORE_PLAN=1; 0: by its logical processors, as before;              VICTORY_DSTORAGE_WORKERS and VICTORY_PIPELINE_WORKERS still win)"
+            "threads of ours by the processor's cores (VICTORY_CORE_PLAN=1; 0: by its logical processors, as before; \
+             VICTORY_DSTORAGE_WORKERS and VICTORY_PIPELINE_WORKERS still win)"
         );
         Some(plan)
     })

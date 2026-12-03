@@ -202,10 +202,8 @@ def scan(lines):
             log.dropped.append((when, int(d[1]), message))
             log.new += 1
             continue
-        if STARTED.search(message):
-            log.pools.append((when, target, message))
-            log.new += 1
-            continue
+        # The per-window and watchdog lines first: one may well name a switch such as VICTORY_CORE_PLAN,
+        # and it is still a mark (its hard faults counted), not a pool line.
         if target.startswith(NEW_TARGETS) or 'presents per window:' in message:
             log.marks.append((when, target, message))
             log.new += 1
@@ -217,6 +215,10 @@ def scan(lines):
                         w['presents'] = (int(pm[1]), int(pm[2]))
                     if mm and w['meter'] is None:
                         w['meter'] = (float(mm[1]), float(mm[2]))
+            continue
+        if STARTED.search(message):
+            log.pools.append((when, target, message))
+            log.new += 1
             continue
         if level == 'INFO' and POOLS.search(message):
             log.pools.append((when, target, message))

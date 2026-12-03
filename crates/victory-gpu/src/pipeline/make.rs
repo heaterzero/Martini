@@ -453,9 +453,16 @@ fn slow_limit() -> usize {
         if std::env::var_os("VICTORY_PIPELINE_SLOW").is_some_and(|v| v == "0") {
             usize::MAX
         } else {
-            (worker_count(None, std::thread::available_parallelism().map_or(2, |n| n.get())) / 4).max(1)
+            slow_limit_of(asked_workers(), std::thread::available_parallelism().map_or(2, |n| n.get()))
         }
     })
+}
+
+/// A quarter of the workers [`workers`] starts when `asked` is given (by the
+/// switch or the core plan); else of [`worker_count`] by the processors alone,
+/// as before.
+fn slow_limit_of(asked: Option<usize>, processors: usize) -> usize {
+    (worker_count(asked, processors) / 4).max(1)
 }
 
 struct Queue {
@@ -581,15 +588,23 @@ fn worker_count_for(asked: Option<usize>, processors: usize, limited_ram: bool) 
     }
 }
 
+/// The workers asked for: `VICTORY_PIPELINE_WORKERS` (read once) wins; else
+/// the core plan's (`VICTORY_CORE_PLAN=1`); else none (by the processors).
+fn asked_workers() -> Option<usize> {
+    static ASKED: OnceLock<Option<usize>> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = std::env::var("VICTORY_PIPELINE_WORKERS").ok().and_then(|v| v.trim().parse().ok());
+        asked.or_else(|| crate::cores::core_plan().map(|plan| plan.pipeline_workers))
+    })
+}
+
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
     *RUNNING.get_or_init(|| {
         let mut running = false;
-        let asked = std::env::var("VICTORY_PIPELINE_WORKERS").ok().and_then(|v| v.trim().parse().ok());
         let workers = worker_count_for(
-            // A count asked for wins; else the core plan's (`VICTORY_CORE_PLAN=1`).
-            asked.or_else(|| crate::cores::core_plan().map(|plan| plan.pipeline_workers)),
+            asked_workers(),
             std::thread::available_parallelism().map_or(2, |n| n.get()),
             crate::residency::limited_host_ram(),
         );
@@ -668,6 +683,20 @@ mod tests {
         assert_eq!(worker_count_for(None, 16, true), 8);
         assert_eq!(worker_count_for(None, 24, true), 8);
         assert_eq!(worker_count_for(Some(12), 8, true), 12);
+    }
+
+    /// A quarter of the workers started may be in slow pipelines: of those
+    /// asked for (the switch, the core plan) when given, else as before.
+    #[test]
+    fn the_slow_limit_follows_the_workers_asked_for() {
+        assert_eq!(slow_limit_of(None, 16), 2);
+        assert_eq!(slow_limit_of(None, 24), 4);
+        assert_eq!(slow_limit_of(None, 2), 1);
+        // The core plan on 8 cores: 4 workers, one of them in slow ones.
+        assert_eq!(slow_limit_of(Some(4), 16), 1);
+        assert_eq!(slow_limit_of(Some(1), 16), 1);
+        assert_eq!(slow_limit_of(Some(20), 16), 5);
+        assert_eq!(slow_limit_of(Some(64), 4), 16);
     }
 
     /// A first use queues the pipeline and, within the budget, gets the

@@ -228,7 +228,8 @@ impl Pool {
     }
 
     /// A pool of `threads` counting the caller's (`switch` names their count):
-    /// said once its helpers are started.
+    /// said once its helpers are started, as the helpers started beside the
+    /// caller and the count with the caller.
     fn new(name: &'static str, switch: &'static str, threads: usize) -> &'static Pool {
         let pool: &'static Pool = Box::leak(Box::new(Pool {
             state: Mutex::new(State { work: None, next: 0, count: 0, running: 0, panicked: false }),
@@ -250,7 +251,7 @@ impl Pool {
             });
             started += usize::from(spawned.is_ok());
         }
-        tracing::info!("{name} threads started: {started} ({switch})");
+        tracing::info!("{name} threads started: {started} beside the caller ({switch}={threads})");
         pool
     }
 
