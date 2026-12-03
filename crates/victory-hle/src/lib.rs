@@ -20,6 +20,9 @@ pub use victory_gpu::frames_begun;
 pub mod modules;
 mod registry;
 pub mod runtime;
+pub mod storage_stats;
+
+pub use storage_stats::{StorageWindow, storage_depth, storage_oldest_us, storage_window};
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
