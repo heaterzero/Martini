@@ -17,7 +17,7 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
   - The longest, 6.7 s, came during loading (t=121 s).
   - Apart from that, the freezes cluster in time: almost none before t=1620 s, then heavy from 1620 to 2520 s and from 2880 to 3240 s (t counts from the first window).
 - **Freezes A and B** (23:53:50, longest frame 3,134 ms; 00:06:18, 2,000 ms). The card had nothing of ours queued for 1,549 and 971 ms per frame. Only 12.1 and 13.7 ms of that fell while the submitting thread was working, and it stood waiting for the card 1.7 and 0.0 ms. Our thread that prepares submissions worked 27-32 ms a frame. Title threads waited 0 ms for room in our line and 7.5-9 ms at presents. No pipelines were being made.
-- **What the card's clock does and does not say.** The line's remainder, "the rest while the title had not submitted", is attribution **by elimination**: card-idle time minus the time the submitting thread worked. With the asynchronous line on (`VICTORY_THIN=1`, as in this run), that remainder also includes time our line stood at a fence wait the title had queued, and time it held lists still being translated. The log therefore shows only that the stall was not in our submission path. It does not show what the title's threads were doing: running, waiting for a processor, paging, waiting for their own GPU work, polling DirectStorage, or blocked on one of our locks. Nothing in 0.10.6.1 measured that.
+- **What the card's clock does and does not say.** The line's remainder, "the rest while the title had not submitted", is attribution **by elimination**: card-idle time minus the time the submitting thread worked. With the asynchronous line on (`VICTORY_THIN=1`, as in this run), that remainder also includes time our line stood at a fence wait the title had queued, time it held lists still being translated, and time its thread spent on work of its own outside the submitting thread's work: presenting (DXGI's `Present` and the frame meter's lines), signals, and waiting for the submission lock. The log therefore shows only that the stall was not in our submission path. It does not show what the title's threads were doing: running, waiting for a processor, paging, waiting for their own GPU work, polling DirectStorage, or blocked on one of our locks. Nothing in 0.10.6.1 measured that.
 - **Memory.**
   - Private bytes stayed at 26-29 GiB on a 31.7 GiB PC.
   - The soft private target turned on 288 s into the run and stayed on: `private_pressure=true` in 2,373 of 2,631 memory inventory lines. Private bytes never came back under the target. Most of that memory is likely the title's own.
@@ -53,12 +53,13 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
   - the title's presents against the presents really shown;
   - the submitting thread's phase, what our line stands at, when the card went idle;
   - pipelines being made and the oldest residency call in progress.
-- **The card's clock split.** The remainder of the card-idle time is now measured. The line gains clauses before "the rest":
+- **The card's clock split.** With the asynchronous line on, the remainder of the card-idle time is now measured, apart from the short gap described below. The line gains clauses before "the rest":
   - how long our line stood at a wait the title queued;
   - how long it held lists still being translated;
-  - the rest in ms.
+  - how long it ran a present or other work of ours: a present, a signal, a submission while the submitting thread was not working, or the wait for the submission lock;
+  - the rest in ms: the time our line held nothing to run. This includes the moment between the title's call and our line's thread taking it up, usually microseconds. It is longer only if that thread is waiting for a processor, and a stall report then shows our threads ready but not running.
 
-  The old numbers are unchanged, so old parsers keep working.
+  With the asynchronous line off, the title's own thread presents, and that time stays in the rest. The old numbers are unchanged, so old parsers keep working. `stall_report.py` marks with `*` a rest that does not have the third clause (0.10.6.1, or an earlier build of this release) as found by elimination.
 - **New per-window and start-up lines.**
   - Per window (`victory_gpu::host::stall`): "presents per window: the title N, shown M; the frame meter took T ms (longest L)".
   - One line when each lazily started pool starts, in one of two forms:
@@ -80,7 +81,7 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
   - Lines go into a queue of `VICTORY_LOG_QUEUE` lines, written to stderr by the `victory-log` thread.
   - When the queue is full, an INFO line is dropped and counted. A WARN or ERROR line waits up to 250 ms for room before it is dropped.
   - After drops the writer says so: "log: N lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=..)".
-  - The queue is flushed before every exit path: the title's exit and TerminateProcess, a GPU failure, the end of the game, and the crash report (best effort). Colours only go to a terminal.
+  - The queue is flushed before every exit path: the title's `exit`, `ExitProcess`, `_exit`, `_Exit`, `quick_exit` and `TerminateProcess` (also through a handle to its own process opened for terminating only), a GPU failure, the end of the game, and the crash report (best effort). Colours only go to a terminal.
 - **Launcher.**
   - It identifies as 0.10.6.2 and writes `launcher-0.10.6.2.ini`, migrating from 0.10.6.1 first.
   - It validates the new switches (see the table). All eight are on the list of switches that do not change the shader translation.
@@ -120,14 +121,14 @@ A report holds, line by line:
    - its top 3 code places ("code"), as module plus offset of the function, as shares of the instruction pointers read. Title images are named as their `victory-image-*.dll`. An address outside every known module is shown as it is.
    - "called from" (top 2), for samples whose instruction pointer was outside the title images and our exe (ntdll, kernelbase, ucrtbase, d3d12, the driver ...). The watchdog looks through the 64 stack words for words that point into a title image or our exe, in a function with unwind data. It keeps the first two distinct functions, nearest first, and prints them as "A < B": A, called from B. Two, because the nearest is often a wrapper that every such wait goes through, such as std's lock or condition variable in our exe.
    - A thread never sampled says "not in the samples"; one whose instruction pointer could not be read says "code not read".
-4. "stall: at the start the submitting thread ...": our submission state when the stall was seen (the submitting thread's phase, what our line held and stood at, whether the title stood at a present or in DXGI's `Present`, how long the card had been idle, a MakeResident in progress), the longest of each seen during the stall, the most DirectStorage requests waiting and running and the age of the oldest, the most pipelines being made, and the submissions begun and finished.
+4. "stall: at the start the submitting thread ...": our submission state when the stall was seen (the submitting thread's phase, what our line held and stood at: a fence wait, a memory value, lists being translated, or "work of its own" while its thread ran an entry such as a present; whether the title stood at a present or in DXGI's `Present`, how long the card had been idle, a MakeResident in progress), the longest of each seen during the stall, the most DirectStorage requests waiting and running and the age of the oldest, the most pipelines being made, and the submissions begun and finished. It ends with our activity labels on threads that have no role, if any had one: "threads without a role in our calls: StorageLaneFull (at most 1 at once, the longest 2900 ms)". A streaming thread waiting for room in a DirectStorage queue, or a thread mapping memory, shows there.
 
 **Thread classes**, as the report names them. The `this second:` line gives CPU ms for "the title", "ours", and "driver and system" (the last four together).
 
 | Class | Which threads |
 |---|---|
-| the title | start address in a `victory-image-*.dll` or in ucrtbase, the thread `title-main`, or a thread in a title role (unless its name says it is ours). Roles are read at every snapshot, so a thread counts in the same class in the `this second:` line and in a report. |
-| ours | named `victory-*`, `dstorage *`, `mapping *`, `hid-pad`, or a Rust thread starting in our exe; grouped by name without trailing digits |
+| the title | start address in a `victory-image-*.dll` or in ucrtbase, the thread `title-main`, the threads `title-xasync` that run the title's XTaskQueue and XAsync callbacks, or a thread in a title role (unless its name says it is ours). Roles are read at every snapshot, so a thread counts in the same class in the `this second:` line and in a report. |
+| ours | named `victory-*`, `dstorage *`, `mapping *`, `hid-pad`, or a Rust thread starting in our exe; grouped by name without trailing digits. The "unnamed" group is our helper threads without a name; a few of them also run a title callback now and then (the input poller, the suspend notice) |
 | driver | start in a module under DriverStore or named nv*, amd*, igd* |
 | d3d | start in d3d12*, dxgi*, D3D12Core |
 | thread pool | start in ntdll (Windows' own worker threads) |
@@ -140,8 +141,8 @@ A report holds, line by line:
 | running | Running |
 | ready | Ready, Standby, DeferredReady: it could run but has no processor |
 | paging | FreePage, PageIn, WrFreePage, WrPageIn, WrVirtualMemory, WrPageOut, or the Transition state: waiting for memory or for a page from disk |
-| waiting on objects | Executive, UserRequest, WrUserRequest, WrQueue, WrLpc*: events, fences, semaphores, I/O |
-| sleeping | DelayExecution, WrDelayExecution: `Sleep` |
+| waiting on objects | Executive, UserRequest, WrUserRequest, WrQueue, WrLpc*: events, fences, semaphores, I/O. Also our own sleeps: Rust's `std::thread::sleep` waits on a high-resolution timer, which is `UserRequest` (the frame wait, and the polls in our threads) |
+| sleeping | DelayExecution, WrDelayExecution: kernel32's `Sleep`, as the title calls it (its DirectStorage `Sleep(1)` loop, say); our own sleeps are in "waiting on objects" |
 | locks | WrAlertByThreadId, WrKeyedEvent, WrPushLock, WrResource, WrMutex, WrFastMutex, WrGuardedMutex: SRW locks, critical sections, condition variables and Rust's own locks |
 | other | any other wait |
 
@@ -152,7 +153,7 @@ Activity labels are what our code says a title-facing thread was doing when samp
 | `ExecuteLists` | in the title's ExecuteCommandLists |
 | `Present` | in the title's present |
 | `PresentWait` | waiting at its present for the present before it to be sent (`VICTORY_SUBMIT_FRAMES`) |
-| `FrameWait` | in the title's frame wait (the frame clock's sleep) |
+| `FrameWait` | in the title's frame wait (the frame clock's sleep, a wait on a timer: "waiting on objects" with `UserRequest`, "called from" our exe, not "sleeping") |
 | `PipelineWait` | waiting for a pipeline being made, within `VICTORY_PIPELINE_WAIT_MS` or `VICTORY_SCREEN_WAIT_MS` |
 | `BakeWait` | waiting, at a bake's pipeline, for its lists to be translated |
 | `StorageLaneFull` | waiting for room in a full DirectStorage queue |
@@ -167,9 +168,9 @@ A thread with no label ("no label") was in the title's own code or in a part of 
 - **Title threads paging**, with hard faults in the `this second:` lines written during the stall: the title's memory was paged out and read back from disk. This points at memory: budgets, trimming and residency, the work planned for 0.10.6.3. Compare with the working set and available memory in `stall_report.py`'s table.
 - **Title threads ready but not running**, while our classes ran: the processors were taken, often by threads of ours. This is what the worker plan is for: run the `VICTORY_CORE_PLAN` A/B below.
 - **Title threads in locks, "called from" our exe** (`victory-combined.exe`): they waited on one of our locks or condition variables. That is our contention. The first function of the chain is often std's own lock or condition-variable code; the second ("A < B") names the place in ours that locked. Note that our idle pool threads also wait in locks while there is nothing to do, so a lock share in the "ours" class alone means nothing.
-- **Title threads sleeping** (`DelayExecution`) **with DirectStorage requests waiting and an old oldest request**, or waiting with `StorageLaneFull`: the title waited for DirectStorage. It polls its requests from its own `Sleep(1)` loop, so such a thread shows as sleeping with no label. Look at the DirectStorage numbers (queue wait, latency p99, depth) and at the worker plan.
-- **`MapMemory`** on a role thread, in locks or waiting on objects: that thread was mapping the title's memory, and each mapping call may wait for the process's address-space lock behind other mappings.
-- **Title threads waiting on objects, "called from" the title image**, or our line standing at a fence wait: the title waited on its own work, such as a GPU fence or its own threads. This is title-side work; the card's clock split shows how much of the idle card it explains.
+- **Title threads sleeping** (`DelayExecution`) **with DirectStorage requests waiting and an old oldest request**, or `StorageLaneFull` on a role thread or among the threads without a role at the end of the host line: the title waited for DirectStorage. It polls its requests from its own `Sleep(1)` loop, so such a thread shows as sleeping with no label. Look at the DirectStorage numbers (queue wait, latency p99, depth) and at the worker plan.
+- **`MapMemory`**, on a role thread (in locks or waiting on objects) or among the threads without a role: that thread was mapping the title's memory, and each mapping call may wait for the process's address-space lock behind other mappings.
+- **Title threads waiting on objects, "called from" the title image**, or our line standing at a fence wait: the title waited on its own work, such as a GPU fence or its own threads, **only if the host line shows nothing of ours pending**: our line held 0, or held only what stands at a fence wait; no submitting-thread phase; no MakeResident; and no "work of its own" or lists being translated. The title's GPU fences are events that we set when our translated lists have run, so with our line holding work, lists still being translated, a submission under way or a MakeResident in progress, the same pattern means that the title waited for our GPU path. A thread in `FrameWait` is in our frame clock, not in title work. When the pattern does point at the title, the card's clock split shows how much of the idle card it explains.
 - **`PresentWait`**, or the title standing in a present while our line has work: the title waited for us. The submitting thread's phase in the report says where.
 - **Standing in DXGI's `Present`**: the driver or Windows' compositor held the present.
 - **`PipelineWait` or `BakeWait`**: a pipeline being made or a list being translated held the title (pipelines being made is in the report).

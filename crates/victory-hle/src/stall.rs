@@ -31,7 +31,9 @@
 //!   every `VICTORY_STALL_SAMPLE_MS`: the state of every thread by class, and
 //!   for the title's threads with a role (they present, submit lists, wait for
 //!   frames) their state, wait reason, our activity label and, unless
-//!   `VICTORY_STALL_IP=0`, the instruction pointer and 64 words of the stack.
+//!   `VICTORY_STALL_IP=0`, the instruction pointer and 64 words of the stack;
+//!   for other threads, our activity labels (a wait for room in DirectStorage,
+//!   a mapping).
 //! - When the title presents again, a stall of `VICTORY_STALL_REPORT_MS` or
 //!   more gets a report of at most 8 lines beginning "stall:"
 //!   (`VICTORY_STALL_REPORTS` a minute for stalls under 1 s; stalls of 1 s or
@@ -310,7 +312,8 @@ fn bucket(state: u32, wait_reason: u32) -> Bucket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     /// The title's: it starts in a title image (`victory-image-*.dll`) or in
-    /// ucrtbase, is `title-main`, or has a role (presents, submits lists,
+    /// ucrtbase, is `title-main` or a thread that runs the title's XAsync
+    /// callbacks (`title-xasync`), or has a role (presents, submits lists,
     /// waits for frames).
     Title,
     /// Ours: named `victory-*`, `dstorage N`, `mapping N`, `hid-pad`, or a
@@ -398,7 +401,9 @@ fn class_of(name: &str, start: Option<ModuleKind>) -> Class {
     if named_ours(name) {
         return Class::Ours;
     }
-    if name == "title-main" {
+    // Rust threads that run the title: its main thread, and those that run
+    // its XTaskQueue callbacks.
+    if name == "title-main" || name == crate::modules::xasync::TITLE_THREAD {
         return Class::Title;
     }
     match start {
@@ -1372,6 +1377,10 @@ struct Stall {
     storage_oldest_us: u64,
     /// The most pipelines being made.
     pipelines: u64,
+    /// Per activity label, of threads without a role (a title thread that
+    /// streams or maps memory, say): the most at one sample, and the longest
+    /// one had its label (µs).
+    others: [(u32, u64); LABELS],
 }
 
 impl Stall {
@@ -1402,6 +1411,7 @@ impl Stall {
         storage_running: 0,
         storage_oldest_us: 0,
         pipelines: 0,
+        others: [(0, 0); LABELS],
     };
 
     const EMPTY_CONTEXT: HostContext = HostContext {
@@ -1443,6 +1453,26 @@ impl Stall {
         self.role_count += 1;
         self.roles[count] = RoleTally { tid, ..RoleTally::EMPTY };
         Some(&mut self.roles[count])
+    }
+
+    /// Notes the labels of threads that are not among `roles` at a sample at
+    /// `now` (`slots`: [`activity::read`]). A thread of the title that waits
+    /// for room in a DirectStorage queue or maps memory has no role, and the
+    /// frame may wait for it all the same.
+    fn note_others(&mut self, slots: &[Slot], roles: &[(u32, Role)], now: u64) {
+        let mut threads = [0u32; LABELS];
+        for slot in slots {
+            let label = usize::from(slot.activity).min(LABELS - 1);
+            if label == Activity::None as usize || roles.iter().any(|r| r.0 == slot.tid) {
+                continue;
+            }
+            threads[label] += 1;
+            let longest = &mut self.others[label].1;
+            *longest = (*longest).max(age_us(slot.since_us, now));
+        }
+        for (other, n) in self.others.iter_mut().zip(threads) {
+            other.0 = other.0.max(n);
+        }
     }
 
     /// Notes the host side at a sample at `now`.
@@ -1726,6 +1756,18 @@ fn host_line(stall: &Stall) -> String {
         stall.last.submissions_started,
         stall.last.submissions_finished
     );
+    let others: Vec<String> = stall
+        .others
+        .iter()
+        .enumerate()
+        .filter(|(_, other)| other.0 > 0)
+        .map(|(label, &(most, us))| {
+            format!("{} (at most {most} at once, the longest {} ms)", label_named(label), ms_of(us))
+        })
+        .collect();
+    if !others.is_empty() {
+        let _ = write!(line, "; threads without a role in our calls: {}", others.join(", "));
+    }
     line
 }
 
@@ -2190,6 +2232,7 @@ impl Watch {
             }
             let host = victory_gpu::host_context();
             stall.note_host(&host, now);
+            stall.note_others(labels, roles, now);
             let (waiting, running) = storage_depth();
             stall.storage_waiting = stall.storage_waiting.max(waiting);
             stall.storage_running = stall.storage_running.max(running);

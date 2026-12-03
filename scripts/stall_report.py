@@ -28,13 +28,15 @@ WINDOW = re.compile(r'frame times: (\d+) frames, median ([\d.]+) ms, p95 ([\d.]+
                     r'longest ([\d.]+); (\d+) over 50 ms, (\d+) over 100 ms')
 # The card's clock line. 0.10.6.1: "... queued I ms (...), B ms of that while the submitting thread
 # was working (...), the rest while the title had not submitted; ...". 0.10.6.2 inserts the time the
-# line stood at a title wait and held lists still being translated, and gives the rest in ms.
+# line stood at a title wait, held lists still being translated and ran a present or other work of
+# ours, and gives the rest in ms.
 CLOCK = {
     'idle': re.compile(r'nothing of ours queued ([\d.]+) ms'),
     'busy': re.compile(r'card about ([\d.]+)% busy'),
     'behind': re.compile(r'([\d.]+) ms of that while the submitting thread was working'),
     'wait': re.compile(r'([\d.]+) ms while our line stood at a wait'),
     'lists': re.compile(r'([\d.]+) ms while it held lists still being translated'),
+    'ran': re.compile(r'([\d.]+) ms while it ran a present or other work of ours'),
     'rest': re.compile(r'the rest \(([\d.]+) ms\)'),
     'stood': re.compile(r'stood waiting for the card ([\d.]+) ms'),
 }
@@ -95,17 +97,20 @@ def frame_window(message):
 
 
 def card_clock(message):
-    """The card's clock split in ms. 'measured' is False for the 0.10.6.1 wording, whose rest is idle
-    minus the submitting thread's work: by elimination, so with the async line it also covers time the
-    line stood at a title fence wait or held lists still being translated."""
+    """The card's clock split in ms. 'measured' is True only for the 0.10.6.2 wording with the time the
+    line ran work of ours. The 0.10.6.1 wording's rest is idle minus the submitting thread's work: by
+    elimination, so with the async line it also covers time the line stood at a title fence wait, held
+    lists still being translated, or ran a present or other work of ours. A wording with the wait and
+    the lists but not the line's own work (a 0.10.6.2 build before that was measured) still leaves that
+    work in the rest."""
     out = {}
     for key, pattern in CLOCK.items():
         m = pattern.search(message)
         if m:
             out[key] = float(m[1])
-    out['measured'] = 'wait' in out or 'lists' in out or 'rest' in out
+    out['measured'] = 'ran' in out
     if 'rest' not in out and 'idle' in out:
-        out['rest'] = max(0.0, out['idle'] - out.get('behind', 0.0) - out.get('wait', 0.0) - out.get('lists', 0.0))
+        out['rest'] = max(0.0, out['idle'] - sum(out.get(k, 0.0) for k in ('behind', 'wait', 'lists', 'ran')))
     return out
 
 
@@ -330,8 +335,8 @@ def render(log, threshold_ms=500.0, bucket_s=180.0, limit=40, all_window_lines=F
     say(f'== windows with a frame of {threshold_ms:g} ms or more: {len(over)}'
         + (f', the {len(shown)} longest shown in time order (--limit 0: all)' if len(shown) < len(over) else '') + ' ==')
     if shown:
-        say('window closed   t (s)  frames  median     p99   longest  >100ms | card idle  behind    wait   lists    rest'
-            '  busy% | title/shown presents')
+        say('window closed   t (s)  frames  median     p99   longest  >100ms | card idle  behind    wait   lists     ran'
+            '    rest  busy% | title/shown presents')
         elision = False
         for w in shown:
             c = w['clock'] or {}
@@ -340,11 +345,12 @@ def render(log, threshold_ms=500.0, bucket_s=180.0, limit=40, all_window_lines=F
             presents = f'{w["presents"][0]}/{w["presents"][1]}' if w['presents'] else '-'
             say(f'{clock_of(w["when"])}  {log.t(w["when"]):6.0f}  {w["frames"]:6d}  {w["median"]:6.1f}  {w["p99"]:6.1f}  '
                 f'{w["longest"]:8.1f}  {w["over100"]:6d} | {num(c.get("idle")):>9}  {num(c.get("behind")):>6}  '
-                f'{num(c.get("wait")):>6}  {num(c.get("lists")):>6}  {num(c.get("rest")) + mark:>7}  '
+                f'{num(c.get("wait")):>6}  {num(c.get("lists")):>6}  {num(c.get("ran")):>6}  {num(c.get("rest")) + mark:>7}  '
                 f'{num(c.get("busy"), 0):>5} | {presents}')
         if elision:
-            say('* by elimination (0.10.6.1 wording): idle minus the submitting thread\'s work; with the async line it also')
-            say('  covers time the line stood at a title fence wait or held lists still being translated.')
+            say('* by elimination (an older wording): the idle time the line does not split out; with the async line it')
+            say('  may include time the line stood at a title fence wait, held lists still being translated, or ran a')
+            say('  present or other work of ours.')
 
     say('')
     say(f'== stalls by time, buckets of {bucket_s:g} s (memory from the memory inventory lines) ==')

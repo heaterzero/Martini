@@ -290,6 +290,35 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
     host::terminate_process(process, code)
 }
 
+/// kernel32's `ExitProcess`, which ends the process without the CRT's
+/// `exit` (a title with the C runtime built in calls it at the end of its
+/// own `exit`): logged like [`exit`], the log lines still queued written out,
+/// then the host's.
+pub extern "system" fn ExitProcess(code: u32) -> ! {
+    tracing::warn!(code, from = %host::callers(), "title exits the process (ExitProcess)");
+    host::exit_process(code)
+}
+
+/// The CRT's `_exit`: no `atexit` functions, then `ExitProcess`. Logged
+/// like [`exit`], the log written out, then the host's.
+pub extern "C" fn _exit(code: i32) -> ! {
+    tracing::warn!(code, from = %host::callers(), "title exits the process (_exit)");
+    host::quick(host::CrtEnd::Underscore, code)
+}
+
+/// The CRT's `_Exit`: see [`_exit`].
+pub extern "C" fn _Exit(code: i32) -> ! {
+    tracing::warn!(code, from = %host::callers(), "title exits the process (_Exit)");
+    host::quick(host::CrtEnd::Capital, code)
+}
+
+/// The CRT's `quick_exit`: the `at_quick_exit` functions, then
+/// `ExitProcess`. See [`_exit`].
+pub extern "C" fn quick_exit(code: i32) -> ! {
+    tracing::warn!(code, from = %host::callers(), "title exits the process (quick_exit)");
+    host::quick(host::CrtEnd::Quick, code)
+}
+
 /// The pseudo handle of one of our modules: its address, never a real image.
 fn handle(m: &HleModule) -> *mut c_void {
     m as *const HleModule as *mut c_void
@@ -467,6 +496,10 @@ pub(crate) fn module() -> HleModule {
             hle_export!(terminate),
             hle_export!(_invalid_parameter_noinfo_noreturn),
             hle_export!(TerminateProcess),
+            hle_export!(ExitProcess),
+            hle_export!(_exit),
+            hle_export!(_Exit),
+            hle_export!(quick_exit),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(SetThreadPriority),
         ],
@@ -483,15 +516,13 @@ pub(crate) fn callers() -> String {
 mod host {
     use std::ffi::c_void;
 
-    use windows_sys::Win32::Foundation::{FreeLibrary, SetLastError};
+    use windows_sys::Win32::Foundation::{CompareObjectHandles, FreeLibrary, GetLastError, SetLastError};
     use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
     use windows_sys::Win32::System::LibraryLoader::{
         DisableThreadLibraryCalls, GetModuleFileNameA, GetModuleFileNameW, GetModuleHandleA,
         GetModuleHandleW, GetProcAddress, LoadLibraryExA, LoadLibraryExW,
     };
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcessId, GetProcessId, TerminateProcess,
-    };
+    use windows_sys::Win32::System::Threading::{ExitProcess, GetCurrentProcess, TerminateProcess};
 
     /// How long the end of the process waits for the log lines still queued.
     const LOG_FLUSH: std::time::Duration = std::time::Duration::from_millis(500);
@@ -501,6 +532,22 @@ mod host {
         fn crt_exit(code: i32) -> !;
         #[link_name = "abort"]
         fn crt_abort() -> !;
+        #[link_name = "_exit"]
+        fn crt_underscore_exit(code: i32) -> !;
+        #[link_name = "_Exit"]
+        fn crt_capital_exit(code: i32) -> !;
+        #[link_name = "quick_exit"]
+        fn crt_quick_exit(code: i32) -> !;
+    }
+
+    /// The CRT's ends of the process that skip its `atexit` functions.
+    pub(super) enum CrtEnd {
+        /// `_exit`.
+        Underscore,
+        /// `_Exit`.
+        Capital,
+        /// `quick_exit`.
+        Quick,
     }
 
     // SAFETY (every function): forwarding the title's own arguments to the
@@ -578,6 +625,31 @@ mod host {
         unsafe { crt_abort() }
     }
 
+    /// `ExitProcess` ends every other thread, the log writer too, without
+    /// the CRT's `atexit` functions (so without the loader's `detach_all`):
+    /// queued lines go out first, and those logged while the process detaches
+    /// its modules are written as logged ([`exit`]).
+    pub(super) fn exit_process(code: u32) -> ! {
+        victory_loader::log_writer::finish(LOG_FLUSH);
+        // SAFETY: see above.
+        unsafe { ExitProcess(code) }
+    }
+
+    /// The host CRT's `which` (its `at_quick_exit` functions are the
+    /// title's: it registers them with the host CRT), after the log, as
+    /// [`exit_process`].
+    pub(super) fn quick(which: CrtEnd, code: i32) -> ! {
+        victory_loader::log_writer::finish(LOG_FLUSH);
+        // SAFETY: see above.
+        unsafe {
+            match which {
+                CrtEnd::Underscore => crt_underscore_exit(code),
+                CrtEnd::Capital => crt_capital_exit(code),
+                CrtEnd::Quick => crt_quick_exit(code),
+            }
+        }
+    }
+
     pub(super) fn terminate_process(process: *mut c_void, code: u32) -> i32 {
         if is_this_process(process) {
             victory_loader::log_writer::flush(LOG_FLUSH);
@@ -586,10 +658,23 @@ mod host {
         unsafe { TerminateProcess(process, code) }
     }
 
-    /// `process` is ours: the current-process pseudo handle, or a handle to it.
-    fn is_this_process(process: *mut c_void) -> bool {
-        // SAFETY: plain queries; a handle that is not a process gives 0.
-        process as isize == -1 || unsafe { GetProcessId(process) == GetCurrentProcessId() }
+    /// `process` is ours: the current-process pseudo handle, or another
+    /// handle to this process, whatever access it was opened with (a handle
+    /// with `PROCESS_TERMINATE` only cannot be asked its process id). The
+    /// thread's last error is left as the title had it.
+    pub(super) fn is_this_process(process: *mut c_void) -> bool {
+        if process as isize == -1 {
+            return true;
+        }
+        // SAFETY: plain calls; two handles that are not the same object (or
+        // not handles) compare unequal. Windows 10 1607 or later, as for
+        // `GetThreadDescription`.
+        unsafe {
+            let error = GetLastError();
+            let same = CompareObjectHandles(process, GetCurrentProcess()) != 0;
+            SetLastError(error);
+            same
+        }
     }
 
     pub(super) fn set_unhandled_exception_filter(filter: extern "system" fn(*const c_void) -> i32) {
@@ -685,6 +770,20 @@ mod host {
 
     pub(super) fn terminate_process(_: *mut c_void, code: u32) -> i32 {
         std::process::exit(code as i32)
+    }
+
+    pub(super) enum CrtEnd {
+        Underscore,
+        Capital,
+        Quick,
+    }
+
+    pub(super) fn exit_process(code: u32) -> ! {
+        std::process::exit(code as i32)
+    }
+
+    pub(super) fn quick(_: CrtEnd, code: i32) -> ! {
+        std::process::exit(code)
     }
 
     pub(super) fn set_unhandled_exception_filter(_: extern "system" fn(*const c_void) -> i32) {}
@@ -830,6 +929,51 @@ mod tests {
         let runtime = LoadLibraryA(c"xgameruntime.dll".as_ptr().cast());
         assert!(!runtime.is_null());
         assert_eq!(GetModuleHandleW(w("XGameRuntime.dll").as_ptr()), runtime);
+    }
+
+    /// A handle to this process opened only to terminate it is this process
+    /// (the log is written out before it ends); an event, or no handle, is
+    /// not. The title's last error stays as it was.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_handle_to_this_process_is_this_process() {
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, SetLastError};
+        use windows_sys::Win32::System::Threading::{
+            CreateEventW, GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE,
+        };
+        // SAFETY: plain calls on handles this test opens and closes.
+        unsafe {
+            let own = OpenProcess(PROCESS_TERMINATE, 0, GetCurrentProcessId());
+            assert!(!own.is_null());
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            assert!(!event.is_null());
+            SetLastError(1234);
+            assert!(host::is_this_process(-1isize as *mut c_void));
+            assert!(host::is_this_process(own));
+            assert!(!host::is_this_process(event));
+            assert!(!host::is_this_process(std::ptr::null_mut()));
+            assert_eq!(GetLastError(), 1234);
+            CloseHandle(own);
+            CloseHandle(event);
+        }
+    }
+
+    /// The ends of the process that skip the CRT's `exit` are ours, so the
+    /// log goes out before them.
+    #[test]
+    fn every_end_of_the_process_is_ours() {
+        for (dll, name) in [
+            ("kernel32.dll", "ExitProcess"),
+            ("api-ms-win-core-processthreads-l1-1-0.dll", "ExitProcess"),
+            ("kernel32.dll", "TerminateProcess"),
+            ("api-ms-win-crt-runtime-l1-1-0.dll", "exit"),
+            ("api-ms-win-crt-runtime-l1-1-0.dll", "_exit"),
+            ("api-ms-win-crt-runtime-l1-1-0.dll", "_Exit"),
+            ("api-ms-win-crt-runtime-l1-1-0.dll", "quick_exit"),
+            ("api-ms-win-crt-runtime-l1-1-0.dll", "abort"),
+        ] {
+            assert!(crate::registry::lookup(dll, name).is_some(), "{dll} {name}");
+        }
     }
 
     /// No buffer: nothing written, the error says it was too small.

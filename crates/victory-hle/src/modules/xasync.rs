@@ -103,7 +103,7 @@ impl Port {
             // The worker ends once it holds the last reference (every queue
             // using the port is closed) and nothing is left to run.
             let worker = port.clone();
-            std::thread::spawn(move || {
+            spawn_for_title(move || {
                 loop {
                     match worker.take(1000, || false) {
                         Some(task) => task.run(false),
@@ -166,7 +166,7 @@ impl Pool {
         let mut state = lock(&self.state);
         state.0.push_back(task);
         if state.0.len() > state.1 {
-            std::thread::spawn(move || self.work());
+            spawn_for_title(move || self.work());
         } else {
             self.ready.notify_one();
         }
@@ -234,7 +234,8 @@ impl Queue {
             delayed.insert(id, task);
         }
         let queue = self.clone();
-        std::thread::spawn(move || {
+        // (Its monitors are the title's callbacks too.)
+        spawn_for_title(move || {
             std::thread::sleep(Duration::from_millis(delay_ms.into()));
             // Gone if the queue was terminated meanwhile, which canceled it.
             let task = lock(&queue.delayed).remove(&id);
@@ -259,6 +260,17 @@ impl Queue {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The name of the threads that run the title's callbacks (a serialized
+/// port's worker, the thread pool's, a delayed callback's): the stall
+/// watchdog counts their time as the title's, not ours (`crate::stall`).
+pub const TITLE_THREAD: &str = "title-xasync";
+
+/// Starts a thread named [`TITLE_THREAD`] (as `std::thread::spawn`, which
+/// panics if the system cannot start one).
+fn spawn_for_title(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().name(TITLE_THREAD.into()).spawn(f).expect("failed to spawn thread");
 }
 
 /// The process queue: `None` until first used (then a thread-pool queue),

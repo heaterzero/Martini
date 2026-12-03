@@ -114,9 +114,12 @@ fn threads_are_put_in_classes_by_name_then_by_where_they_start() {
         assert_eq!(class_of(name, None), Class::Ours, "{name}");
         assert!(named_ours(name));
     }
-    // The title's main thread is a Rust thread of ours that runs the title.
+    // The title's main thread is a Rust thread of ours that runs the title;
+    // so are the threads that run its XAsync callbacks.
     assert_eq!(class_of("title-main", Some(M::Exe)), Class::Title);
     assert!(!named_ours("title-main"));
+    assert_eq!(class_of("title-xasync", Some(M::Exe)), Class::Title);
+    assert!(!named_ours(crate::modules::xasync::TITLE_THREAD));
     // By start.
     let starts = [
         (Some(M::Title), Class::Title),
@@ -543,6 +546,44 @@ fn a_report_is_at_most_eight_lines_of_what_the_stall_held() {
          DirectStorage at most 12 waiting and 4 running, the oldest request 300 ms; pipelines being made at most 0; \
          submissions begun/finished 100/98 at the start, 100/98 at the last sample"
     );
+}
+
+/// Labels of threads without a role (a streaming thread waiting for room in
+/// DirectStorage, threads mapping memory) end the host line: the most at
+/// one sample and the longest; a role thread's label stays on its own line.
+#[test]
+fn labels_of_threads_without_a_role_end_the_host_line() {
+    let mut stall = synthetic();
+    let roles = [(42, Role::Presents), (43, Role::WaitsForFrame)];
+    let slot = |tid, activity: Activity, since_us| Slot { tid, activity: activity as u8, since_us };
+    stall.note_others(
+        &[
+            slot(42, Activity::FrameWait, 10_900_001),
+            slot(77, Activity::StorageLaneFull, 8_100_001),
+            slot(78, Activity::MapMemory, 10_990_001),
+            slot(79, Activity::None, 0),
+        ],
+        &roles,
+        11_000_000,
+    );
+    stall.note_others(
+        &[
+            slot(77, Activity::StorageLaneFull, 8_100_001),
+            slot(78, Activity::MapMemory, 11_010_001),
+            slot(80, Activity::MapMemory, 11_000_001),
+        ],
+        &roles,
+        11_020_000,
+    );
+    let line = host_line(&stall);
+    assert!(
+        line.ends_with(
+            "100/98 at the last sample; threads without a role in our calls: StorageLaneFull (at most 1 at once, the \
+             longest 2920 ms), MapMemory (at most 2 at once, the longest 20 ms)"
+        ),
+        "{line}"
+    );
+    assert!(!host_line(&synthetic()).contains("without a role"));
 }
 
 #[test]

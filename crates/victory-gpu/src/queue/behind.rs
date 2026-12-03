@@ -321,7 +321,8 @@ impl<W: Work> Lane<W> {
             known += 1;
             match e.what.standing() {
                 Standing::Lists => return Standing::Lists,
-                Standing::Nothing => {}
+                // (No entry stands at work: only the line's thread is.)
+                Standing::Nothing | Standing::Busy => {}
                 wait if at == Standing::Nothing => at = wait,
                 _ => {}
             }
@@ -399,8 +400,11 @@ impl<W: Work> Lane<W> {
             state.running = Some(entry.queue);
             entry
         };
-        // It runs: the line stands at nothing now.
-        line_stands(Standing::Nothing);
+        // It runs: the line is at work of its own now (a present, a signal,
+        // a submission or the wait for the submission lock; the card's clock
+        // leaves out what the submitting thread works), until the look ends
+        // and `serve` says what it stands at.
+        line_stands(Standing::Busy);
         let (shows, mut runs) = (entry.what.shows(), usize::from(entry.what.runs()));
         // The highest mark of what it is made of (`crate::heap_marks`).
         let mut mark = entry.mark;

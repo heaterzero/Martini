@@ -15,12 +15,18 @@
 //! ours queued, and of it the time the submitting thread worked; the rest was
 //! put down to the title not submitting, by elimination. With the line
 //! (`VICTORY_ASYNC_SUBMIT=1`, `VICTORY_THIN=1`) that rest also held the time
-//! the line stood at a fence or memory wait the title had queued, and the
-//! time it held lists still being translated (Freeze A and B of the
-//! 2026-12-02 log: 1,549 and 971 ms "while the title had not submitted").
-//! [`split_working`] and [`line_stands`] keep a clock of those two shares
-//! while the submitting thread is not working, so the frame line measures
-//! them ([`window`]).
+//! the line stood at a fence or memory wait the title had queued, the time it
+//! held lists still being translated, and the time its thread ran work of its
+//! own outside the submitting thread's work: a present (`show_planes`, DXGI's
+//! Present, the frame meter), a signal, a wait for the submission lock
+//! (Freeze A and B of the 2026-12-02 log: 1,549 and 971 ms "while the title
+//! had not submitted"). [`split_working`] and [`line_stands`] keep a clock of
+//! those three shares while the submitting thread is not working, so the
+//! frame line measures them ([`window`]). What is left is the time the line
+//! held nothing to run, and the moment between the title's call and the
+//! line's thread taking it up (microseconds, unless that thread waits for a
+//! processor). Without the line, the title's own thread presents, and that
+//! time stays in the rest.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, fence};
@@ -157,15 +163,20 @@ fn threads_of(presenter: u32, waiter: u32, submitters: [u32; 4], out: &mut [(u32
 // --- the line: what it stands at -------------------------------------------
 
 /// What the line of submissions (`crate::queue::behind`) stands at after a
-/// look at it: nothing (empty, or running something), the fence or memory
-/// wait the title queued at the head of a queue, or lists still being
-/// translated (a submission of `VICTORY_THIN=1` whose parts are not known).
+/// look at it: nothing (empty), the fence or memory wait the title queued at
+/// the head of a queue, or lists still being translated (a submission of
+/// `VICTORY_THIN=1` whose parts are not known); or, while its thread runs an
+/// entry, work of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
     Nothing = 0,
     FenceWait = 1,
     MemoryValue = 2,
     Lists = 3,
+    /// Its thread runs an entry (a submission, a present, a signal; or
+    /// waits for the submission lock to run one): set by the line as it
+    /// begins, until the look ends.
+    Busy = 4,
 }
 
 impl Standing {
@@ -175,6 +186,7 @@ impl Standing {
             Standing::FenceWait => "a fence wait",
             Standing::MemoryValue => "a memory value",
             Standing::Lists => "lists being translated",
+            Standing::Busy => "work of its own",
         }
     }
 
@@ -183,17 +195,19 @@ impl Standing {
             1 => Standing::FenceWait,
             2 => Standing::MemoryValue,
             3 => Standing::Lists,
+            4 => Standing::Busy,
             _ => Standing::Nothing,
         }
     }
 
     /// Its share of the card's idle time ([`SPLIT`]): 0 none, 1 a wait the
-    /// title queued, 2 lists being translated.
+    /// title queued, 2 lists being translated, 3 work of the line's own.
     const fn share(self) -> u64 {
         match self {
             Standing::Nothing => 0,
             Standing::FenceWait | Standing::MemoryValue => 1,
             Standing::Lists => 2,
+            Standing::Busy => 3,
         }
     }
 }
@@ -221,14 +235,14 @@ pub(crate) fn line_stands(at: Standing) {
 /// not ([`super::working`]; the bit [`WORKING`]) and the line has stood at its
 /// share ([`Standing::share`], the two bits above). Each change adds the time
 /// since the last one to the share it ends, if the thread was not working:
-/// the two shares never count what the card clock counts as the card idle
+/// the shares never count what the card clock counts as the card idle
 /// behind us.
 struct SplitClock {
     word: AtomicU64,
     /// Microseconds since the start the line stood at a wait the title
-    /// queued, and held lists being translated, while the submitting thread
-    /// did not work.
-    us: [AtomicU64; 2],
+    /// queued, held lists being translated, and ran work of its own, while
+    /// the submitting thread did not work.
+    us: [AtomicU64; SHARES],
     /// Changes begun and changes ended. A change is two steps (the word, then
     /// the add to the share it ends), made by more than one thread (the
     /// line's, the submitting one): a look that finds no more begun after it
@@ -239,13 +253,15 @@ struct SplitClock {
 static SPLIT: SplitClock = SplitClock::new();
 const WORKING: u64 = 1 << KIND;
 const SHARE: u32 = KIND + 1;
+/// The shares the clock keeps ([`Standing::share`] 1 to 3).
+const SHARES: usize = 3;
 
 fn with_share(word: u64, share: u64) -> u64 {
     (word & !(3 << SHARE)) | (share << SHARE)
 }
 
 /// [`SPLIT`]'s word `old` changed by `change` at `now`: the new word, the
-/// share (1 or 2; 0: none) the time since `old`'s stamp goes to, and that time.
+/// share (1 to 3; 0: none) the time since `old`'s stamp goes to, and that time.
 fn split_step(old: u64, now: u64, change: impl Fn(u64) -> u64) -> (u64, usize, u64) {
     let since = old & STAMP;
     let now = now.max(since) & STAMP;
@@ -257,7 +273,7 @@ impl SplitClock {
     const fn new() -> Self {
         SplitClock {
             word: AtomicU64::new(0),
-            us: [const { AtomicU64::new(0) }; 2],
+            us: [const { AtomicU64::new(0) }; SHARES],
             changes: [const { AtomicU64::new(0) }; 2],
         }
     }
@@ -287,10 +303,10 @@ impl SplitClock {
     /// The shares as of `now`, with the stretch under way, and whether no
     /// change was half made meanwhile (else they may count a stretch twice
     /// or miss one).
-    fn look(&self, now: u64) -> ([u64; 2], bool) {
+    fn look(&self, now: u64) -> ([u64; SHARES], bool) {
         let ended = self.changes[1].load(Acquire);
         let word = self.word.load(Relaxed);
-        let mut totals = [0, 1].map(|i| self.us[i].load(Relaxed));
+        let mut totals = self.us.each_ref().map(|us| us.load(Relaxed));
         fence(Acquire);
         let settled = self.changes[0].load(Relaxed) == ended;
         let (_, share, elapsed) = split_step(word, now, |w| w);
@@ -305,7 +321,7 @@ impl SplitClock {
     /// within the idle stretch. Never a yield: both callers hold the card
     /// clock's lock, and a writer taken off its core would not finish within
     /// any number of yields anyway.
-    fn totals(&self, now: u64) -> [u64; 2] {
+    fn totals(&self, now: u64) -> [u64; SHARES] {
         const LOOKS: u32 = 64;
         let mut seen = self.look(now);
         for _ in 1..LOOKS {
@@ -329,24 +345,27 @@ pub(super) fn split_working(on: bool) {
 }
 
 /// [`SPLIT`]'s shares as of `now`, with the stretch under way.
-fn split_totals(now: u64) -> [u64; 2] {
+fn split_totals(now: u64) -> [u64; SHARES] {
     SPLIT.totals(now)
 }
 
 /// Of an idle stretch of the card of `idle` µs, `behind` of them with the
-/// submitting thread working: the µs the line stood at a wait and held
-/// lists, from what the shares grew by meanwhile (`stood`), each within what
-/// is left of the stretch.
-fn split_of(idle: u64, behind: u64, stood: [u64; 2]) -> [u64; 2] {
-    let left = idle.saturating_sub(behind);
-    let wait = stood[0].min(left);
-    [wait, stood[1].min(left - wait)]
+/// submitting thread working: the µs the line stood at a wait, held lists
+/// and ran work of its own, from what the shares grew by meanwhile
+/// (`stood`), each within what is left of the stretch.
+fn split_of(idle: u64, behind: u64, stood: [u64; SHARES]) -> [u64; SHARES] {
+    let mut left = idle.saturating_sub(behind);
+    stood.map(|us| {
+        let us = us.min(left);
+        left -= us;
+        us
+    })
 }
 
 /// The rest of the card's idle time per frame once the measured parts are
 /// taken off (never below 0).
-fn rest_of(idle: f64, behind: f64, wait: f64, lists: f64) -> f64 {
-    (idle - behind - wait - lists).max(0.0)
+fn rest_of(idle: f64, behind: f64, shares: [f64; SHARES]) -> f64 {
+    (idle - behind - shares.iter().sum::<f64>()).max(0.0)
 }
 
 /// Since when the card has had nothing of ours queued ([`now_us`] plus one;
@@ -354,10 +373,11 @@ fn rest_of(idle: f64, behind: f64, wait: f64, lists: f64) -> f64 {
 static CARD_IDLE_US: AtomicU64 = AtomicU64::new(0);
 static CARD_SENT_US: AtomicU64 = AtomicU64::new(0);
 /// [`split_totals`] when the current idle stretch began.
-static SPLIT_THEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static SPLIT_THEN: [AtomicU64; SHARES] = [const { AtomicU64::new(0) }; SHARES];
 /// Since the last frame line: µs of the card's idle stretches the line stood
-/// at a wait the title queued, and held lists being translated.
-static CARD_SPLIT_US: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// at a wait the title queued, held lists being translated, and ran work of
+/// its own.
+static CARD_SPLIT_US: [AtomicU64; SHARES] = [const { AtomicU64::new(0) }; SHARES];
 
 /// The card reached the clock's newest signal with nothing newer sent
 /// (`super::card_clock_watch`, under the clock's lock): what the clock keeps
@@ -387,7 +407,7 @@ pub(super) fn card_sent(idle: Option<(Instant, u64)>) {
     CARD_CLOCK_US[0].fetch_add(idle, Relaxed);
     CARD_CLOCK_US[1].fetch_add(behind, Relaxed);
     let totals = split_totals(now);
-    let stood = [0, 1].map(|i| totals[i].saturating_sub(SPLIT_THEN[i].load(Relaxed)));
+    let stood = std::array::from_fn(|i| totals[i].saturating_sub(SPLIT_THEN[i].load(Relaxed)));
     for (share, us) in CARD_SPLIT_US.iter().zip(split_of(idle, behind, stood)) {
         share.fetch_add(us, Relaxed);
     }
@@ -437,14 +457,16 @@ pub(super) fn window(frames: f64, ms: f64) {
 /// target); the measured shares come before the rest, which is what is left.
 fn card_clock_line(frames: f64, ms: f64) {
     let [idle, behind, stood] = [0, 1, 2].map(|i| CARD_CLOCK_US[i].swap(0, Relaxed) as f64 / 1000.0 / frames);
-    let [wait, lists] = [0, 1].map(|i| CARD_SPLIT_US[i].swap(0, Relaxed) as f64 / 1000.0 / frames);
-    let rest = rest_of(idle, behind, wait, lists);
+    let shares = CARD_SPLIT_US.each_ref().map(|us| us.swap(0, Relaxed) as f64 / 1000.0 / frames);
+    let rest = rest_of(idle, behind, shares);
+    let [wait, lists, ran] = shares;
     tracing::info!(
         target: "victory_gpu::host",
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
          {behind:.1} ms of that while the submitting thread was working (the card idle behind us), {wait:.1} ms while our \
-         line stood at a wait the title queued, {lists:.1} ms while it held lists still being translated, the rest \
-         ({rest:.1} ms) while the title had not submitted; the submitting thread stood waiting for the card {stood:.1} ms",
+         line stood at a wait the title queued, {lists:.1} ms while it held lists still being translated, {ran:.1} ms \
+         while it ran a present or other work of ours, the rest ({rest:.1} ms) while the title had not submitted; the \
+         submitting thread stood waiting for the card {stood:.1} ms",
         if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 }
     );
 }
@@ -548,7 +570,8 @@ pub struct HostContext {
     /// Submissions and presents in the line not given to the host yet.
     pub line_queued: u64,
     /// What the line stands at ("a fence wait", "a memory value", "lists being
-    /// translated"; "": nothing) and since when.
+    /// translated", "work of its own" while its thread runs entries; "":
+    /// nothing) and since when.
     pub line_standing: &'static str,
     pub line_standing_since_us: u64,
     /// Since when a thread of the title waits at its present for the one
@@ -657,16 +680,23 @@ mod tests {
     fn a_look_while_a_change_is_half_made_is_taken_again() {
         let clock = SplitClock::new();
         clock.change(100, |w| with_share(w, Standing::FenceWait.share()));
-        assert_eq!(clock.look(150), ([50, 0], true));
+        assert_eq!(clock.look(150), ([50, 0, 0], true));
         // A change begun (its word, say) and not ended (its share not added).
         clock.changes[0].fetch_add(1, Relaxed);
-        assert_eq!(clock.look(150), ([50, 0], false));
-        assert_eq!(clock.totals(150), [50, 0], "the last look once the looks run out");
+        assert_eq!(clock.look(150), ([50, 0, 0], false));
+        assert_eq!(clock.totals(150), [50, 0, 0], "the last look once the looks run out");
         clock.changes[1].fetch_add(1, Relaxed);
-        assert_eq!(clock.look(150), ([50, 0], true));
+        assert_eq!(clock.look(150), ([50, 0, 0], true));
         // The next change ends the wait's stretch at 170.
         clock.change(170, |w| with_share(w, Standing::Lists.share()));
-        assert_eq!(clock.look(200), ([70, 30], true));
+        assert_eq!(clock.look(200), ([70, 30, 0], true));
+        // The line runs work of its own from 200, the last 20 µs of it with
+        // the submitting thread working (not a share).
+        clock.change(200, |w| with_share(w, Standing::Busy.share()));
+        clock.change(250, |w| w | WORKING);
+        assert_eq!(clock.look(270), ([70, 30, 50], true));
+        clock.change(270, |w| with_share(w & !WORKING, Standing::Nothing.share()));
+        assert_eq!(clock.look(400), ([70, 30, 50], true));
     }
 
     /// Two threads change the shares (never working, so every microsecond
@@ -684,7 +714,7 @@ mod tests {
                 let (clock, done) = (&clock, &done);
                 s.spawn(move || {
                     for k in 0..CHANGES {
-                        clock.change(2 + 2 * k + writer, |w| with_share(w, 1 + (k + writer) % 2));
+                        clock.change(2 + 2 * k + writer, |w| with_share(w, 1 + (k + writer) % 3));
                     }
                     done.fetch_add(1, Relaxed);
                 });
@@ -692,25 +722,26 @@ mod tests {
             while done.load(Relaxed) < 2 {
                 let (totals, whole) = clock.look(END);
                 if whole {
-                    assert_eq!(totals[0] + totals[1], END - 1, "a settled look adds up");
+                    assert_eq!(totals.iter().sum::<u64>(), END - 1, "a settled look adds up");
                 }
             }
         });
         let totals = clock.totals(END);
-        assert_eq!(totals[0] + totals[1], END - 1);
+        assert_eq!(totals.iter().sum::<u64>(), END - 1);
         assert_eq!(clock.changes.each_ref().map(|c| c.load(Relaxed)), [2 * CHANGES + 1; 2]);
     }
 
     #[test]
     fn the_shares_of_an_idle_stretch_never_exceed_what_is_left_of_it() {
         // 10 ms idle, 4 of them behind us: 6 left.
-        assert_eq!(split_of(10_000, 4_000, [2_000, 1_000]), [2_000, 1_000]);
-        assert_eq!(split_of(10_000, 4_000, [5_000, 3_000]), [5_000, 1_000]);
-        assert_eq!(split_of(10_000, 4_000, [9_000, 3_000]), [6_000, 0]);
+        assert_eq!(split_of(10_000, 4_000, [2_000, 1_000, 500]), [2_000, 1_000, 500]);
+        assert_eq!(split_of(10_000, 4_000, [5_000, 3_000, 500]), [5_000, 1_000, 0]);
+        assert_eq!(split_of(10_000, 4_000, [9_000, 3_000, 0]), [6_000, 0, 0]);
+        assert_eq!(split_of(10_000, 4_000, [1_000, 1_000, 7_000]), [1_000, 1_000, 4_000]);
         // Worked longer than the stretch (clocks read apart): nothing left.
-        assert_eq!(split_of(1_000, 1_200, [500, 500]), [0, 0]);
-        assert_eq!(rest_of(10.0, 4.0, 2.0, 1.0), 3.0);
-        assert_eq!(rest_of(10.0, 4.0, 5.0, 1.5), 0.0);
+        assert_eq!(split_of(1_000, 1_200, [500, 500, 500]), [0, 0, 0]);
+        assert_eq!(rest_of(10.0, 4.0, [2.0, 1.0, 0.5]), 2.5);
+        assert_eq!(rest_of(10.0, 4.0, [5.0, 1.5, 0.0]), 0.0);
     }
 
     #[test]
@@ -748,10 +779,13 @@ mod tests {
 
     #[test]
     fn what_the_line_stands_at_reads_back_by_name() {
-        for at in [Standing::Nothing, Standing::FenceWait, Standing::MemoryValue, Standing::Lists] {
+        for at in [Standing::Nothing, Standing::FenceWait, Standing::MemoryValue, Standing::Lists, Standing::Busy] {
             assert_eq!(Standing::from_kind(at as u64), at);
         }
+        // Each share fits the clock's two bits, and only Nothing has none.
+        assert_eq!(Standing::Busy.share() as usize, SHARES);
         assert_eq!(Standing::Lists.name(), "lists being translated");
+        assert_eq!(Standing::Busy.name(), "work of its own");
         assert_eq!(Standing::Nothing.name(), "");
         assert_eq!(phase_name(0), "");
         assert_eq!(phase_name(2), "waiting for the card to run a submission");

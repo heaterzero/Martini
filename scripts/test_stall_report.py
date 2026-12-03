@@ -29,9 +29,15 @@ OLD_CLOCK = ("the card's clock per frame: nothing of ours queued {idle} ms (the 
              "{behind} ms of that while the submitting thread was working (the card idle behind us), the rest while "
              "the title had not submitted; the submitting thread stood waiting for the card 1.7 ms")
 NEW_CLOCK = ("the card's clock per frame: nothing of ours queued 1549.1 ms (the card about 2% busy by this count), "
-             "12.1 ms of that while the submitting thread was working, 900.0 ms while our line stood at a wait the "
-             "title queued, 100.0 ms while it held lists still being translated, the rest (537.0 ms) while the title "
-             "had not submitted; the submitting thread stood waiting for the card 0.0 ms")
+             "12.1 ms of that while the submitting thread was working (the card idle behind us), 900.0 ms while our "
+             "line stood at a wait the title queued, 100.0 ms while it held lists still being translated, 400.0 ms "
+             "while it ran a present or other work of ours, the rest (137.0 ms) while the title had not submitted; "
+             "the submitting thread stood waiting for the card 0.0 ms")
+# The wording of a 0.10.6.2 build before the line's own work was measured: its rest still holds that work.
+MID_CLOCK = ("the card's clock per frame: nothing of ours queued 1549.1 ms (the card about 2% busy by this count), "
+             "12.1 ms of that while the submitting thread was working (the card idle behind us), 900.0 ms while our "
+             "line stood at a wait the title queued, 100.0 ms while it held lists still being translated, the rest "
+             "(537.0 ms) while the title had not submitted; the submitting thread stood waiting for the card 0.0 ms")
 
 
 def window(longest, frames=30):
@@ -187,8 +193,13 @@ class Parsing(unittest.TestCase):
         self.assertAlmostEqual(quiet['clock']['rest'], 6.0)
         c = frozen['clock']
         self.assertTrue(c['measured'])
-        self.assertEqual((c['idle'], c['behind'], c['wait'], c['lists'], c['rest'], c['busy']),
-                         (1549.1, 12.1, 900.0, 100.0, 537.0, 2.0))
+        self.assertEqual((c['idle'], c['behind'], c['wait'], c['lists'], c['ran'], c['rest'], c['busy']),
+                         (1549.1, 12.1, 900.0, 100.0, 400.0, 137.0, 2.0))
+        # Without the line's own work the rest is still partly by elimination.
+        mid = sr.card_clock(MID_CLOCK)
+        self.assertFalse(mid['measured'])
+        self.assertEqual((mid['wait'], mid['lists'], mid['rest']), (900.0, 100.0, 537.0))
+        self.assertNotIn('ran', mid)
         self.assertAlmostEqual(late['clock']['rest'], 990.0)
         self.assertEqual(frozen['presents'], (2, 2))
         self.assertEqual(frozen['meter'], (3.1, 1.2))
@@ -233,7 +244,7 @@ class Parsing(unittest.TestCase):
         self.assertIn('switches that bear on stalls: VICTORY_CORE_PLAN=1 VICTORY_LOG_QUEUE=16384 VICTORY_STALL_MS=100', text)
         self.assertNotIn('VICTORY_DLSS', text)
         self.assertIn('windows with a frame >= 500 ms: 2; >= 1000 ms: 2; >= 2000 ms: 1', text)
-        self.assertIn('537.0 ', text)
+        self.assertIn('400.0    137.0 ', text)
         self.assertIn('990.0*', text)
         self.assertIn('* by elimination', text)
         self.assertIn('2/2', text)
@@ -262,6 +273,15 @@ class Parsing(unittest.TestCase):
 
 class RealWording(unittest.TestCase):
     """The parser on the lines as the 0.10.6.2 code writes them (no colours)."""
+
+    def test_the_card_clock_fixture_is_the_code_s_wording(self):
+        # The format string with its numbers taken out reads as the fixture with its numbers taken out.
+        code = rust_text('crates/victory-gpu/src/host/stall.rs')
+        format = re.search(r'"(the card\'s clock per frame: [^"]*)"', code)[1]
+        words = re.sub(r'\{[^}]*\}', '#', format)
+        self.assertEqual(words, re.sub(r'\d+(?:\.\d+)?', '#', NEW_CLOCK))
+        for clause in ('ms while it ran a present or other work of ours, the rest (', 'ms) while the title had not submitted'):
+            self.assertIn(clause, words)
 
     def test_the_fixture_is_the_code_s_wording(self):
         tests = rust_text('crates/victory-hle/src/stall/tests.rs')
