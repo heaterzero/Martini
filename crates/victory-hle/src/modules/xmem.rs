@@ -1252,6 +1252,8 @@ pub extern "system" fn XMemMapPhysicalPages(
     n: usize,
     pages: *const usize,
 ) -> *mut c_void {
+    // For the stall watchdog: the title's thread is mapping.
+    let _label = victory_gpu::activity::enter(victory_gpu::activity::Activity::MapMemory);
     map_pages(address, n, pages, lazy_views() || soft_views() & SOFT_POOL != 0)
 }
 
@@ -1324,6 +1326,8 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     if addresses.is_null() {
         return 0;
     }
+    // For the stall watchdog, as in `XMemMapPhysicalPages`.
+    let _label = victory_gpu::activity::enter(victory_gpu::activity::Activity::MapMemory);
     lift_thread();
     if side_by_side() > 1 && n > 1 {
         // Read before any lock is taken, as in `XMemMapPhysicalPages`.
