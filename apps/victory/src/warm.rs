@@ -201,10 +201,13 @@ fn make(dir: &Path, these: &str) -> Result<()> {
         };
         if told.and_then(|()| out.flush()).is_err() {
             // Whoever asked is gone.
+            victory_core::logging::flush(Duration::from_millis(500));
             std::process::exit(1);
         }
     });
     // Without what a run's end does (nothing to save, the host's threads).
     let _ = out.flush();
+    // But with the log lines still queued.
+    victory_core::logging::flush(Duration::from_millis(500));
     std::process::exit(0)
 }

@@ -29,6 +29,10 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 /// Frames listed per report.
 pub(crate) const MAX_FRAMES: usize = 40;
+/// How long a report waits for the log lines queued before it to go out
+/// first, so that they come ahead of it. Best effort: the writer may be
+/// stuck on its pipe, or the faulting thread may be the writer.
+const LOG_FLUSH: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Memory saved to files when a crash is reported: (address, length, file).
 #[cfg(feature = "diagnostics")]
@@ -51,6 +55,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
     if LOG.set(file).is_ok() {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            victory_core::logging::flush(LOG_FLUSH);
             print(info);
             append_to_log(&format!(
                 "VIctory: panic on thread {:?}: {info}\n{}",
@@ -66,6 +71,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
 pub fn log_crash(text: &str) {
     let text = format!("{text}
 {}", title_output());
+    victory_core::logging::flush(LOG_FLUSH);
     eprint!("{text}");
     append_to_log(&text);
 }
@@ -582,7 +588,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         String::new()
     };
     // Printed line by line (a fault while unwinding must not lose the
-    // lines before it), and kept for the file.
+    // lines before it), and kept for the file; after the log lines queued
+    // before it (the flush takes no lock).
+    victory_core::logging::flush(LOG_FLUSH);
     let mut text = String::new();
     let mut line = |l: String| {
         eprintln!("{l}");
