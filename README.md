@@ -539,11 +539,15 @@ Every `VICTORY_...` switch is described in a comment where the code reads it. Th
 | `VICTORY_WC_BAR`, `VICTORY_COPY_BESIDE` | off | measured 2026-11-28 and left off: the first flickers and breaks faces, the second makes textures load late |
 | `VICTORY_FRAME_INTERVAL_MS` | off | experimental: the title's own 30 fps setting patched to a higher rate |
 | `VICTORY_BVH_BUILDER` | off | the title's ray tracing (slow, broken) |
+| `VICTORY_STALL_WATCH`, `VICTORY_STALL_MS`, `VICTORY_STALL_REPORT_MS` | on, `100`, `250` (in the code) | a thread of its own notices when the title has not presented for 100 ms and, for stalls of 250 ms or more, writes a short report beginning `stall:` of what the title's threads were doing; once a second it logs hard faults, CPU time by kind of thread and DirectStorage numbers ([STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md); `VICTORY_STALL_WATCH=0`: no such thread) |
+| `VICTORY_CORE_PLAN` | off | `1`: the DirectStorage and pipeline worker counts follow the PC's physical cores (on an 8-core, 16-thread PC with 32 GB or less: 8 and 4 instead of 16 and 8); an explicit `VICTORY_DSTORAGE_WORKERS` or `VICTORY_PIPELINE_WORKERS` still wins |
+| `VICTORY_LOG_QUEUE` | `16384` (in the code) | log lines that may wait for the thread that writes the log; when it is full, information lines are dropped and counted instead of holding up the game (`0`: written at once, as before) |
 
 ## How it works, and the findings
 
 - [docs/architecture.md](docs/architecture.md): the layer's parts.
 - [docs/findings.md](docs/findings.md): measurements behind the choices.
+- [STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md): reading a freeze: the stall watchdog's reports, its switches, and `scripts/stall_report.py`.
 - [docs/dlss.md](docs/dlss.md): DLSS and Frame Generation.
 - [docs/fork-ray-tracing.md](docs/fork-ray-tracing.md): the title's ray tracing and the light estimate.
 - [docs/replay.md](docs/replay.md): recording a frame and replaying it.

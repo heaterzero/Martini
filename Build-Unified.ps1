@@ -2,7 +2,7 @@
 param([switch]$OpenOutput, [switch]$Diagnostics, [switch]$ShaderTests, [switch]$ArchitectureTests, [ValidateSet('x86-64','x86-64-v3')][string]$CpuTarget = 'x86-64-v3')
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
-$dist = Join-Path $repo 'target\unified-0.10.6.1-architecture'
+$dist = Join-Path $repo 'target\unified-0.10.6.2-stutter'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rustup/cargo is required.' }
 if (!(Test-Path $csc)) { throw 'The .NET Framework x64 C# compiler is required.' }
@@ -64,9 +64,9 @@ try {
         Get-FileHash -LiteralPath $path -Algorithm SHA256 | Format-List Algorithm, Hash, Path
     }
     $version = (Get-Item -LiteralPath $launcher -ErrorAction Stop).VersionInfo.FileVersion
-    if ($version -ne '0.10.6.1') { throw "Unexpected launcher file version: $version" }
+    if ($version -ne '0.10.6.2') { throw "Unexpected launcher file version: $version" }
     if (!(Test-Path -LiteralPath $renderer -PathType Leaf)) { throw 'Renderer output disappeared; inspect security history.' }
-    Write-Host "Built architecture candidate $version in $dist. Keep the original installation as a backup."
+    Write-Host "Built anti-stutter candidate $version in $dist. Keep the original installation as a backup."
     if ($OpenOutput) { & explorer.exe $dist }
 } finally {
     $env:RUSTFLAGS = $oldFlags

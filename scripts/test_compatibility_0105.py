@@ -64,5 +64,5 @@ class Compatibility(unittest.TestCase):
         p=(GPU/'pipeline.rs').read_text(); self.assertIn('builder_preflight();\n        return false;',p)
         self.assertIn('BVH pipeline preflight (no builder dispatches; runtime readiness unproven)',p)
         self.assertIn('b.pipelines.clone()',p)
-        self.assertIn('0.10.6.1',(ROOT/'Build-Unified.ps1').read_text())
+        self.assertIn('0.10.6.2',(ROOT/'Build-Unified.ps1').read_text())
 if __name__=='__main__': unittest.main()

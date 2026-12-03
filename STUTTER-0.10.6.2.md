@@ -1,0 +1,223 @@
+# Foxhound Unified 0.10.6.2 — anti-stutter diagnostics candidate
+
+Source-only derivative of 0.10.6.1. This release puts diagnostics first: the next freeze should explain itself in the log, logging can no longer hold up the game, and an opt-in worker plan based on the PC's physical cores is offered for an A/B test. It does not try to fix the freezes yet. Rendering, submission and streaming keep their defaults, with three exceptions:
+
+- the log is written by a thread of its own from a bounded queue;
+- ANSI colour codes are left out when the log goes to a file or pipe;
+- the stall watchdog runs.
+
+The launcher writes a separate `launcher-0.10.6.2.ini`. On its first start it copies the game folder, Streamline folder, cache folder, profile and shortcut flag from `launcher-0.10.6.1.ini` (or an older ini). It does **not** copy the preset, the other settings or the Further switches, so a fresh ini starts in the Recovery preset. To compare with a 0.10.6.1 run, set the same preset and settings again and paste the same Further switches. The first line of the old log lists every switch the run had, after `switches:`. Back up caches and saves before comparative tests, and close the old launcher before opening this build. The first start of a new build runs the launcher's shader preparation again, as after every build. None of the new switches makes it run again.
+
+## What the 0.10.6.1 log showed
+
+One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 5060 Ti 16 GB and Windows 10.0.26300. It ran 53 minutes and produced 2,946 one-second frame-time windows, with the Foxhound preset, Series S, DLSS Performance and `VICTORY_PRIVATE_TARGET_MB=24576`.
+
+- **Freezes.**
+  - Windows with a frame of 500 ms or more: 230. Of 1 s or more: 122. Of 2 s or more: 37.
+  - The longest, 6.7 s, came during loading (t=121 s).
+  - Apart from that, the freezes cluster in time: almost none before t=1620 s, then heavy from 1620 to 2520 s and from 2880 to 3240 s (t counts from the first window).
+- **Freezes A and B** (23:53:50, longest frame 3,134 ms; 00:06:18, 2,000 ms). The card had nothing of ours queued for 1,549 and 971 ms per frame. Only 12.1 and 13.7 ms of that fell while the submitting thread was working, and it stood waiting for the card 1.7 and 0.0 ms. Our thread that prepares submissions worked 27-32 ms a frame. Title threads waited 0 ms for room in our line and 7.5-9 ms at presents. No pipelines were being made.
+- **What the card's clock does and does not say.** The line's remainder, "the rest while the title had not submitted", is attribution **by elimination**: card-idle time minus the time the submitting thread worked. With the asynchronous line on (`VICTORY_THIN=1`, as in this run), that remainder also includes time our line stood at a fence wait the title had queued, and time it held lists still being translated. The log therefore shows only that the stall was not in our submission path. It does not show what the title's threads were doing: running, waiting for a processor, paging, waiting for their own GPU work, polling DirectStorage, or blocked on one of our locks. Nothing in 0.10.6.1 measured that.
+- **Memory.**
+  - Private bytes stayed at 26-29 GiB on a 31.7 GiB PC.
+  - The soft private target turned on 288 s into the run and stayed on: `private_pressure=true` in 2,373 of 2,631 memory inventory lines. Private bytes never came back under the target. Most of that memory is likely the title's own.
+  - The working set fell from about 19 GiB to about 13 GiB around t=1500-1860 s, as the freezes began. Windows reported 4.5-9 GiB available.
+  - Paging is therefore a plausible cause, but neither hard faults nor the OS video-memory budget were logged per second.
+- **Residency.** MakeResident took 1,278.5 s of call time summed over threads in about 3,201 s: about 434 ms and 1,709 calls per one-second window. The longest single wait was 514 ms. These are thread time, not wall time, and were not clearly higher in stutter windows.
+- **Threads.** Our pools alone were: 16 DirectStorage workers, 8 list-translation threads, 8 pipeline workers and 4 land threads. That is 32 or more busy-capable threads of ours on 8 cores, beside the title's own.
+- **Logging.**
+  - About 53 lines a second, with about 60 lines at once at each one-second window. Those were written on the presenting thread, synchronously, to stderr.
+  - The launcher writes each line to the file with its own flush. If the pipe fills, the thread that is logging blocks while it holds the stderr lock, and every other thread that logs waits behind it.
+  - This was not measured. Every line also carried ANSI colour codes, which made the `key=value` fields hard to parse.
+
+## What 0.10.6.2 adds
+
+- **A stall watchdog** (`victory-stall` thread, above-normal priority, `crates/victory-hle/src/stall.rs`, started from `apps/victory/src/run.rs` before the title's main thread).
+  - It checks every 10 ms whether the title has presented. Once a second it takes a snapshot of the process with `NtQuerySystemInformation` into a preallocated buffer and writes one window line:
+    - hard faults and page faults this second;
+    - CPU time of the title's threads, ours, and driver and system threads;
+    - threads ready but not running;
+    - the OS video-memory budget and usage;
+    - DirectStorage throughput, latency and queue depth;
+    - the log writer's numbers;
+    - the stalls of the second by length.
+  - When the title has not presented for `VICTORY_STALL_MS`, it samples every `VICTORY_STALL_SAMPLE_MS` until the title presents again. It writes a report of at most 8 lines starting `stall:` (see below).
+- **Labels and stamps in the renderer** (`victory_gpu`), all lock-free:
+  - what each title-facing thread is doing: executing lists, presenting, waiting in a present, waiting for a frame, for a pipeline, for a bake, for room in a DirectStorage lane, polling DirectStorage, or mapping memory;
+  - which threads present, submit lists and wait for frames;
+  - the title's presents against the presents really shown;
+  - the submitting thread's phase, what our line stands at, when the card went idle;
+  - pipelines being made and the oldest residency call in progress.
+- **The card's clock split.** The remainder of the card-idle time is now measured. The line gains clauses before "the rest":
+  - how long our line stood at a wait the title queued;
+  - how long it held lists still being translated;
+  - the rest in ms.
+
+  The old numbers are unchanged, so old parsers keep working.
+- **New per-window and start-up lines.**
+  - Per window: "presents per window: the title N, shown M; the frame meter took T ms (longest L)".
+  - One line when each lazily started pool starts: "... threads started: N (VICTORY_...)".
+- **DirectStorage numbers.**
+  - Queue wait and request latency (submit to status written) as p50/p99/max from a log2 histogram, plus lane-full waits.
+  - Waiting and running requests, and the age of the oldest running one.
+  - An explicit `VICTORY_DSTORAGE_WORKERS` is now clamped to at most 64.
+- **An opt-in core-aware worker plan** (`VICTORY_CORE_PLAN=1`). It counts physical cores from the CPU sets.
+  - DirectStorage workers = physical cores clamped to 4..16.
+  - Pipeline workers = half the physical cores clamped to 2..8.
+  - On the 8700F that is 8 and 4 instead of 16 and 8.
+  - An explicit `VICTORY_DSTORAGE_WORKERS` or `VICTORY_PIPELINE_WORKERS` still wins. The plan is logged once. Priorities are not changed.
+- **Bounded, non-blocking logging** (`crates/victory-core/src/logging.rs`).
+  - Lines go into a queue of `VICTORY_LOG_QUEUE` lines, written to stderr by the `victory-log` thread.
+  - When the queue is full, an INFO line is dropped and counted. A WARN or ERROR line waits up to 250 ms for room before it is dropped.
+  - After drops the writer says so: "log: N lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=..)".
+  - The queue is flushed before every exit path: the title's exit and TerminateProcess, a GPU failure, the end of the game, and the crash report (best effort). Colours only go to a terminal.
+- **Launcher.**
+  - It identifies as 0.10.6.2 and writes `launcher-0.10.6.2.ini`, migrating from 0.10.6.1 first.
+  - It validates the new switches (see the table). All eight are on the list of switches that do not change the shader translation.
+  - There is no new UI: the switches go into Further switches.
+- **`scripts/stall_report.py`** reads a log and prints:
+  - the windows with long frames, each with the card's clock split;
+  - the freezes by time bucket beside the memory figures;
+  - the launcher's memory lines and the 0.10.6.2 window lines near the long frames;
+  - every `stall:` report.
+
+  It strips ANSI codes, so it reads 0.10.6.1 logs too. `scripts/test_stall_report.py` and `scripts/test_stutter_01062.py` cover it, the launcher and this note.
+- **`Build-Unified.ps1`** writes to `target\unified-0.10.6.2-stutter` and checks for launcher file version 0.10.6.2.
+
+## Windows build
+
+Extract into a short directory, e.g. `C:\fh1062`, then in PowerShell:
+
+```powershell
+cd C:\fh1062
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build-Unified.ps1 -OpenOutput
+```
+
+The watchdog is in the release build; `-Diagnostics` is not needed. Launch `target\unified-0.10.6.2-stutter\Foxhound-Combined.exe` only after the build succeeds. Do not overwrite the original installation. Keep the launcher's Log setting on "Full": "Warnings only" filters out the INFO lines that carry the window lines and the stall reports.
+
+## Reading a stall report
+
+A gap of `VICTORY_STALL_MS` (100 ms) without a title present counts as a stall. During it the watchdog samples every thread of the process every `VICTORY_STALL_SAMPLE_MS` (20 ms) without stopping any of them. For the title's presenting, submitting and frame-waiting threads it also reads the instruction pointer and a short copy of the stack: it suspends each thread for a moment and resumes it before doing anything else (`VICTORY_STALL_IP=0`: never).
+
+When the title presents again, a stall of `VICTORY_STALL_REPORT_MS` (250 ms) or more gets a report of at most 8 lines, each beginning `stall:`. A rate limit applies: stalls under 1 s get at most `VICTORY_STALL_REPORTS` reports a minute (default 20); stalls of 1 s or more always get one, at most 60 a minute. Stalls left unreported are counted.
+
+A report holds:
+
+- how long the stall was and how many samples it holds;
+- for each class of thread: the share of samples in each state, the CPU time it used and the hard faults of the process;
+- for each title thread with a role (presents, submits lists, waits for frames):
+  - its states, wait reasons and our activity label;
+  - its three most frequent code places, as module plus offset. Title images are named as their `victory-image-*.dll`.
+  - for a wait inside ntdll or kernelbase, the first return address on its stack that points into the title or our exe ("called from");
+- our submission state at the start of the stall and the longest phase seen: the submitting thread's phase, what our line stood at, whether the title stood in a present or in DXGI's `Present`, how long the card had been idle;
+- DirectStorage requests waiting and running and the age of the oldest; pipelines being made.
+
+**Thread classes.**
+
+| Class | Which threads |
+|---|---|
+| title | start address in a `victory-image-*.dll` or in ucrtbase, the thread `title-main`, or a thread registered in a title role |
+| ours | named `victory-*`, `dstorage *`, `mapping *`, `hid-pad`, or a Rust thread starting in our exe; grouped by name without trailing digits |
+| driver | start in a module under DriverStore or named nv*, amd*, igd* |
+| d3d | start in d3d12*, dxgi*, D3D12Core |
+| thread pool | start in ntdll (Windows' own worker threads) |
+| other | everything else (audio, Streamline, ...) |
+
+**States.** Each sample puts a thread in one bucket:
+
+| Bucket | Windows thread state or wait reason |
+|---|---|
+| running | Running |
+| ready | Ready, Standby, DeferredReady: it could run but has no processor |
+| paging | FreePage, PageIn, WrFreePage, WrPageIn, WrVirtualMemory, WrPageOut, or the Transition state: waiting for memory or for a page from disk |
+| waiting on objects | Executive, UserRequest, WrUserRequest, WrQueue, WrLpc*: events, fences, semaphores, I/O |
+| sleeping | DelayExecution, WrDelayExecution: `Sleep` |
+| locks | WrAlertByThreadId, WrKeyedEvent, WrPushLock, WrResource, WrMutex, WrFastMutex, WrGuardedMutex: SRW locks, critical sections, condition variables and Rust's own locks |
+| other | any other wait |
+
+Activity labels are what our code says a title-facing thread was doing when sampled:
+
+| Label | Meaning |
+|---|---|
+| `ExecuteLists` | executing the title's command lists |
+| `Present` | in the title's present |
+| `PresentWait` | waiting inside our present for the line |
+| `FrameWait` | waiting for a frame |
+| `PipelineWait` | waiting for a pipeline being made |
+| `BakeWait` | waiting for a list being translated |
+| `StorageLaneFull` | waiting for room in a DirectStorage lane |
+| `StoragePoll` | polling a DirectStorage request |
+| `MapMemory` | mapping memory |
+| `Other` | anything else |
+
+A thread with no label was in the title's own code or in a part of ours with no label.
+
+**What the patterns point to.** One report is a hint; the same pattern over several stalls is a finding.
+
+- **Title threads paging**, with hard faults in the window line during the stall: the title's memory was paged out and read back from disk. This points at memory: budgets, trimming and residency, the work planned for 0.10.6.3. Compare with the working set and available memory in `stall_report.py`'s table.
+- **Title threads ready but not running**, while our classes ran: the processors were taken, often by threads of ours. This is what the worker plan is for: run the `VICTORY_CORE_PLAN` A/B below.
+- **Title threads in locks, "called from" our exe** (`victory-combined.exe`): they waited on one of our locks or condition variables. That is our contention; the code places name where. Note that our idle pool threads also wait in locks while there is nothing to do, so a lock share in the "ours" class alone means nothing.
+- **Title threads sleeping with `StoragePoll`**, or waiting with `StorageLaneFull`, with requests waiting and an old oldest request: the title waited for DirectStorage. Look at the DirectStorage numbers (queue wait, latency p99, depth) and at the worker plan.
+- **Title threads waiting on objects, "called from" the title image**, or our line standing at a fence wait: the title waited on its own work, such as a GPU fence or its own threads. This is title-side work; the card's clock split shows how much of the idle card it explains.
+- **`PresentWait`**, or the title standing in a present while our line has work: the title waited for us. The submitting thread's phase in the report says where.
+- **Standing in DXGI's `Present`**: the driver or Windows' compositor held the present.
+- **`PipelineWait` or `BakeWait`**: a pipeline being made or a list being translated held the title (pipelines being made is in the report).
+
+`python .\scripts\stall_report.py <log>` puts the reports next to the frame windows, the card's clock split and the memory figures. Useful options:
+
+- `--threshold-ms` (default 500): which windows count as long;
+- `--bucket-s` (default 180): seconds per row of the time table;
+- `--limit` (default 40, `0`: all): how many long windows are listed;
+- `--all-window-lines`: every per-window line, not just those near long frames.
+
+## Switches
+
+All are read once at start, clamped to the range given, and run time only: changing them causes no shader translation. The launcher validates the ranges in Further switches.
+
+| Switch | Default | Range | What |
+|---|---|---|---|
+| `VICTORY_STALL_WATCH` | `1` | `0`/`1` | `0`: no watchdog thread (no window lines, no reports) |
+| `VICTORY_STALL_MS` | `100` | 20-10000 | a gap this long without a title present counts as a stall |
+| `VICTORY_STALL_REPORT_MS` | `250` | 50-60000 | stalls at least this long get a report |
+| `VICTORY_STALL_SAMPLE_MS` | `20` | 5-200 | sampling period during a stall |
+| `VICTORY_STALL_IP` | `1` | `0`/`1` | `0`: never suspend a thread to read its instruction pointer (no code places, no "called from") |
+| `VICTORY_STALL_REPORTS` | `20` | 1-120 | reports per minute for stalls under 1 s (stalls of 1 s or more are always reported, at most 60 per minute) |
+| `VICTORY_CORE_PLAN` | `0` | `0`/`1` | `1`: core-aware counts for the DirectStorage and pipeline workers |
+| `VICTORY_LOG_QUEUE` | `16384` | 0-1048576 | log lines that may wait for the writer thread; `0`: written at once, as before |
+
+## A/B for `VICTORY_CORE_PLAN`
+
+1. Build as above and start the new launcher. Choose the same preset and settings as the run you compare with. Paste the same Further switches, but remove any `VICTORY_DSTORAGE_WORKERS` and `VICTORY_PIPELINE_WORKERS`: an explicit count wins over the plan. Leave Log on "Full".
+2. Baseline: run without `VICTORY_CORE_PLAN` for at least 35 minutes along the same route. In the 0.10.6.1 log the freezes began after 27 minutes. Do not use a 0.10.6.1 log as the baseline: it has no window lines and no stall reports.
+3. Retest: add only `VICTORY_CORE_PLAN=1` and repeat the same route for the same time. The log names the counts the plan chose.
+4. Compare both runs over the same elapsed spans:
+
+   ```powershell
+   python .\scripts\stall_report.py base.log
+   python .\scripts\stall_report.py plan.log
+   python .\scripts\compare_runs.py base.log plan.log --baseline-start 180 --baseline-end 2400 --candidate-start 180 --candidate-end 2400
+   ```
+
+   Look at:
+   - the windows with a frame of 500 ms or more, and of 1 s or more, per time bucket;
+   - in the stall reports, the share of title-thread samples that were ready but not running, and the CPU time of our classes;
+   - the DirectStorage latency p99 and queue depth in the window lines;
+   - median FPS.
+5. Repeat each run at least once. Freezes cluster in time and memory grows over a session, so short runs and different routes are not comparable. Fewer ready samples with no more freezes is not a gain. If paging dominates the reports, the plan is not the lever: note it for 0.10.6.3.
+
+## What is not changed
+
+- Rendering, submission and streaming behaviour and their defaults.
+- Memory budgets, including `VICTORY_VRAM_BUDGET_MB` and `VICTORY_PRIVATE_TARGET_MB`, and residency: MakeResident is called as before. Asynchronous residency, refresh tracking, readback coalescing and pipeline changes are left to 0.10.6.3 and later.
+- Thread priorities, and every pool size unless `VICTORY_CORE_PLAN=1` is set. Explicit worker switches keep their meaning, except that an explicit `VICTORY_DSTORAGE_WORKERS` is capped at 64.
+- Shader translation and the translator's fingerprint (`Cargo.lock` is unchanged).
+- The launcher's switch set, presets and Further-switch handling, apart from validating the new keys.
+- The wording of existing log lines. The card's clock line gains clauses, but its numbers stay the same.
+
+## Validation and limitations
+
+- **Launcher.** The parser tests (`scripts\Test-FurtherSwitches.ps1`) cover every new switch at its bounds and out of range, and check that each is left out of the shader stamp. The launcher compiles with the .NET Framework C# compiler.
+- **Python.** The tests check the version strings, the launcher wiring and this note. They also run the log parser on synthetic lines.
+- **The 0.10.6.1 log.** `stall_report.py` was run on the real log and reproduced the counts above (230, 122 and 37 windows; longest frame 6,734.6 ms).
+- **What was not checked.** The game was not run with this build while this note was written. There is no GPU validation, no measured effect of the watchdog on frame times, and no FPS or stutter gain claimed. The report's exact wording is the code's; this note describes what it holds.
+- **The watchdog's own cost.** It costs a snapshot per second. During a stall it samples, and it briefly suspends up to a few title threads each sample unless `VICTORY_STALL_IP=0`. If a run looks worse with the watchdog, compare with `VICTORY_STALL_IP=0` and then `VICTORY_STALL_WATCH=0`.

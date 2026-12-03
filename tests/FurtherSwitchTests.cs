@@ -30,6 +30,17 @@ namespace Foxhound {
             Check(errors.Count == 0 && entries.Count == 1, "checked active loop switch");
             FurtherSwitches.Parse("VICTORY_WAVE_ACTIVE_LOOP=2", out normalized, out errors);
             Check(errors.Count == 1, "invalid checked active loop switch");
+            // 0.10.6.2: stall watchdog, core-aware worker plan and log queue switches, at their bounds.
+            entries = FurtherSwitches.Parse("VICTORY_STALL_WATCH=0\nVICTORY_STALL_IP=0\nVICTORY_CORE_PLAN=1\nVICTORY_STALL_MS=20\nVICTORY_STALL_REPORT_MS=60000\nVICTORY_STALL_SAMPLE_MS=5\nVICTORY_STALL_REPORTS=120\nVICTORY_LOG_QUEUE=0", out normalized, out errors);
+            Check(errors.Count == 0 && entries.Count == 8, "stall switches at their bounds");
+            entries = FurtherSwitches.Parse("VICTORY_STALL_WATCH=1 VICTORY_STALL_MS=10000VICTORY_STALL_REPORT_MS=50\nSTALL_SAMPLE_MS=200\nSTALL_REPORTS=1\nLOG_QUEUE=1048576", out normalized, out errors);
+            Check(errors.Count == 0 && entries.Count == 6 && entries["VICTORY_STALL_MS"] == "10000" && entries["VICTORY_LOG_QUEUE"] == "1048576", "stall switches joined and unprefixed, other bounds");
+            FurtherSwitches.Parse("VICTORY_STALL_WATCH=2\nVICTORY_STALL_IP=off\nVICTORY_CORE_PLAN=-1\nVICTORY_STALL_MS=19\nVICTORY_STALL_REPORT_MS=60001\nVICTORY_STALL_SAMPLE_MS=4\nVICTORY_STALL_REPORTS=0\nVICTORY_LOG_QUEUE=1048577", out normalized, out errors);
+            Check(errors.Count == 8, "stall switches out of range");
+            FurtherSwitches.Parse("VICTORY_STALL_MS=10001\nVICTORY_STALL_REPORT_MS=49\nVICTORY_STALL_SAMPLE_MS=201\nVICTORY_STALL_REPORTS=121\nVICTORY_LOG_QUEUE=-1\nVICTORY_STALL_MS=100ms", out normalized, out errors);
+            Check(errors.Count == 7, "stall switches over range, signed, with units and conflicting");
+            foreach (string k in new string[] { "VICTORY_STALL_WATCH", "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_IP", "VICTORY_STALL_REPORTS", "VICTORY_CORE_PLAN", "VICTORY_LOG_QUEUE" })
+                Check(Array.IndexOf(Settings.NotOfShaders, k) >= 0, "run-time switch left out of the shader stamp: " + k);
             Console.WriteLine("FurtherSwitches tests passed."); return 0;
         }
     }
