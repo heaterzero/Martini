@@ -33,6 +33,7 @@ use victory_formats::bcpack::{self, Tables};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put};
+use crate::storage_stats::{STATS, Stats, stamp};
 use crate::{HleModule, hle_export};
 
 /// The factory interface the title asks for.
@@ -564,6 +565,9 @@ struct Lanes {
     /// BCPack bytes written and time spent on them.
     bcpack: (u64, std::time::Duration),
     since: Option<std::time::Instant>,
+    /// The numbers the stall watchdog reads without this lock
+    /// ([`crate::storage_stats`]).
+    stats: &'static Stats,
 }
 
 /// A queue's requests in the scheduler.
@@ -622,6 +626,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     refused: 0,
                     bcpack: Default::default(),
                     since: None,
+                    stats: &STATS,
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
@@ -629,7 +634,8 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        // As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<n>`: that many), below
+        // As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<1..64>`: that many;
+        // `VICTORY_CORE_PLAN=1`: the core plan's, [`worker_count`]), below
         // normal priority (`VICTORY_DSTORAGE_PRIORITY=<-2..2>`, 0: normal, as before
         // 2026-11-27). While a scene streams in, all of them unpack at once: in a crowded
         // cutscene (timeline tl5, 176 s into a new game, 62 ms a frame) 16 workers ran 10 ms
@@ -639,13 +645,12 @@ fn scheduler() -> Option<&'static Scheduler> {
         // runs above normal (`runtime::ahead_of_other_programs`), so they still come before
         // other programs' threads.
         let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<i32>().ok());
-        let workers = match number("VICTORY_DSTORAGE_WORKERS") {
-            Some(n) if n > 0 => n as usize,
-            _ => std::thread::available_parallelism().map_or(4, |n| n.get()),
-        };
+        let (workers, rule) = worker_count(number("VICTORY_DSTORAGE_WORKERS"), || {
+            victory_gpu::core_plan().map(|plan| plan.storage_workers)
+        });
         let priority = number("VICTORY_DSTORAGE_PRIORITY").map_or(-1, |p| p.clamp(-2, 2));
         let started = (0..workers)
-            .filter(|i| {
+            .filter(|&i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
                     .spawn(move || {
@@ -655,14 +660,65 @@ fn scheduler() -> Option<&'static Scheduler> {
                             // SAFETY: this thread's own priority.
                             unsafe { SetThreadPriority(GetCurrentThread(), priority) };
                         }
-                        work(scheduler)
+                        work(scheduler, i)
                     })
                     .is_ok()
             })
             .count();
-        tracing::info!(workers = started, priority, "dstorage: workers (VICTORY_DSTORAGE_WORKERS, VICTORY_DSTORAGE_PRIORITY)");
+        tracing::info!(
+            workers = started,
+            priority,
+            chosen_by = %rule.switch(),
+            "dstorage: workers (VICTORY_DSTORAGE_WORKERS, VICTORY_DSTORAGE_PRIORITY); how many: {}",
+            rule.words()
+        );
     });
     Some(scheduler)
+}
+
+/// Most workers `VICTORY_DSTORAGE_WORKERS` may ask for.
+const MOST_WORKERS: usize = 64;
+
+/// Which rule chose the number of workers ([`worker_count`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkerRule {
+    Asked,
+    CorePlan,
+    Logical,
+}
+
+impl WorkerRule {
+    /// The switch that chose (or `logical_processors`), for the log line's field.
+    fn switch(self) -> &'static str {
+        match self {
+            WorkerRule::Asked => "VICTORY_DSTORAGE_WORKERS",
+            WorkerRule::CorePlan => "VICTORY_CORE_PLAN",
+            WorkerRule::Logical => "logical_processors",
+        }
+    }
+
+    /// In words, for the log line.
+    fn words(self) -> &'static str {
+        match self {
+            WorkerRule::Asked => "as many as asked for (VICTORY_DSTORAGE_WORKERS, 1..64)",
+            WorkerRule::CorePlan => "the core plan's (VICTORY_CORE_PLAN=1)",
+            WorkerRule::Logical => "one per logical processor, as before (VICTORY_CORE_PLAN=1: the core plan's)",
+        }
+    }
+}
+
+/// How many workers, and by which rule: `asked` (`VICTORY_DSTORAGE_WORKERS`,
+/// used when above 0, at most [`MOST_WORKERS`]) wins; then the core plan's
+/// count (`VICTORY_CORE_PLAN=1`, asked for only then); then one per logical
+/// processor, as before.
+fn worker_count(asked: Option<i32>, plan: impl FnOnce() -> Option<usize>) -> (usize, WorkerRule) {
+    match asked {
+        Some(n) if n > 0 => ((n as usize).min(MOST_WORKERS), WorkerRule::Asked),
+        _ => match plan() {
+            Some(n) => (n.max(1), WorkerRule::CorePlan),
+            None => (std::thread::available_parallelism().map_or(4, |n| n.get()), WorkerRule::Logical),
+        },
+    }
 }
 
 impl Scheduler {
@@ -794,16 +850,21 @@ pub(crate) mod stream_log {
     }
 }
 
-/// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler) {
+/// A worker (number `worker`): runs the next read of the most deserving
+/// queue.
+fn work(scheduler: &'static Scheduler, worker: usize) {
     let mut lanes = scheduler.lock();
     loop {
         let Some(job) = lanes.start() else {
             lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;
         };
+        let stats = lanes.stats;
         drop(lanes);
         let started = std::time::Instant::now();
+        // Until the request is finished below: its wait is counted, and it
+        // is the oldest running if it runs long.
+        let _running = stats.running(worker, job.note.submitted_at);
         let traced = Traced::start(&job);
         let reading = victory_gpu::timeline::span("streaming: a request");
         let result = execute(&job.request);
@@ -882,6 +943,7 @@ impl Lanes {
         let staging = staging_bytes(&request);
         lane.reads.pop_front();
         lane.running.insert(seq);
+        self.stats.taken();
         self.staged += staging;
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
         self.now = self.now.max(self.clock[class]);
@@ -899,13 +961,28 @@ impl Lanes {
 
     fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) {
         self.staged -= job.staging;
+        self.stats.finished(result.is_ok().then_some(u64::from(job.request.destination_size)));
         if let Some(lane) = self.lanes.get_mut(&job.lane) {
             lane.running.remove(&job.seq);
             if let Err(hr) = result {
                 lane.failures.insert(job.seq, hr);
             }
-            lane.flush();
+            lane.flush(self.stats);
         }
+    }
+
+    /// Closes queue `id`: what was not started is dropped. False if there
+    /// is no such queue.
+    fn close(&mut self, id: u64) -> bool {
+        let Some(lane) = self.lanes.get_mut(&id) else {
+            return false;
+        };
+        lane.closed = true;
+        lane.unsubmitted.clear();
+        self.stats.dropped(lane.reads.len());
+        lane.reads.clear();
+        lane.statuses.clear(); // releases their arrays
+        true
     }
 
     /// Moves a queue's enqueued commands to the workers; `early` when the
@@ -930,18 +1007,25 @@ impl Lanes {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
         trace_batch(id, &lane.unsubmitted, early);
+        let now = stamp();
+        let mut reads = 0;
         for command in std::mem::take(&mut lane.unsubmitted) {
             let seq = self.next_seq;
             self.next_seq += 1;
             match command {
                 Command::Read(mut read) => {
-                    read.note.submitted(&read.request, early);
+                    read.note.submitted(&read.request, early, now);
                     lane.reads.push_back((seq, read));
+                    reads += 1;
                 }
-                Command::Status(status) => lane.statuses.push_back((seq, status)),
+                Command::Status(mut status) => {
+                    status.submitted = now;
+                    lane.statuses.push_back((seq, status));
+                }
             }
         }
-        lane.flush();
+        self.stats.submitted(reads);
+        lane.flush(self.stats);
     }
 }
 
@@ -965,8 +1049,9 @@ impl Lane {
         self.unsubmitted.len() + self.reads.len() + self.statuses.len() + self.running.len()
     }
 
-    /// Writes the status entries whose earlier reads have all finished.
-    fn flush(&mut self) {
+    /// Writes the status entries whose earlier reads have all finished;
+    /// `stats` counts how long each took from its submit.
+    fn flush(&mut self, stats: &Stats) {
         while let Some(&(seq, _)) = self.statuses.front() {
             let waiting = self.reads.front().map(|r| r.0);
             if waiting.into_iter().chain(self.running.first().copied()).any(|s| s < seq) {
@@ -984,6 +1069,7 @@ impl Lane {
                 stream_log::line(format_args!("S\t{:x}\t{seq}\t{}\t{at}", status.array as usize, status.enqueued));
                 status.written().store(at, Ordering::Relaxed);
             }
+            stats.written(status.submitted, stamp());
             status
                 .entry()
                 .store(first.unwrap_or(S_OK), Ordering::Release);
@@ -1010,13 +1096,9 @@ fn close_lane(id: u64) {
         return;
     };
     let mut lanes = scheduler.lock();
-    let Some(lane) = lanes.lanes.get_mut(&id) else {
+    if !lanes.close(id) {
         return;
-    };
-    lane.closed = true;
-    lane.unsubmitted.clear();
-    lane.reads.clear();
-    lane.statuses.clear(); // releases their arrays
+    }
     while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
         lanes = scheduler
             .finished
@@ -1087,7 +1169,7 @@ fn trace() -> u8 {
 
 /// When a request was enqueued and submitted, and what its page list held
 /// then (a hash; 0 without a list). Only filled in for the trace, but for
-/// `early`.
+/// `early` and `submitted_at`.
 #[derive(Clone, Copy, Default)]
 struct Note {
     enqueued: Option<std::time::Instant>,
@@ -1096,6 +1178,9 @@ struct Note {
     at_submit: u64,
     /// Started before the title's submit.
     early: bool,
+    /// When submitted, always (a [`stamp`]; 0: not yet), for the stall
+    /// watchdog's numbers.
+    submitted_at: u64,
 }
 
 impl Note {
@@ -1111,8 +1196,10 @@ impl Note {
         }
     }
 
-    fn submitted(&mut self, request: &Request, early: bool) {
+    /// Submitted at stamp `at`.
+    fn submitted(&mut self, request: &Request, early: bool, at: u64) {
         self.early = early;
+        self.submitted_at = at;
         if trace() > 0 || stream_log::on() {
             self.submitted = Some(std::time::Instant::now());
         }
@@ -1272,6 +1359,9 @@ struct Status {
     index: u32,
     /// For the log.
     enqueued: u64,
+    /// When submitted (a [`stamp`]; 0: not yet), for the stall watchdog's
+    /// numbers.
+    submitted: u64,
 }
 
 impl Drop for Status {
@@ -1313,7 +1403,7 @@ extern "system" fn enqueue_status(this: QueueRef, array: Array, index: u32) {
     entry.store(E_PENDING, Ordering::Release);
     add_ref_instance(array);
     let enqueued = stream_log::now();
-    queue(this, Command::Status(Status { array, index, enqueued }));
+    queue(this, Command::Status(Status { array, index, enqueued, submitted: 0 }));
 }
 
 /// Whether a queue submits itself once half of it is enqueued
@@ -1342,6 +1432,9 @@ fn queue(this: QueueRef, command: Command) {
         return;
     };
     let mut lanes = scheduler.lock();
+    // From the first wait for room on: counted, and the thread labelled,
+    // until there is room (or the queue is closed).
+    let mut full = None;
     loop {
         let Some(lane) = lanes.lanes.get(&id).filter(|l| !l.closed) else {
             return; // closed: dropped (a status releases its array)
@@ -1360,11 +1453,16 @@ fn queue(this: QueueRef, command: Command) {
             scheduler.work.notify_all();
             continue;
         }
+        if full.is_none() {
+            let stats: &'static Stats = lanes.stats;
+            full = Some(stats.lane_full());
+        }
         lanes = scheduler
             .finished
             .wait(lanes)
             .unwrap_or_else(|e| e.into_inner());
     }
+    drop(full);
     let Some(lane) = lanes.lanes.get_mut(&id) else {
         return;
     };
@@ -2248,6 +2346,7 @@ mod tests {
             refused: 0,
             bcpack: Default::default(),
             since: None,
+            stats: Box::leak(Box::new(Stats::new())),
         }
     }
 
@@ -2337,7 +2436,7 @@ mod tests {
         let array = status_array(2).cast::<Instance<StatusArray>>();
         let status = |index| {
             add_ref_instance(array);
-            Command::Status(Status { array, index, enqueued: 0 })
+            Command::Status(Status { array, index, enqueued: 0, submitted: 0 })
         };
         read(&mut l, 0, 0, 16);
         read(&mut l, 0, 0, 16);
@@ -2357,6 +2456,68 @@ mod tests {
         assert_eq!(results(), (E_PENDING, E_PENDING));
         l.finish(&jobs[1], Err(INVALID_DATA));
         assert_eq!(results(), (INVALID_DATA, S_OK));
+    }
+
+    #[test]
+    fn the_watchdogs_numbers_follow_requests_from_submit_to_close() {
+        let mut l = lanes(STAGING);
+        l.lanes.insert(0, Lane::new(0, 64));
+        let array = status_array(1).cast::<Instance<StatusArray>>();
+        for _ in 0..3 {
+            read(&mut l, 0, 0, 16);
+        }
+        add_ref_instance(array);
+        // SAFETY: an array we created.
+        let entries = unsafe { &(*array).state.entries };
+        entries[0].store(E_PENDING, Ordering::Release);
+        let status = Status { array, index: 0, enqueued: 0, submitted: 0 };
+        l.lanes.get_mut(&0).unwrap().unsubmitted.push(Command::Status(status));
+        read(&mut l, 0, 0, 16);
+        assert_eq!(l.stats.depth(), (0, 0), "enqueued, not submitted");
+        l.submit(0, false);
+        assert_eq!(l.stats.depth(), (4, 0));
+        let jobs: Vec<Job> = (0..3).map(|_| l.start().unwrap()).collect();
+        assert!(jobs.iter().all(|job| job.note.submitted_at != 0), "every submitted read is stamped");
+        assert_eq!(l.stats.depth(), (1, 3));
+        l.finish(&jobs[0], Ok(()));
+        l.finish(&jobs[1], Err(INVALID_DATA));
+        assert_eq!(l.stats.depth(), (1, 1));
+        // The status is written once the third read is done, and counted
+        // from the submit.
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(result(array.cast(), 0), E_PENDING);
+        l.finish(&jobs[2], Ok(()));
+        assert_eq!(result(array.cast(), 0), INVALID_DATA);
+        let window = l.stats.window();
+        assert_eq!((window.completed, window.bytes), (3, 32), "the failed read delivered nothing");
+        let [_, _, longest] = window.latency_us;
+        assert!((2_000..10_000_000).contains(&longest), "{:?}", window.latency_us);
+        assert_eq!(window.queue_wait_us, [0; 3], "counted by the workers, which these lanes have none of");
+        // Closed: the read never taken is dropped; one taken still runs.
+        let last = l.start().unwrap();
+        read(&mut l, 0, 0, 16);
+        l.submit(0, false);
+        assert_eq!(l.stats.depth(), (1, 1));
+        assert!(l.close(0));
+        assert_eq!(l.stats.depth(), (0, 1));
+        l.finish(&last, Ok(()));
+        assert_eq!(l.stats.depth(), (0, 0));
+        assert!(!l.close(7), "no such queue");
+    }
+
+    #[test]
+    fn workers_as_asked_then_by_the_core_plan_then_one_per_processor() {
+        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let plan = || Some(8);
+        assert_eq!(worker_count(Some(6), plan), (6, WorkerRule::Asked));
+        assert_eq!(worker_count(Some(500), plan), (64, WorkerRule::Asked), "at most 64");
+        // 0 or less, or nothing parsed, is not asking.
+        assert_eq!(worker_count(Some(0), plan), (8, WorkerRule::CorePlan));
+        assert_eq!(worker_count(Some(-3), plan), (8, WorkerRule::CorePlan));
+        assert_eq!(worker_count(None, plan), (8, WorkerRule::CorePlan));
+        assert_eq!(worker_count(None, || None), (logical, WorkerRule::Logical));
+        // An explicit count does not ask for the plan (which says so in the log).
+        assert_eq!(worker_count(Some(2), || unreachable!()), (2, WorkerRule::Asked));
     }
 
     #[test]
