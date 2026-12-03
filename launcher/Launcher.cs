@@ -38,7 +38,7 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
 [assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.10.6.1")]
+[assembly: AssemblyFileVersion("0.10.6.2")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace Foxhound
@@ -132,7 +132,7 @@ namespace Foxhound
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
         public static readonly string LogDir = Path.Combine(Dir, "logs");
         readonly Dictionary<string, string> values = new Dictionary<string, string>();
-        static string File_ { get { return Path.Combine(Dir, "launcher-0.10.6.1.ini"); } }
+        static string File_ { get { return Path.Combine(Dir, "launcher-0.10.6.2.ini"); } }
 
         public static Store Load()
         {
@@ -140,7 +140,8 @@ namespace Foxhound
             try
             {
                 bool fresh = !File.Exists(File_);
-                string previous = Path.Combine(Dir, "launcher-0.10.6.ini");
+                string previous = Path.Combine(Dir, "launcher-0.10.6.1.ini");
+                if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.6.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.1.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.0.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.9.9.ini");
@@ -430,10 +431,13 @@ namespace Foxhound
         static readonly Regex Assignment = new Regex(@"^([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$");
         static readonly HashSet<string> BooleanKeys = new HashSet<string>(new string[] {
             "VICTORY_DSTORAGE_OLDEST_FIRST", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_REUSE_BATCH_VECS", "VICTORY_REUSE_DESCRIPTOR_SCRATCH", "VICTORY_TEXTURE_NO_WAIT", "VICTORY_WC_NO_BACK", "VICTORY_JOIN_RANGES_IN_PLACE", "VICTORY_RELAY_INDEX_RANGES", "VICTORY_DESCRIPTOR_CLIP_SYNC", "VICTORY_THIN_SMART_YIELD", "VICTORY_ROOT_INDEX_REMAP", "VICTORY_DESCRIPTOR_STACK_BITS", "VICTORY_DESCRIPTOR_ADAPT_JOBS", "VICTORY_REFRESH_INLINE_ONE", "VICTORY_SNAPSHOT_SORTED", "VICTORY_TRIM_BATCH_PRESSURE", "VICTORY_REFRESH_AHEAD_CHUNKS", "VICTORY_WAIT_RESIDENT", "VICTORY_WAVE_THREADED_RETRY", "VICTORY_WAVE_RETRY_ALL_FORMS", "VICTORY_WAVE_COMPOSE_FORMS", "VICTORY_WAVE_WHY", "VICTORY_BINDING_DIAGNOSTICS", "VICTORY_WATER_TILE_APPEND", "VICTORY_WATER_LOCAL_PLAIN", "VICTORY_WATER_ALL_WRITE", "VICTORY_RT_RESOLVE", "VICTORY_BVH_BUILDER",
-            "VICTORY_THIN", "VICTORY_ASYNC_SUBMIT", "VICTORY_BATCH_BUFFER_TRANSFERS", "VICTORY_AMBIENT_PARALLEL", "VICTORY_AMBIENT_FILTER_GREEN", "VICTORY_AMBIENT_ESTIMATE_ONLY", "VICTORY_AMBIENT_FRESH_MEAN", "VICTORY_EXACT_NO_WAIT", "VICTORY_TEXTURE_GUARD", "VICTORY_REFRESH_CHECK", "VICTORY_GEOMETRY_STRICT", "VICTORY_AMBIENT_FLAT", "VICTORY_DESCRIPTOR_SAFE_HASH", "VICTORY_WAVE_DEEP_THREAD", "VICTORY_WAVE_ACTIVE_LOOP", "VICTORY_BVH_PREFLIGHT"
+            "VICTORY_THIN", "VICTORY_ASYNC_SUBMIT", "VICTORY_BATCH_BUFFER_TRANSFERS", "VICTORY_AMBIENT_PARALLEL", "VICTORY_AMBIENT_FILTER_GREEN", "VICTORY_AMBIENT_ESTIMATE_ONLY", "VICTORY_AMBIENT_FRESH_MEAN", "VICTORY_EXACT_NO_WAIT", "VICTORY_TEXTURE_GUARD", "VICTORY_REFRESH_CHECK", "VICTORY_GEOMETRY_STRICT", "VICTORY_AMBIENT_FLAT", "VICTORY_DESCRIPTOR_SAFE_HASH", "VICTORY_WAVE_DEEP_THREAD", "VICTORY_WAVE_ACTIVE_LOOP", "VICTORY_BVH_PREFLIGHT",
+            // 0.10.6.2: the stall watchdog, its instruction-pointer samples and the core-aware worker plan.
+            "VICTORY_STALL_WATCH", "VICTORY_STALL_IP", "VICTORY_CORE_PLAN"
         }, StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> IntegerKeys = new HashSet<string>(new string[] {
-            "VICTORY_WINDOWS_BAR_MB", "VICTORY_VRAM_BUDGET_MB", "VICTORY_THIN_QUANTUM", "VICTORY_THIN_THREADS", "VICTORY_REFRESH_AHEAD_CHUNK_SIZE", "VICTORY_AHEAD_KEEP", "VICTORY_PRIVATE_TARGET_MB", "VICTORY_REFRESH_FRONT_CHUNK_SIZE", "VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES", "VICTORY_FRAMEGEN"
+            "VICTORY_WINDOWS_BAR_MB", "VICTORY_VRAM_BUDGET_MB", "VICTORY_THIN_QUANTUM", "VICTORY_THIN_THREADS", "VICTORY_REFRESH_AHEAD_CHUNK_SIZE", "VICTORY_AHEAD_KEEP", "VICTORY_PRIVATE_TARGET_MB", "VICTORY_REFRESH_FRONT_CHUNK_SIZE", "VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES", "VICTORY_FRAMEGEN",
+            "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_REPORTS", "VICTORY_LOG_QUEUE"
         }, StringComparer.OrdinalIgnoreCase);
         static bool ValidValue(string key, string value)
         {
@@ -455,6 +459,12 @@ namespace Foxhound
                 if (key == "VICTORY_REFRESH_AHEAD_CHUNK_SIZE" || key == "VICTORY_REFRESH_FRONT_CHUNK_SIZE") return n >= 1 && n <= 32;
                 if (key == "VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES") return n >= 1 && n <= 30;
                 if (key == "VICTORY_PRIVATE_TARGET_MB") return n >= 1024 && n <= 262144;
+                // 0.10.6.2 stall watchdog and log writer: the ranges the renderer clamps to.
+                if (key == "VICTORY_STALL_MS") return n >= 20 && n <= 10000;
+                if (key == "VICTORY_STALL_REPORT_MS") return n >= 50 && n <= 60000;
+                if (key == "VICTORY_STALL_SAMPLE_MS") return n >= 5 && n <= 200;
+                if (key == "VICTORY_STALL_REPORTS") return n >= 1 && n <= 120;
+                if (key == "VICTORY_LOG_QUEUE") return n <= 1048576;
             }
             return true;
         }
@@ -704,6 +714,8 @@ namespace Foxhound
             "VICTORY_REFLECT_MOST", "VICTORY_REFLECT_MAX", "VICTORY_DESCRIPTOR_SAFE_HASH", "VICTORY_BVH_PREFLIGHT", "VICTORY_AMBIENT_ALPHA", "VICTORY_AMBIENT_ONCE", "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_AIR_MAX", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_BATCH_BUFFER_TRANSFERS", "VICTORY_AMBIENT_PARALLEL", "VICTORY_AMBIENT_FILTER_GREEN", "VICTORY_AMBIENT_ESTIMATE_ONLY", "VICTORY_AMBIENT_FRESH_MEAN", "VICTORY_EXACT_NO_WAIT", "VICTORY_TEXTURE_GUARD", "VICTORY_REFRESH_CHECK", "VICTORY_GEOMETRY_STRICT", "VICTORY_AMBIENT_FLAT",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR",
+            // 0.10.6.2: the stall watchdog, the core-aware worker plan and the log writer's queue (run time only).
+            "VICTORY_STALL_WATCH", "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_IP", "VICTORY_STALL_REPORTS", "VICTORY_CORE_PLAN", "VICTORY_LOG_QUEUE",
         };
 
         public static bool SeriesS(Store s) { return s.Get("runtime_preset", "recovery") == "recovery" || s.Get("resolution", "1440") == "1080"; }
@@ -2620,7 +2632,7 @@ namespace Foxhound
         [STAThread]
         static int Main(string[] args)
         {
-            StartupLog.Write("Combined recovery preview launcher 0.10.6.1 entered Main (CLR " + Environment.Version + ").");
+            StartupLog.Write("Combined recovery preview launcher 0.10.6.2 entered Main (CLR " + Environment.Version + ").");
             if (args.Length == 1 && args[0] == "--check-launcher")
             {
                 string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);

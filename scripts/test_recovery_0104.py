@@ -48,8 +48,8 @@ class Recovery(unittest.TestCase):
         self.assertEqual(read_profile('Descriptor-Isolation-Switches.txt'),b|{'VICTORY_ROOT_INDEX_REMAP':'1'})
         self.assertEqual(read_profile('Geometry-Strict-Isolation-Switches.txt'),b|{'VICTORY_THIN':'0','VICTORY_ASYNC_SUBMIT':'0','VICTORY_GEOMETRY_STRICT':'1'})
         self.assertEqual(read_profile('History-Independent-Switches.txt'),b|{'VICTORY_AMBIENT':'constant:0.35','VICTORY_AMBIENT_FLAT':'1','VICTORY_AMBIENT_AIR_MAX':'0.05','VICTORY_AMBIENT_SPECULAR':'0'})
-        self.assertIn('foxhound renderer 0.10.6.1',(ROOT/'apps/victory/src/run.rs').read_text())
-        self.assertIn('unified-0.10.6.1-architecture',(ROOT/'Build-Unified.ps1').read_text())
+        self.assertIn('foxhound renderer 0.10.6.2',(ROOT/'apps/victory/src/run.rs').read_text())
+        self.assertIn('unified-0.10.6.2-stutter',(ROOT/'Build-Unified.ps1').read_text())
     def test_diagnostic_semantics(self):
         s=(GPU/'ambient.rs').read_text()
         self.assertIn('Role::Miss => specular().is_some()',s)
