@@ -6,6 +6,10 @@ Foxhound Unified grew out of the Foxhound-Mandy Combined 0.8.2.4 source, itself 
 
 > **Private development repository — public distribution on hold.** The current tree has an unresolved XCL code-provenance and licensing issue. See the [provenance report](https://github.com/tannerd2006-png/foxhound-unified/blob/licensing/xcl-remediation/docs/licensing/xcl-provenance.md). No affected source archive or binary is approved for public distribution until the issue is resolved. The project does not distribute game assets or endorse unauthorized copies. It is independent of the upstream projects, hardware vendors and title publisher.
 
+## Experimental preview preparation
+
+The proposed **v0.9.5.1 Experimental Preview** is a release-preparation project, not an available build. Public distribution remains on hold. See the [private release plan](docs/releases/v0.9.5.1-preview-plan.md), [draft release notes](docs/releases/v0.9.5.1-release-notes.md) and [tracking issue #2](https://github.com/heaterzero/Refoxhound/issues/2). Current development and historical version identities are unchanged.
+
 ## Project origins and upstream relationships
 
 | Project | Relationship to Foxhound Unified |
