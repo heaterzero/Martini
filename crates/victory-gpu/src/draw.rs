@@ -780,6 +780,7 @@ fn copy_key<T>(copy: &std::sync::Arc<T>) -> usize {
 mod heap_sweep;
 
 /// The indexed implementation keeps one span per live copy as slots change.
+#[allow(clippy::large_enum_variant)]
 enum HeapSweep<T> {
     Indexed(heap_sweep::IndexedSweep<T>),
     Legacy(HeapRanges<std::sync::Arc<T>>),
@@ -960,7 +961,7 @@ mod heap_range_tests {
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 let slot = if i < 180 { (seed >> 11) % 800 * parts + part } else { (seed >> 9) % 12800 };
                 let changes = seed.rotate_left(13);
-                let range = (changes % 7 != 0).then(|| {
+                let range = (!changes.is_multiple_of(7)).then(|| {
                     let from = u64::from(changes % 239) * 64;
                     (copies[(changes % 43) as usize].clone(), from, from + 256 + u64::from(seed % 1024))
                 });
@@ -4148,7 +4149,7 @@ impl State {
         let Some(heap) = title_heap.host() else { return false; };
         let handle_for = |slot: u8, offset: u32, table: u64| {
             if title_heap.samplers() || !self.heap_of(table).is_some_and(|h| std::ptr::eq(h, title_heap))
-                || (table - title_heap.start) % 32 != 0 { return None; }
+                || !(table - title_heap.start).is_multiple_of(32) { return None; }
             let guest = table.checked_add(u64::from(offset) * 4)?;
             title_heap.index(guest)?;
             let remap = self.ambient_tables.iter().find(|m| m.0 == slot);

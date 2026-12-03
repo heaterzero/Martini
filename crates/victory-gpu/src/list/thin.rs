@@ -158,6 +158,7 @@ impl Front {
         }
         let Some(recording) = self.recording.clone() else { return };
         self.hand_over();
+        let _waiting = crate::activity::enter(crate::activity::Activity::BakeWait);
         let began = std::time::Instant::now();
         if in_order() >= 2 {
             let live: Vec<Arc<Recording>> = held(&LIVE).iter().filter_map(std::sync::Weak::upgrade).collect();

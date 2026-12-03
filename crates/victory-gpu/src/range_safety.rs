@@ -15,7 +15,7 @@ pub(crate) fn contains_span(base: u64, width: u64, address: u64, len: u64) -> bo
 /// may not spill into dynamic slots; snapshot tables must stay in them.
 /// Both the byte base and dword offset must name a 32-byte descriptor.
 pub(crate) fn lighting_slot(base: u32, dword: u32, resident: u32, dynamic: u32, remapped: bool) -> Option<u32> {
-    if base % 32 != 0 || dword % 8 != 0 { return None; }
+    if !base.is_multiple_of(32) || !dword.is_multiple_of(8) { return None; }
     let first = base / 32;
     let index = first.checked_add(dword / 8)?;
     if remapped {
@@ -58,7 +58,7 @@ pub(crate) fn rectangle_span(base: u64, size: u32, first: u32, count: u32, strid
 /// draw range fully inside the declared view. Unknown formats fail closed.
 pub(crate) fn index_span(address: u64, bytes: u32, first: u32, count: u32, format: u32) -> Option<(u64, u64)> {
     let unit = match format { 57 => 2, 42 => 4, _ => return None };
-    if address == 0 || address % unit != 0 { return None; }
+    if address == 0 || !address.is_multiple_of(unit) { return None; }
     let (start, len) = view_span(address, u64::from(first), count, unit)?;
     if start.checked_sub(address)?.checked_add(len)? > u64::from(bytes) { return None; }
     Some((start, len))
@@ -71,6 +71,7 @@ pub(crate) fn lighting_depth_view(format: u32, dimension: u32, mip: u32, levels:
 }
 
 /// The fallback assumes it can write the entire base-level 2D or 3D image.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lighting_image_view(format: u32, dimension: u32, mip: u32, plane_or_first: u32,
     slices: u32, expected_format: u32, volume: bool, depth: u32) -> bool {
     format == expected_format && mip == 0 && plane_or_first == 0 &&

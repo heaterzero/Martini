@@ -2074,8 +2074,9 @@ fn workers() -> &'static Workers {
         busy_at: AtomicU64::new(0),
     });
     STARTED.call_once(|| {
+        let mut started = 0;
         for i in 0..wide_threads() {
-            let _ = std::thread::Builder::new().name(format!("victory-wide-{i}")).spawn(move || {
+            let spawned = std::thread::Builder::new().name(format!("victory-wide-{i}")).spawn(move || {
                 crate::cores::keep_helper_on_fast_cores("victory-wide");
                 let workers = WORKERS.get().expect("made above");
                 loop {
@@ -2116,7 +2117,9 @@ fn workers() -> &'static Workers {
                     workers.busy_at.store(now_us(), Ordering::Relaxed);
                 }
             });
+            started += usize::from(spawned.is_ok());
         }
+        tracing::info!("victory-wide threads started: {started} (VICTORY_WIDE_THREADS)");
     });
     workers
 }

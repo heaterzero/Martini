@@ -12,9 +12,11 @@
 //! descriptor heaps, [`root`] root signatures, [`query`] query heaps,
 //! [`signature`] command signatures, [`pipeline`] pipeline states,
 //! [`frame`] frame pacing, [`object`] what all console graphics objects
-//! share, [`console`] which console model the title sees. Planned:
+//! share, [`console`] which console model the title sees, [`activity`]
+//! what threads are doing inside our calls (for the stall watchdog). Planned:
 //! `present` (swap chain).
 
+pub mod activity;
 #[cfg(windows)]
 mod ahead;
 mod ambient;
@@ -127,6 +129,20 @@ pub fn frame_phase() -> u32 {
 pub fn frames_begun() -> u64 {
     frame::current()
 }
+
+/// The shared clock of the GPU side: microseconds since its first reading.
+/// Stamps of it are kept as `now_us() + 1`, so that 0 means "never".
+#[cfg(windows)]
+pub fn now_us() -> u64 {
+    host::now_us()
+}
+#[cfg(windows)]
+pub use cores::{CorePlan, core_plan, physical_cores};
+#[cfg(windows)]
+pub use host::stall::{
+    HostContext, Role, VideoMemory, frames_shown, host_context, last_shown_us, last_title_present_us, meter_cost,
+    set_before_exit, title_presents, title_threads, video_memory,
+};
 #[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
 #[cfg(windows)]

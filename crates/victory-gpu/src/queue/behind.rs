@@ -50,6 +50,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::This;
+use crate::host::stall::{Standing, line_stands};
 
 /// One thing in the line: what it stands at, if it does, and what it does.
 pub(super) trait Work: Send {
@@ -106,6 +107,11 @@ pub(super) trait Work: Send {
     /// Told just before [`Work::go`] of a submission: the highest mark of
     /// what it is made of and of the waits its queue went past.
     fn marked(&mut self, _mark: u64) {}
+    /// What the line stands at while this is the first of its queue's and
+    /// not free to go (for the stall report and the card's clock).
+    fn standing(&self) -> Standing {
+        Standing::Nothing
+    }
 }
 
 struct Entry<W> {
@@ -287,9 +293,37 @@ impl<W: Work> Lane<W> {
             self.look(limit);
             let mut state = self.lock();
             state.served = state.served.max(asked);
+            let standing = Self::standing(&state);
             drop(state);
+            line_stands(standing);
             self.moved.notify_all();
         }
+    }
+
+    /// What the line stands at when nothing in it is free to run: lists
+    /// still being translated if a queue's first entry is such (nothing goes
+    /// before they are, [`Lane::step`]), else the wait the oldest first entry
+    /// of a queue stands at, if one does.
+    fn standing(state: &State<W>) -> Standing {
+        let mut queues = [0usize; 16];
+        let mut known = 0;
+        let mut at = Standing::Nothing;
+        for e in &state.items {
+            if queues[..known].contains(&e.queue) {
+                continue;
+            }
+            if known < queues.len() {
+                queues[known] = e.queue;
+                known += 1;
+            }
+            match e.what.standing() {
+                Standing::Lists => return Standing::Lists,
+                Standing::Nothing => {}
+                wait if at == Standing::Nothing => at = wait,
+                _ => {}
+            }
+        }
+        at
     }
 
     /// Does what is free to run of the entries before number `limit`.
@@ -362,6 +396,8 @@ impl<W: Work> Lane<W> {
             state.running = Some(entry.queue);
             entry
         };
+        // It runs: the line stands at nothing now.
+        line_stands(Standing::Nothing);
         let (shows, mut runs) = (entry.what.shows(), usize::from(entry.what.runs()));
         // The highest mark of what it is made of (`crate::heap_marks`).
         let mut mark = entry.mark;
@@ -536,6 +572,15 @@ impl Work for Job {
 
     fn marked(&mut self, mark: u64) {
         crate::heap_marks::set_mark(mark);
+    }
+
+    fn standing(&self) -> Standing {
+        match self {
+            Job::Wait(..) => Standing::FenceWait,
+            Job::Value(..) => Standing::MemoryValue,
+            Job::Lists(..) => Standing::Lists,
+            _ => Standing::Nothing,
+        }
     }
 
     fn met(ask: &Ask) -> bool {
@@ -941,7 +986,9 @@ pub(super) fn present(
     LANE.push(this as usize, [Job::Present(texture, overlay, shown)]);
     let began = Instant::now();
     let _waiting = crate::timeline::span("a present waits for the one before it to be sent");
+    let at_present = crate::host::stall::title_at_present();
     LANE.wait_presents(frames_most());
+    drop(at_present);
     STATS[AT_PRESENT].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
 }
 
