@@ -1,0 +1,810 @@
+use super::*;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Condvar, Mutex};
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+
+// --- switches ------------------------------------------------------------------
+
+fn switches_of(pairs: &'static [(&'static str, &'static str)]) -> Switches {
+    Switches::read_with(|name| pairs.iter().find(|p| p.0 == name).map(|p| p.1.to_owned()))
+}
+
+#[test]
+fn the_switches_have_their_defaults_and_are_clamped() {
+    let defaults = Switches { watch: true, stall_ms: 100, report_ms: 250, sample_ms: 20, ip: true, reports: 20 };
+    assert_eq!(switches_of(&[]), defaults);
+    let low = switches_of(&[
+        ("VICTORY_STALL_WATCH", "0"),
+        ("VICTORY_STALL_MS", "1"),
+        ("VICTORY_STALL_REPORT_MS", "5"),
+        ("VICTORY_STALL_SAMPLE_MS", "0"),
+        ("VICTORY_STALL_IP", " 0 "),
+        ("VICTORY_STALL_REPORTS", "0"),
+    ]);
+    assert_eq!(low, Switches { watch: false, stall_ms: 20, report_ms: 50, sample_ms: 5, ip: false, reports: 1 });
+    let high = switches_of(&[
+        ("VICTORY_STALL_WATCH", "1"),
+        ("VICTORY_STALL_MS", "99999"),
+        ("VICTORY_STALL_REPORT_MS", "999999"),
+        ("VICTORY_STALL_SAMPLE_MS", "1000"),
+        ("VICTORY_STALL_REPORTS", "500"),
+    ]);
+    assert_eq!(high, Switches { watch: true, stall_ms: 10_000, report_ms: 60_000, sample_ms: 200, ip: true, reports: 120 });
+    // Not a number: the default.
+    let junk = switches_of(&[("VICTORY_STALL_MS", "-5"), ("VICTORY_STALL_SAMPLE_MS", "fast")]);
+    assert_eq!((junk.stall_ms, junk.sample_ms), (100, 20));
+}
+
+// --- states, classes, groups -----------------------------------------------------
+
+#[test]
+fn states_and_wait_reasons_fall_in_their_buckets() {
+    assert_eq!(bucket(RUNNING, 37), Bucket::Running);
+    for state in [READY, STANDBY, DEFERRED_READY] {
+        assert_eq!(bucket(state, 37), Bucket::Ready);
+    }
+    assert_eq!(bucket(TRANSITION, 0), Bucket::Paging);
+    let expect = [
+        (Bucket::Paging, &[1, 2, 8, 9, 18, 19][..]),
+        (Bucket::Objects, &[0, 6, 13, 15, 16, 17]),
+        (Bucket::Sleeping, &[4, 11]),
+        (Bucket::Locks, &[21, 27, 28, 29, 34, 35, 37]),
+        (Bucket::Other, &[3, 5, 7, 10, 12, 14, 20, 36, 41, 42, 99]),
+    ];
+    for (want, reasons) in expect {
+        for &reason in reasons {
+            let name = WAIT_REASONS.get(reason as usize).copied().unwrap_or("beyond");
+            assert_eq!(bucket(WAITING, reason), want, "{name}");
+        }
+    }
+    // Initialized, Terminated, WaitingForProcessInSwap.
+    for state in [0, 4, 9] {
+        assert_eq!(bucket(state, 0), Bucket::Other);
+    }
+    // The names are Windows' own, by number (KWAIT_REASON).
+    let named = [
+        (0, "Executive"),
+        (4, "DelayExecution"),
+        (9, "WrPageIn"),
+        (11, "WrDelayExecution"),
+        (13, "WrUserRequest"),
+        (15, "WrQueue"),
+        (21, "WrKeyedEvent"),
+        (37, "WrAlertByThreadId"),
+        (41, "WrMdlCache"),
+    ];
+    for (at, name) in named {
+        assert_eq!(WAIT_REASONS[at], name);
+    }
+    assert_eq!(reason::WR_ALERT_BY_THREAD_ID, 37);
+}
+
+#[test]
+fn modules_are_told_apart_by_name_and_place() {
+    use ModuleKind as M;
+    let kinds = [
+        (r"C:\Games\Title\cache\victory-image-0011223344556677.dll", M::Title),
+        (r"C:\Windows\System32\ucrtbase.dll", M::Ucrt),
+        (r"C:\WINDOWS\SYSTEM32\ntdll.dll", M::Ntdll),
+        (r"C:\WINDOWS\System32\KERNELBASE.dll", M::Kernel),
+        (r"C:\WINDOWS\System32\KERNEL32.DLL", M::Kernel),
+        (r"C:\Games\Title\D3D12\D3D12Core.dll", M::D3d),
+        (r"C:\WINDOWS\SYSTEM32\d3d12.dll", M::D3d),
+        (r"C:\WINDOWS\SYSTEM32\dxgi.dll", M::D3d),
+        (r"C:\WINDOWS\System32\DriverStore\FileRepository\nv_dispi.inf_amd64_1\nvwgf2umx.dll", M::Driver),
+        (r"C:\WINDOWS\System32\DriverStore\FileRepository\u0123.inf_amd64\B0123\amdxx64.dll", M::Driver),
+        (r"C:\WINDOWS\SYSTEM32\nvapi64.dll", M::Driver),
+        (r"C:\WINDOWS\SYSTEM32\igd10iumd64.dll", M::Driver),
+        (r"C:\WINDOWS\SYSTEM32\XAudio2_9.dll", M::Other),
+        (r"C:\Streamline\sl.interposer.dll", M::Other),
+    ];
+    for (path, kind) in kinds {
+        assert_eq!(module_kind(path, false), kind, "{path}");
+    }
+    assert_eq!(module_kind(r"C:\foxhound\victory.exe", true), M::Exe);
+}
+
+#[test]
+fn threads_are_put_in_classes_by_name_then_by_where_they_start() {
+    use ModuleKind as M;
+    // Ours by name, wherever they start.
+    for name in ["victory-list-3", "victory-submit", "victory XMA decoder", "dstorage 12", "mapping 0", "hid-pad"] {
+        assert_eq!(class_of(name, Some(M::Exe)), Class::Ours, "{name}");
+        assert_eq!(class_of(name, None), Class::Ours, "{name}");
+        assert!(named_ours(name));
+    }
+    // The title's main thread is a Rust thread of ours that runs the title.
+    assert_eq!(class_of("title-main", Some(M::Exe)), Class::Title);
+    assert!(!named_ours("title-main"));
+    // By start.
+    let starts = [
+        (Some(M::Title), Class::Title),
+        (Some(M::Ucrt), Class::Title),
+        (Some(M::Exe), Class::Ours),
+        (Some(M::Driver), Class::Driver),
+        (Some(M::D3d), Class::D3d),
+        (Some(M::Ntdll), Class::Pool),
+        (Some(M::Kernel), Class::Other),
+        (Some(M::Other), Class::Other),
+        (None, Class::Other),
+    ];
+    for (start, class) in starts {
+        assert_eq!(class_of("", start), class, "{start:?}");
+    }
+    // A title thread's own name changes nothing.
+    assert_eq!(class_of("RenderThread", Some(M::Title)), Class::Title);
+    // Groups: the name without its number.
+    let groups = [
+        ("victory-list-12", "victory-list"),
+        ("victory-list-3", "victory-list"),
+        ("dstorage 3", "dstorage"),
+        ("victory-submit", "victory-submit"),
+        ("uploads ahead 2", "uploads ahead"),
+        ("", "unnamed"),
+        ("42", "unnamed"),
+    ];
+    for (name, group) in groups {
+        assert_eq!(group_of(name), group, "{name}");
+    }
+    // A role makes a thread the title's unless its name says it is ours.
+    let known = Known { tid: 1, created: 1, class: Class::Ours, named: false, group: 0, cpu: 0, seen: 0 };
+    assert_eq!(known.effective(true), Class::Title);
+    assert_eq!(known.effective(false), Class::Ours);
+    assert_eq!(Known { named: true, ..known }.effective(true), Class::Ours);
+    assert_eq!(Class::ALL.map(|c| c as usize), [0, 1, 2, 3, 4, 5]);
+}
+
+fn row(tid: u32, created: u64, cpu: u64) -> ThreadRow {
+    ThreadRow { tid, kernel: cpu, user: cpu, created, state: WAITING, wait_reason: reason::WR_ALERT_BY_THREAD_ID }
+}
+
+#[test]
+fn a_thread_is_classified_once_and_again_when_its_id_is_used_again() {
+    let mut threads = Threads::new();
+    let mut asked = Vec::new();
+    let mut classify = |tid: u32| {
+        asked.push(tid);
+        let ours = tid == 7;
+        Classified {
+            class: if ours { Class::Ours } else { Class::Title },
+            named: ours,
+            group: if ours { "victory-list".to_owned() } else { "unnamed".to_owned() },
+        }
+    };
+    // The first snapshot classifies and credits nothing (no time before it).
+    let a = threads.account(&row(9, 100, 10), 1, Some(&mut classify), false).unwrap();
+    assert_eq!((a.known.class, a.cpu), (Class::Title, 0));
+    let b = threads.account(&row(7, 100, 5), 1, Some(&mut classify), false).unwrap();
+    assert_eq!((b.known.class, b.known.named, b.known.group), (Class::Ours, true, 0));
+    assert_eq!(threads.groups, ["victory-list"]);
+    // The next: the CPU time since, nothing classified again.
+    let a = threads.account(&row(9, 100, 25), 2, Some(&mut classify), true).unwrap();
+    assert_eq!((a.known.class, a.cpu), (Class::Title, 30));
+    let b = threads.account(&row(7, 100, 5), 2, None, true).unwrap();
+    assert_eq!(b.cpu, 0);
+    // In a stall a new thread is not added.
+    assert!(threads.account(&row(11, 300, 1), 3, None, true).is_none());
+    assert_eq!(threads.list.len(), 2);
+    // Id 9 used again by a thread created later: classified again, its whole time credited.
+    let c = threads.account(&row(9, 500, 2), 4, Some(&mut classify), true).unwrap();
+    assert_eq!((c.known.created, c.cpu), (500, 4));
+    assert_eq!(asked, [9, 7, 9]);
+    // Threads a snapshot did not see are forgotten.
+    threads.forget_gone(4);
+    assert_eq!(threads.list.iter().map(|k| k.tid).collect::<Vec<_>>(), [9]);
+}
+
+#[test]
+fn groups_beyond_the_table_share_its_last_place() {
+    let mut threads = Threads::new();
+    for i in 0..GROUPS + 10 {
+        let at = threads.group(&format!("pool {i} x"));
+        assert_eq!(usize::from(at), i.min(GROUPS - 1));
+    }
+    assert_eq!(threads.group("pool 3 x"), 3);
+    assert_eq!(threads.groups.len(), GROUPS);
+    assert_eq!(threads.groups[GROUPS - 1], "other names");
+}
+
+// --- the snapshot parser -----------------------------------------------------------------
+
+fn put32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put64(bytes: &mut [u8], at: usize, value: u64) {
+    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+/// A SYSTEM_PROCESS_INFORMATION entry as the system lays it out (x64), at the
+/// offsets of its documented and hidden fields, its threads after it and
+/// `tail` bytes more (the image name the system puts there).
+fn process_entry(pid: u64, hard: u32, page: u32, threads: &[ThreadRow], claimed: u32, tail: usize) -> Vec<u8> {
+    let mut entry = vec![0u8; 0x100 + threads.len() * 0x50 + tail];
+    put32(&mut entry, 0x04, claimed);
+    put32(&mut entry, 0x10, hard);
+    put64(&mut entry, 0x50, pid);
+    put32(&mut entry, 0x80, page);
+    for (i, t) in threads.iter().enumerate() {
+        let at = 0x100 + i * 0x50;
+        put64(&mut entry, at, t.kernel);
+        put64(&mut entry, at + 0x08, t.user);
+        put64(&mut entry, at + 0x10, t.created);
+        put64(&mut entry, at + 0x20, 0x7ff0_1234_5678); // the kernel's start address
+        put64(&mut entry, at + 0x28, pid);
+        put64(&mut entry, at + 0x30, u64::from(t.tid));
+        put32(&mut entry, at + 0x44, t.state);
+        put32(&mut entry, at + 0x48, t.wait_reason);
+    }
+    entry
+}
+
+/// Entries chained by NextEntryOffset; the last has 0.
+fn chained(entries: Vec<Vec<u8>>) -> Vec<u8> {
+    let last = entries.len() - 1;
+    let mut out = Vec::new();
+    for (i, mut entry) in entries.into_iter().enumerate() {
+        if i != last {
+            let len = entry.len() as u32;
+            put32(&mut entry, 0, len);
+        }
+        out.extend_from_slice(&entry);
+    }
+    out
+}
+
+#[test]
+fn the_snapshot_is_read_at_the_layouts_offsets() {
+    let ours = [
+        ThreadRow { tid: 41, kernel: 100, user: 200, created: 5000, state: RUNNING, wait_reason: 0 },
+        ThreadRow { tid: 42, kernel: 1, user: 2, created: 6000, state: WAITING, wait_reason: reason::WR_PAGE_IN },
+        ThreadRow { tid: 43, kernel: 0, user: 0, created: 7000, state: TRANSITION, wait_reason: 0 },
+    ];
+    let other = [ThreadRow { tid: 8, kernel: 9, user: 9, created: 1, state: READY, wait_reason: 0 }];
+    let buf = chained(vec![
+        process_entry(0, 0, 0, &[], 0, 0x40),
+        process_entry(4, 77, 88, &other, 1, 0x20),
+        process_entry(1234, 1500, 90_000, &ours, 3, 0x30),
+        process_entry(999, 1, 1, &other, 1, 0),
+    ]);
+    let view = find_process(&buf, 1234).expect("process 1234");
+    assert_eq!((view.hard_faults, view.page_faults), (1500, 90_000));
+    assert_eq!(view.threads().collect::<Vec<_>>(), ours);
+    // The last entry (NextEntryOffset 0) is found too.
+    let last = find_process(&buf, 999).expect("process 999");
+    assert_eq!(last.threads().map(|t| t.tid).collect::<Vec<_>>(), [8]);
+    assert!(find_process(&buf, 5).is_none());
+    assert!(find_process(&[], 5).is_none());
+    // A thread count beyond the entry's room reads only what is there.
+    let lying = chained(vec![process_entry(7, 0, 0, &ours[..2], 50, 0), process_entry(8, 0, 0, &[], 0, 0)]);
+    assert_eq!(find_process(&lying, 7).unwrap().threads().count(), 2);
+    // A buffer cut short in an entry ends the walk.
+    assert!(find_process(&buf[..0x180], 1234).is_none());
+}
+
+#[test]
+fn an_images_size_is_read_from_its_header() {
+    let mut header = vec![0u8; 4096];
+    header[..2].copy_from_slice(b"MZ");
+    put32(&mut header, 0x3C, 0xF0);
+    header[0xF0..0xF4].copy_from_slice(b"PE\0\0");
+    put32(&mut header, 0xF0 + 0x50, 0x0123_4000);
+    assert_eq!(pe_size(&header), Some(0x0123_4000));
+    let mut no_pe = header.clone();
+    no_pe[0xF0] = b'X';
+    assert_eq!(pe_size(&no_pe), None);
+    let mut far = header.clone();
+    put32(&mut far, 0x3C, 0x2000_0000);
+    assert_eq!(pe_size(&far), None);
+    assert_eq!(pe_size(b"MZ"), None);
+}
+
+// --- counting, limits, detection -------------------------------------------------------------
+
+#[test]
+fn a_tally_keeps_the_most_counted_and_counts_what_does_not_fit() {
+    let mut tally: Tally<3> = Tally::EMPTY;
+    for key in [5, 6, 5, 7, 5, 6, 8, 9] {
+        tally.add(key);
+    }
+    assert_eq!(tally.top(2), [(5, 3), (6, 2)]);
+    assert_eq!(tally.top(9), [(5, 3), (6, 2), (7, 1)]);
+    assert_eq!(tally.missed, 2);
+    assert_eq!(percent(1, 3), 33);
+    assert_eq!(percent(2, 3), 67);
+    assert_eq!(percent(5, 0), 0);
+    assert_eq!(age_us(0, 500), 0);
+    assert_eq!(age_us(101, 500), 400);
+    assert_eq!(age_us(900, 500), 0);
+}
+
+#[test]
+fn reports_are_limited_per_minute_and_long_stalls_have_their_own_limit() {
+    const S: u64 = 1_000_000;
+    let mut limit = RateLimit::new();
+    for at in [10, 11, 12] {
+        assert!(limit.allow(at * S, 300_000, 3));
+    }
+    assert!(!limit.allow(13 * S, 300_000, 3), "three a minute");
+    assert!(limit.allow(13 * S, 1_000_000, 3), "a stall of a second is reported anyway");
+    assert!(!limit.allow(69 * S, 300_000, 3), "59 s after the first");
+    assert!(limit.allow(70 * S + 1, 300_000, 3), "a minute after the first");
+    // At most 60 long ones a minute.
+    let mut limit = RateLimit::new();
+    for i in 0..60 {
+        assert!(limit.allow(i * 100_000 + 1, 2_000_000, 20));
+    }
+    assert!(!limit.allow(6_100_000, 2_000_000, 20));
+    assert!(limit.allow(61 * S, 2_000_000, 20));
+    // The short limit is at most 120 a minute.
+    let mut limit = RateLimit::new();
+    let allowed = (0..200u64).filter(|i| limit.allow(i * 1000 + 1, 100_000, 500)).count();
+    assert_eq!(allowed, 120);
+}
+
+#[test]
+fn a_stall_begins_after_the_gap_and_ends_at_the_next_present() {
+    let mut detector = Detector::new(100_000);
+    // Not armed before the first present.
+    assert_eq!(detector.look(500_000, 0, 0), Look::Nothing);
+    // The first present at 1 s (stamps are the clock plus one).
+    assert_eq!(detector.look(1_000_000, 1, 1_000_001), Look::Nothing);
+    assert_eq!(detector.look(1_099_000, 1, 1_000_001), Look::Nothing);
+    assert_eq!(detector.look(1_100_000, 1, 1_000_001), Look::Begins { since: 1_000_001 });
+    assert_eq!(detector.look(1_200_000, 1, 1_000_001), Look::Nothing, "begins once");
+    // The title presents at 1.5 s.
+    assert_eq!(detector.look(1_510_000, 2, 1_500_001), Look::Ends { took_us: 500_000 });
+    assert_eq!(detector.look(1_550_000, 2, 1_500_001), Look::Nothing);
+    assert_eq!(detector.look(1_600_000, 2, 1_500_001), Look::Begins { since: 1_500_001 });
+    // The count moved but the stamp not yet: the present is now.
+    assert_eq!(detector.look(2_000_000, 3, 1_500_001), Look::Ends { took_us: 500_000 });
+    // Sampling slows after 5 s of a stall; stalls are counted by length.
+    assert_eq!(period_us(20, 0), 20_000);
+    assert_eq!(period_us(20, 4_999_999), 20_000);
+    assert_eq!(period_us(20, 5_000_000), 200_000);
+    assert_eq!(period_us(200, 9_000_000), 200_000);
+    assert_eq!([100_000, 249_999, 250_000, 999_999, 1_000_000, 9_000_000].map(length_bucket), [0, 0, 1, 1, 2, 2]);
+}
+
+#[test]
+fn a_wait_is_called_from_the_first_code_word_in_the_title_or_our_exe() {
+    let title = 0x1000..0x2000u64;
+    let exe = 0x5000..0x6000u64;
+    let inside = |w: u64| title.contains(&w) || exe.contains(&w);
+    let code = |w: u64| w % 2 == 1;
+    // A data pointer into the title (even) is passed over.
+    assert_eq!(called_from(&[0x10, 0x1000, 0x7777, 0x1235, 0x5001], inside, code), Some(0x1235));
+    assert_eq!(called_from(&[0x10, 0x7777, 0x5001], inside, code), Some(0x5001));
+    assert_eq!(called_from(&[0x10, 0x20, 0x1000], inside, code), None);
+    assert_eq!(called_from(&[], inside, code), None);
+}
+
+// --- the report and the line a second ----------------------------------------------------------
+
+fn context(at_us: u64) -> HostContext {
+    HostContext {
+        submissions_started: 100,
+        submissions_finished: 98,
+        submit_phase: "waiting for the card to run a submission",
+        submit_since_us: at_us - 100_000 + 1,
+        line_queued: 3,
+        line_standing: "lists being translated",
+        line_standing_since_us: at_us - 50_000 + 1,
+        card_idle_since_us: at_us - 200_000 + 1,
+        last_card_sent_us: at_us - 200_000 + 1,
+        ..HostContext::default()
+    }
+}
+
+/// A stall of 3.1 s seen at 10 s: the title paging, ours waiting.
+fn synthetic() -> Box<Stall> {
+    let mut stall = Box::new(Stall::EMPTY);
+    stall.begin(9_900_001, 10_000_000, context(10_000_000));
+    stall.samples = 150;
+    stall.faults_then = (10, 1000);
+    stall.faults_end = (1244, 57_000);
+    stall.classes[Class::Title as usize] = ClassTally { states: [15, 15, 120, 0, 0, 0, 0], threads: 12, cpu: 4_000_000 };
+    stall.classes[Class::Ours as usize] = ClassTally { states: [0, 0, 0, 40, 10, 50, 0], threads: 80, cpu: 4_200_000 };
+    stall.classes[Class::Pool as usize] = ClassTally { states: [0, 0, 0, 1, 0, 0, 0], threads: 1, cpu: 0 };
+    stall.groups[..4].copy_from_slice(&[3_000_000, 800_000, 400_000, 5_000]);
+    let role = stall.role(42).unwrap();
+    role.roles = PRESENTS | SUBMITS_LISTS;
+    role.seen = 150;
+    role.states[Bucket::Paging as usize] = 120;
+    role.states[Bucket::Running as usize] = 30;
+    role.waits[reason::WR_PAGE_IN as usize] = 120;
+    role.labels[Activity::None as usize] = 120;
+    role.labels[Activity::FrameWait as usize] = 30;
+    role.ip_read = 100;
+    for (place, times) in [(0x1000, 50), (0x9000, 30), (0x7000, 20)] {
+        for _ in 0..times {
+            role.places.add(place);
+        }
+    }
+    for _ in 0..40 {
+        role.called.add(0x2345);
+    }
+    stall.role(43).unwrap().roles = WAITS_FOR_FRAMES;
+    // Later samples: the card idle longer, the submitting thread still at it.
+    let later = context(10_000_000);
+    stall.note_host(&later, 12_000_000);
+    stall.storage_waiting = 12;
+    stall.storage_running = 4;
+    stall.storage_oldest_us = 300_000;
+    stall
+}
+
+fn naming_place(at: u64) -> String {
+    if at < 0x8000 { format!("victory-image-0011.dll+{at:#x}") } else { format!("ntdll.dll+{at:#x}") }
+}
+
+fn naming_thread(tid: u32) -> String {
+    if tid == 42 { "title-main".to_owned() } else { String::new() }
+}
+
+fn groups() -> Vec<String> {
+    ["victory-list", "dstorage", "victory-submit", "victory-ask"].map(String::from).to_vec()
+}
+
+#[test]
+fn a_report_is_at_most_eight_lines_of_what_the_stall_held() {
+    let stall = synthetic();
+    let s = switches_of(&[]);
+    let groups = groups();
+    let naming = Naming { thread: &naming_thread, place: &naming_place, groups: &groups };
+    let lines = report_lines(&stall, 3_134_400, 2, &s, &naming);
+    assert_eq!(lines.len(), 5);
+    assert!(lines.iter().all(|l| l.starts_with("stall: ") && !l.contains('\n')), "{lines:#?}");
+    assert_eq!(
+        lines[0],
+        "stall: 3134 ms without a title present, 150 samples every 20 ms; the process had 1234 hard faults and 56000 \
+         page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s)"
+    );
+    assert_eq!(
+        lines[1],
+        "stall: share of thread samples running/ready/paging/waiting on objects/sleeping/locks/other, CPU ms: the \
+         title (12 threads) 10/10/80/0/0/0/0% 400 ms; ours (80 threads) 0/0/0/40/10/50/0% 420 ms (victory-list 300, dstorage 80, \
+         victory-submit 40); thread pool (1 threads) 0/0/0/100/0/0/0% 0 ms"
+    );
+    assert_eq!(
+        lines[2],
+        "stall: thread 42 title-main (presents, submits lists): paging 80%, running 20%; waits WrPageIn 80%; labels no \
+         label 80%, FrameWait 20%; code victory-image-0011.dll+0x1000 50%, ntdll.dll+0x9000 30%, \
+         victory-image-0011.dll+0x7000 20%; called from victory-image-0011.dll+0x2345 40%"
+    );
+    assert_eq!(
+        lines[3],
+        "stall: thread 43 (waits for frames): not in the samples (it had ended, or the snapshots were lost)"
+    );
+    assert_eq!(
+        lines[4],
+        "stall: at the start the submitting thread was waiting for the card to run a submission for 100 ms, our line \
+         held 3 and stood at lists being translated for 50 ms, the card idle for 200 ms; longest seen: waiting for the \
+         card to run a submission 2100 ms, our line at lists being translated 2050 ms, the card idle 2200 ms; \
+         DirectStorage at most 12 waiting and 4 running, the oldest request 300 ms; pipelines being made at most 0; \
+         submissions begun/finished 100/98 at the start, 100/98 at the last sample"
+    );
+}
+
+#[test]
+fn a_report_shows_five_role_threads_and_says_when_reading_code_is_off() {
+    let mut stall = synthetic();
+    for tid in 50..60 {
+        if let Some(role) = stall.role(tid) {
+            role.roles = SUBMITS_LISTS;
+            role.seen = 1;
+            role.states[Bucket::Ready as usize] = 1;
+            role.labels[Activity::ExecuteLists as usize] = 1;
+        }
+    }
+    let groups = groups();
+    let naming = Naming { thread: &naming_thread, place: &naming_place, groups: &groups };
+    let off = Switches { ip: false, ..switches_of(&[]) };
+    let lines = report_lines(&stall, 6_000_000, 0, &off, &naming);
+    assert_eq!(lines.len(), 8);
+    assert!(lines.iter().all(|l| l.starts_with("stall: ")));
+    assert!(lines[0].contains("(every 200 ms after 5 s)"), "{}", lines[0]);
+    assert!(lines[0].ends_with("; no code places (VICTORY_STALL_IP=0); 1 or more threads with a role not shown"), "{}", lines[0]);
+    assert!(lines.iter().all(|l| !l.contains("; code ") && !l.contains("called from")));
+    assert_eq!(lines[6], "stall: thread 52 (submits lists): ready 100%; labels ExecuteLists 100%");
+    // Code read for none of the samples.
+    let s = switches_of(&[]);
+    let mut one = Box::new(Stall::EMPTY);
+    let role = one.role(5).unwrap();
+    role.roles = PRESENTS;
+    role.seen = 2;
+    role.states[Bucket::Running as usize] = 2;
+    role.labels[0] = 2;
+    role.ip_failed = 2;
+    let lines = report_lines(&one, 300_000, 0, &s, &naming);
+    assert_eq!(lines.len(), 4);
+    assert!(lines[1].ends_with(" no samples"), "{}", lines[1]);
+    assert_eq!(lines[2], "stall: thread 5 (presents): running 100%; labels no label 100%; code not read (2 reads failed)");
+    assert!(lines[3].contains("the submitting thread was between submissions, our line held 0; longest seen: nothing over 1 ms"));
+}
+
+#[test]
+fn the_line_a_second_reads_as_the_log_reader_expects() {
+    let second = Second {
+        hard_faults: 1234,
+        page_faults: 56_000,
+        cpu: [9_000_000, 4_200_000, 300_000, 100_000, 100_000, 100_000],
+        ready: 3,
+        ready_title: 1,
+        video: Some([14 << 30, 9 << 30, 16 << 30, 1 << 29]),
+        storage: StorageWindow {
+            completed: 120,
+            bytes: 85 << 20,
+            queue_wait_us: [200, 3100, 5000],
+            latency_us: [1000, 9000, 12_000],
+            lane_full_waits: 2,
+            lane_full_wait_us: 1500,
+        },
+        depth: (3, 2),
+        log: LogStats { lines: 53, bytes: 18 * 1024, dropped: 0, longest_write_us: 300, queue_peak: 60 },
+        meter: (1200, 900),
+        stalls: [1, 1, 0],
+        unreported: 1,
+        watchdog_us: 800,
+        ..Second::default()
+    };
+    let line = second_line(&second);
+    assert_eq!(
+        line,
+        "this second: 1234 hard faults, 56000 page faults; CPU ms the title 900, ours 420, driver and system 60; 3 \
+         threads ready but not running (1 of the title); card memory 9.0 of 14.0 GiB, shared 0.5 of 16.0 GiB; \
+         DirectStorage 120 done, 85.0 MiB, queue wait p50/p99/max 0.2/3.1/5.0 ms, latency 1.0/9.0/12.0 ms, 3 waiting, \
+         2 running, 2 waits for room (1.5 ms); log 53 lines, 18.0 KiB, 0 dropped, longest write 0.3 ms, queue peak \
+         60; the frame meter 1.2 ms (longest 0.9); stalls ended 2: 1 under 250 ms, 1 under 1 s, 0 of 1 s or more, 1 \
+         not reported; the watchdog 0.8 ms"
+    );
+    // What scripts/stall_report.py keys on: "N hard faults" in a line of
+    // victory_hle::stall that is not a report, not a pool start, not the
+    // frame meter's line, not a dropped-lines line.
+    for word in ["stall:", "threads started:", "VICTORY_CORE_PLAN", "core plan", "memory inventory", "the frame meter took"] {
+        assert!(!line.contains(word), "{word}");
+    }
+    assert!(!line.starts_with("log:"));
+    let stalled = second_line(&Second { in_stall: true, lost: 2, ..Second::default() });
+    assert!(stalled.contains("; card memory not read in a stall;"), "{stalled}");
+    assert!(stalled.ends_with("the watchdog 0.0 ms (2 snapshots lost)"), "{stalled}");
+    assert!(second_line(&Second::default()).contains("; card memory not known yet;"));
+}
+
+// --- live: this process ------------------------------------------------------------------
+
+/// The threads of this process in a snapshot taken now.
+fn own_rows(snapshot: &mut Snapshot) -> Vec<ThreadRow> {
+    // SAFETY: plain query.
+    let pid = u64::from(unsafe { GetCurrentProcessId() });
+    let buf = snapshot.take(true).expect("a snapshot");
+    find_process(buf, pid).expect("this process in it").threads().collect()
+}
+
+/// Snapshots until thread `tid` is seen in `want` (a few hundred ms at most).
+fn seen_in(tid: u32, want: Bucket) -> ThreadRow {
+    let mut snapshot = Snapshot::new();
+    let mut last = None;
+    for _ in 0..200 {
+        if let Some(row) = own_rows(&mut snapshot).into_iter().find(|r| r.tid == tid) {
+            if bucket(row.state, row.wait_reason) == want {
+                return row;
+            }
+            last = Some(row);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("thread {tid} was never seen {want:?}; last {last:?}");
+}
+
+fn this_thread() -> u32 {
+    // SAFETY: plain query.
+    unsafe { GetCurrentThreadId() }
+}
+
+#[test]
+fn a_snapshot_of_this_process_finds_this_thread_running() {
+    let mut snapshot = Snapshot::new();
+    let me = this_thread();
+    let rows = own_rows(&mut snapshot);
+    let mine = rows.iter().find(|r| r.tid == me).expect("this thread in the snapshot");
+    assert_eq!(mine.state, RUNNING);
+    assert!(mine.created > 0);
+    assert!(rows.len() >= 2, "{rows:?}");
+    // A snapshot the buffer is too small for is lost without growing it,
+    // and taken once it may grow.
+    let mut small = Snapshot { buf: vec![0; 64], used: 0, wanted: 0 };
+    assert!(small.take(false).is_none());
+    assert!(small.wanted > 512);
+    assert_eq!(small.buf.len(), 64);
+    assert!(small.take(true).is_some());
+    assert!(small.buf.len() * 8 >= small.used);
+}
+
+#[test]
+fn a_thread_in_sleep_is_sleeping() {
+    use windows_sys::Win32::System::Threading::Sleep;
+    let stop = Arc::new(AtomicBool::new(false));
+    let (told, tid) = channel();
+    let helper = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            told.send(this_thread()).unwrap();
+            while !stop.load(Relaxed) {
+                // SAFETY: plain wait.
+                unsafe { Sleep(20) };
+            }
+        })
+    };
+    let tid = tid.recv().unwrap();
+    let row = seen_in(tid, Bucket::Sleeping);
+    assert!(matches!(row.wait_reason, reason::DELAY_EXECUTION | reason::WR_DELAY_EXECUTION), "{row:?}");
+    stop.store(true, Relaxed);
+    helper.join().unwrap();
+}
+
+#[test]
+fn a_thread_on_a_mutex_or_a_condition_variable_waits_on_a_lock() {
+    // A condition variable.
+    let pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let (told, tid) = channel();
+    let helper = {
+        let pair = pair.clone();
+        std::thread::spawn(move || {
+            told.send(this_thread()).unwrap();
+            let (lock, woken) = &*pair;
+            let mut done = lock.lock().unwrap();
+            while !*done {
+                done = woken.wait(done).unwrap();
+            }
+        })
+    };
+    let row = seen_in(tid.recv().unwrap(), Bucket::Locks);
+    assert_eq!(row.state, WAITING);
+    *pair.0.lock().unwrap() = true;
+    pair.1.notify_all();
+    helper.join().unwrap();
+    // A mutex held by this thread.
+    let lock = Arc::new(Mutex::new(0u32));
+    let held = lock.lock().unwrap();
+    let (told, tid) = channel();
+    let helper = {
+        let lock = lock.clone();
+        std::thread::spawn(move || {
+            told.send(this_thread()).unwrap();
+            *lock.lock().unwrap() += 1;
+        })
+    };
+    let row = seen_in(tid.recv().unwrap(), Bucket::Locks);
+    assert_eq!(row.state, WAITING);
+    drop(held);
+    helper.join().unwrap();
+    assert_eq!(*lock.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_spinning_thread_is_read_inside_this_exe_and_runs_on() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let spins = Arc::new(AtomicU64::new(0));
+    let (told, tid) = channel();
+    let helper = {
+        let (stop, spins) = (stop.clone(), spins.clone());
+        std::thread::spawn(move || {
+            told.send(this_thread()).unwrap();
+            while !stop.load(Relaxed) {
+                spins.fetch_add(1, Relaxed);
+                std::hint::spin_loop();
+            }
+        })
+    };
+    let tid = tid.recv().unwrap();
+    let modules = Modules::new();
+    let exe = modules.find(modules.exe).expect("our exe is known");
+    assert_eq!(exe.kind, ModuleKind::Exe);
+    assert!(exe.end > exe.base + 0x1000, "its size is read");
+    let mut stack = [0u64; STACK_WORDS];
+    let mut inside = None;
+    for _ in 0..50 {
+        let (rip, words) = sample_thread(tid, 0, &mut stack).expect("the thread is read");
+        assert!(words > 0, "its stack is copied");
+        if (exe.base..exe.end).contains(&(rip as usize)) {
+            inside = Some(rip);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let rip = inside.expect("the instruction pointer in this exe");
+    assert!(modules.place(rip).contains(&exe.name), "{}", modules.place(rip));
+    let start = function_start(rip);
+    assert!(start <= rip && rip - start < 1 << 20, "{start:#x} {rip:#x}");
+    // Resumed: it counts on.
+    let before = spins.load(Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while spins.load(Relaxed) < before + 1000 {
+        assert!(Instant::now() < deadline, "the thread runs on after it was read");
+        std::thread::yield_now();
+    }
+    // Never this thread, nor a thread created at another time than asked.
+    assert!(sample_thread(this_thread(), 0, &mut stack).is_none());
+    assert!(sample_thread(tid, 1, &mut stack).is_none());
+    // The creation time the snapshot gives is the one that lets it be read.
+    let row = own_rows(&mut Snapshot::new()).into_iter().find(|r| r.tid == tid).expect("the thread in a snapshot");
+    assert!(sample_thread(tid, row.created, &mut stack).is_some());
+    stop.store(true, Relaxed);
+    helper.join().unwrap();
+    // Resumed and ended: nothing left suspended.
+    assert!(stop.load(Relaxed));
+}
+
+#[test]
+fn threads_and_modules_of_this_process_are_named() {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    let (told, tid) = channel();
+    let (go, wait) = channel::<()>();
+    let named = std::thread::Builder::new()
+        .name("victory-test-7".into())
+        .spawn(move || {
+            told.send(this_thread()).unwrap();
+            let _ = wait.recv();
+        })
+        .unwrap();
+    let named_tid = tid.recv().unwrap();
+    let (told, tid) = channel();
+    let (go_too, wait) = channel::<()>();
+    let unnamed = std::thread::spawn(move || {
+        told.send(this_thread()).unwrap();
+        let _ = wait.recv();
+    });
+    let unnamed_tid = tid.recv().unwrap();
+    let mut modules = Modules::new();
+    modules.refresh();
+    let c = classify_thread(named_tid, 0, &mut modules);
+    assert_eq!((c.class, c.named, c.group.as_str()), (Class::Ours, true, "victory-test"));
+    let c = classify_thread(unnamed_tid, 0, &mut modules);
+    assert_eq!((c.class, c.named, c.group.as_str()), (Class::Ours, false, "unnamed"), "a Rust thread starts in our exe");
+    // The watchdog's own thread is ours whatever it is.
+    let c = classify_thread(unnamed_tid, unnamed_tid, &mut modules);
+    assert_eq!((c.class, c.named), (Class::Ours, true));
+    go.send(()).unwrap();
+    go_too.send(()).unwrap();
+    named.join().unwrap();
+    unnamed.join().unwrap();
+    // Modules: ntdll by its kind and name.
+    let wide: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated name; no reference taken.
+    let ntdll = unsafe { GetModuleHandleW(wide.as_ptr()) } as usize;
+    assert_eq!(modules.kind_at(ntdll + 0x1000), Some(ModuleKind::Ntdll));
+    assert_eq!(modules.place(ntdll as u64 + 0x1234).to_ascii_lowercase(), "ntdll.dll+0x1234");
+    let mut fresh = Modules::new();
+    assert_eq!(fresh.kind_at(ntdll + 16), None);
+    assert_eq!(fresh.learn(ntdll + 16), Some(ModuleKind::Ntdll));
+    assert_eq!(fresh.learn(1), None);
+}
+
+#[test]
+fn the_watchdog_runs_through_a_stall_in_this_process() {
+    // No title here: no roles, nothing presents. The pieces still run: the
+    // line a second, a stall's samples and its report.
+    let s = switches_of(&[]);
+    let mut watch = Watch::new(s);
+    assert!(!watch.threads.list.is_empty(), "this process's threads are classified");
+    assert!(watch.threads.list.iter().any(|k| k.class == Class::Ours));
+    let now = victory_gpu::now_us();
+    watch.second(now);
+    watch.begin(now.saturating_sub(300_000) + 1, now);
+    for _ in 0..3 {
+        watch.observe(victory_gpu::now_us(), SAMPLE);
+    }
+    assert_eq!(watch.stall.samples + watch.stall.lost, 4);
+    let ours = &watch.stall.classes[Class::Ours as usize];
+    assert!(ours.threads > 0 && ours.states.iter().sum::<u32>() > 0);
+    watch.second(victory_gpu::now_us());
+    watch.end(victory_gpu::now_us(), 400_000);
+    assert!(!watch.in_stall);
+    assert_eq!(watch.window.stalls, [0, 1, 0]);
+    let lines = watch.report(400_000);
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    assert!(lines[0].starts_with("stall: 400 ms without a title present, 4 samples every 20 ms"), "{}", lines[0]);
+    assert!(lines[1].contains(" ours ("), "{}", lines[1]);
+}
