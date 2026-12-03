@@ -489,7 +489,12 @@ mod host {
         DisableThreadLibraryCalls, GetModuleFileNameA, GetModuleFileNameW, GetModuleHandleA,
         GetModuleHandleW, GetProcAddress, LoadLibraryExA, LoadLibraryExW,
     };
-    use windows_sys::Win32::System::Threading::TerminateProcess;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, GetProcessId, TerminateProcess,
+    };
+
+    /// How long the end of the process waits for the log lines still queued.
+    const LOG_FLUSH: std::time::Duration = std::time::Duration::from_millis(500);
 
     unsafe extern "C" {
         #[link_name = "exit"]
@@ -559,18 +564,32 @@ mod host {
     }
 
     pub(super) fn exit(code: i32) -> ! {
+        // The CRT's exit ends every other thread (the loader's `detach_all`),
+        // the log writer too: queued lines go out first, later ones (the
+        // loader's, the title's images detaching) are written as logged.
+        victory_loader::log_writer::finish(LOG_FLUSH);
         // SAFETY: see above.
         unsafe { crt_exit(code) }
     }
 
     pub(super) fn abort() -> ! {
+        victory_loader::log_writer::flush(LOG_FLUSH);
         // SAFETY: see above.
         unsafe { crt_abort() }
     }
 
     pub(super) fn terminate_process(process: *mut c_void, code: u32) -> i32 {
+        if is_this_process(process) {
+            victory_loader::log_writer::flush(LOG_FLUSH);
+        }
         // SAFETY: see above.
         unsafe { TerminateProcess(process, code) }
+    }
+
+    /// `process` is ours: the current-process pseudo handle, or a handle to it.
+    fn is_this_process(process: *mut c_void) -> bool {
+        // SAFETY: plain queries; a handle that is not a process gives 0.
+        process as isize == -1 || unsafe { GetProcessId(process) == GetCurrentProcessId() }
     }
 
     pub(super) fn set_unhandled_exception_filter(filter: extern "system" fn(*const c_void) -> i32) {

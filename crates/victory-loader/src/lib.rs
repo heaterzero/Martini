@@ -49,6 +49,10 @@ pub use crash::{
 };
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use crash::save_on_crash;
+/// The log writer (`flush`, `finish`, `stats`), for crates that reach
+/// victory-core only through the loader: what ends the process writes the
+/// queued log lines first.
+pub use victory_core::logging as log_writer;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use resolve::{ImportResolver, Provenance, Resolution};
 #[cfg(all(windows, feature = "diagnostics"))]

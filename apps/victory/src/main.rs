@@ -197,6 +197,8 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     agility::match_d3d12_core();
     victory_core::logging::init("info");
+    // The log lines still queued go out as `main` returns.
+    let _log = WriteLogOnReturn;
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
@@ -272,6 +274,19 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+    }
+}
+
+/// Writes the log lines still queued (`victory_core::logging`) when `main`
+/// returns: ahead of the `Error: ` line an error ends with (the launcher
+/// shows it), and before the C runtime's exit, which (the loader's
+/// `detach_all`) ends the writer thread with every other thread; lines
+/// logged after this are written as they are logged.
+struct WriteLogOnReturn;
+
+impl Drop for WriteLogOnReturn {
+    fn drop(&mut self) {
+        victory_core::logging::finish(std::time::Duration::from_millis(500));
     }
 }
 
