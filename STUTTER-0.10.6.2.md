@@ -26,7 +26,7 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
 - **Residency.** MakeResident took 1,278.5 s of call time summed over threads in about 3,201 s: about 434 ms and 1,709 calls per one-second window. The longest single wait was 514 ms. These are thread time, not wall time, and were not clearly higher in stutter windows.
 - **Threads.** Our pools alone were: 16 DirectStorage workers, 8 list-translation threads, 8 pipeline workers and 4 land threads. That is 32 or more busy-capable threads of ours on 8 cores, beside the title's own.
 - **Logging.**
-  - About 53 lines a second, with about 60 lines at once at each one-second window. Those were written on the presenting thread, synchronously, to stderr.
+  - About 53 lines a second, with about 60 lines at once at each one-second window. Those ~60 window lines were written synchronously to stderr by our submitting thread (`victory-submit`, which with the asynchronous line also presents), while it held the presenter lock. The title's own threads did not write them.
   - The launcher writes each line to the file with its own flush. If the pipe fills, the thread that is logging blocks while it holds the stderr lock, and every other thread that logs waits behind it.
   - This was not measured. Every line also carried ANSI colour codes, which made the `key=value` fields hard to parse.
 
@@ -188,9 +188,9 @@ All are read once at start, clamped to the range given, and run time only: chang
 ## A/B for `VICTORY_CORE_PLAN`
 
 1. Build as above and start the new launcher. Choose the same preset and settings as the run you compare with. Paste the same Further switches, but remove any `VICTORY_DSTORAGE_WORKERS` and `VICTORY_PIPELINE_WORKERS`: an explicit count wins over the plan. Leave Log on "Full".
-2. Baseline: run without `VICTORY_CORE_PLAN` for at least 35 minutes along the same route. In the 0.10.6.1 log the freezes began after 27 minutes. Do not use a 0.10.6.1 log as the baseline: it has no window lines and no stall reports.
+2. Baseline: run without `VICTORY_CORE_PLAN` for at least 40 minutes (2,400 s, the end compared in step 4) along the same route. In the 0.10.6.1 log the freezes began after 27 minutes. Do not use a 0.10.6.1 log as the baseline: it has no window lines and no stall reports.
 3. Retest: add only `VICTORY_CORE_PLAN=1` and repeat the same route for the same time. The log names the counts the plan chose.
-4. Compare both runs over the same elapsed spans:
+4. Compare both runs over the same elapsed spans. The commands below compare 180-2400 s. If either run is shorter than 40 minutes, set both `--baseline-end` and `--candidate-end` to the shorter run's length in seconds: `compare_runs.py` stops at the end of a log, so unequal ends compare unequal spans.
 
    ```powershell
    python .\scripts\stall_report.py base.log

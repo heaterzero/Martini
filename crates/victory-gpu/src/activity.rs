@@ -118,9 +118,17 @@ impl<const N: usize> Table<N> {
         Table { tids: [const { AtomicU32::new(0) }; N], words: [const { AtomicU64::new(0) }; N] }
     }
 
-    /// A free place for thread `tid`, if there is one.
+    /// A place for thread `tid`, which has none yet: one still held in its
+    /// id, else a free one, if there is one. A place held in its id is of a
+    /// thread that ended without giving it back (ended by TerminateThread,
+    /// say) and whose id the system gave to this one: it is taken over, its
+    /// label cleared, so that no id is in the table twice.
     fn claim(&self, tid: u32) -> Option<usize> {
         let tid = tid.max(1);
+        if let Some(i) = self.tids.iter().position(|place| place.load(Ordering::Acquire) == tid) {
+            self.words[i].store(0, Ordering::Relaxed);
+            return Some(i);
+        }
         for (i, place) in self.tids.iter().enumerate() {
             if place.load(Ordering::Relaxed) == 0
                 && place.compare_exchange(0, tid, Ordering::Acquire, Ordering::Relaxed).is_ok()
@@ -206,8 +214,25 @@ fn thread_id() -> u32 {
 
 #[cfg(not(windows))]
 fn thread_id() -> u32 {
+    counted_thread_id()
+}
+
+/// One number per thread, where the system's ids are not used: counted on
+/// the thread's first call and kept for its others.
+#[cfg(any(not(windows), test))]
+fn counted_thread_id() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    thread_local! {
+        static ID: Cell<u32> = const { Cell::new(0) };
+    }
+    let next = || NEXT.fetch_add(1, Ordering::Relaxed).max(1);
+    ID.try_with(|id| {
+        if id.get() == 0 {
+            id.set(next());
+        }
+        id.get()
+    })
+    .unwrap_or_else(|_| next())
 }
 
 /// The shared clock (`crate::host::now_us`) plus one: 0 is "never".
@@ -278,6 +303,41 @@ mod tests {
         assert_eq!((out[0].tid, out[0].activity, out[0].since_us), (14, 0, 0));
         // What fits is copied.
         assert_eq!(table.read(&mut out[..1]), 1);
+    }
+
+    /// A thread that ended without giving its place back (no TLS destructor)
+    /// leaves its id and label there; a new thread given the same id takes
+    /// that place over, cleared, instead of a second one.
+    #[test]
+    fn a_place_left_in_an_id_is_taken_over_by_the_next_thread_of_that_id() {
+        let table: Table<4> = Table::new();
+        let other = table.claim(20).unwrap();
+        let stale = table.claim(21).unwrap();
+        table.set(stale, word(Activity::FrameWait, 5));
+        table.set(other, word(Activity::Present, 6));
+        // Thread 21 ended without its release; another thread 21 comes.
+        assert_eq!(table.claim(21), Some(stale));
+        let mut out = [Slot::default(); 4];
+        assert_eq!(table.read(&mut out), 2);
+        let mine: Vec<_> = out[..2].iter().filter(|s| s.tid == 21).collect();
+        assert_eq!(mine.len(), 1, "no id twice");
+        assert_eq!((mine[0].activity, mine[0].since_us), (0, 0));
+        assert_eq!(Activity::from_u8(out[other].activity), Activity::Present);
+        // A new id still takes a free place.
+        let fresh = table.claim(22).unwrap();
+        assert!(fresh != stale && fresh != other);
+    }
+
+    /// Where the system's ids are not used, a thread keeps the one number it
+    /// was counted, and another thread has another.
+    #[test]
+    fn a_counted_thread_id_is_one_per_thread() {
+        let here = counted_thread_id();
+        assert_ne!(here, 0);
+        assert_eq!(counted_thread_id(), here);
+        let there = std::thread::spawn(|| [counted_thread_id(), counted_thread_id()]).join().unwrap();
+        assert_eq!(there[0], there[1]);
+        assert_ne!(there[0], here);
     }
 
     #[test]

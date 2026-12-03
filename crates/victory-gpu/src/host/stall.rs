@@ -23,7 +23,7 @@
 //! them ([`window`]).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, fence};
 use std::time::Instant;
 
 use super::{CARD_CLOCK_US, FINISHED, STARTED, SUBMITTING, now_us, thread_id, worked};
@@ -211,24 +211,34 @@ pub(crate) fn line_stands(at: Standing) {
     let now = now_us();
     let word = if at == Standing::Nothing { 0 } else { ((at as u64) << KIND) | ((now + 1) & STAMP) };
     LINE.store(word, Relaxed);
-    split_change(now, |w| with_share(w, at.share()));
+    SPLIT.change(now, |w| with_share(w, at.share()));
 }
 
 // --- the split of the card's idle time --------------------------------------
 
-/// The clock of the card's idle shares: since when (the low bits, [`now_us`])
-/// the thread that holds the submission lock has been working or not
-/// ([`super::working`]; the bit [`WORKING`]) and the line has stood at its
-/// share ([`Standing::share`], the two bits above). Each change
-/// adds the time since the last one to the share it ends, if the thread was
-/// not working: the two shares never count what the card clock counts as the
-/// card idle behind us.
-static SPLIT: AtomicU64 = AtomicU64::new(0);
+/// The clock of the card's idle shares. Its word: since when (the low bits,
+/// [`now_us`]) the thread that holds the submission lock has been working or
+/// not ([`super::working`]; the bit [`WORKING`]) and the line has stood at its
+/// share ([`Standing::share`], the two bits above). Each change adds the time
+/// since the last one to the share it ends, if the thread was not working:
+/// the two shares never count what the card clock counts as the card idle
+/// behind us.
+struct SplitClock {
+    word: AtomicU64,
+    /// Microseconds since the start the line stood at a wait the title
+    /// queued, and held lists being translated, while the submitting thread
+    /// did not work.
+    us: [AtomicU64; 2],
+    /// Changes begun and changes ended. A change is two steps (the word, then
+    /// the add to the share it ends), made by more than one thread (the
+    /// line's, the submitting one): a look that finds no more begun after it
+    /// than had ended before it saw no change half made ([`SplitClock::look`]).
+    changes: [AtomicU64; 2],
+}
+
+static SPLIT: SplitClock = SplitClock::new();
 const WORKING: u64 = 1 << KIND;
 const SHARE: u32 = KIND + 1;
-/// Microseconds since the start the line stood at a wait the title queued,
-/// and held lists being translated, while the submitting thread did not work.
-static SPLIT_US: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 fn with_share(word: u64, share: u64) -> u64 {
     (word & !(3 << SHARE)) | (share << SHARE)
@@ -243,40 +253,86 @@ fn split_step(old: u64, now: u64, change: impl Fn(u64) -> u64) -> (u64, usize, u
     ((change(old) & !STAMP) | now, share, now - since)
 }
 
-fn split_change(now: u64, change: impl Fn(u64) -> u64) {
-    let mut old = SPLIT.load(Relaxed);
-    loop {
-        let (new, share, elapsed) = split_step(old, now, &change);
-        match SPLIT.compare_exchange_weak(old, new, Relaxed, Relaxed) {
-            Ok(_) => {
-                if share > 0 {
-                    SPLIT_US[share - 1].fetch_add(elapsed, Relaxed);
-                }
-                return;
-            }
-            Err(seen) => old = seen,
+impl SplitClock {
+    const fn new() -> Self {
+        SplitClock {
+            word: AtomicU64::new(0),
+            us: [const { AtomicU64::new(0) }; 2],
+            changes: [const { AtomicU64::new(0) }; 2],
         }
+    }
+
+    /// The word changed by `change` at `now`, and the time since the last
+    /// change added to the share it ends (from any thread).
+    fn change(&self, now: u64, change: impl Fn(u64) -> u64) {
+        self.changes[0].fetch_add(1, Relaxed);
+        // What this change writes is seen only with its beginning counted.
+        fence(Release);
+        let mut old = self.word.load(Relaxed);
+        loop {
+            let (new, share, elapsed) = split_step(old, now, &change);
+            match self.word.compare_exchange_weak(old, new, Relaxed, Relaxed) {
+                Ok(_) => {
+                    if share > 0 {
+                        self.us[share - 1].fetch_add(elapsed, Relaxed);
+                    }
+                    break;
+                }
+                Err(seen) => old = seen,
+            }
+        }
+        self.changes[1].fetch_add(1, Release);
+    }
+
+    /// The shares as of `now`, with the stretch under way, and whether no
+    /// change was half made meanwhile (else they may count a stretch twice
+    /// or miss one).
+    fn look(&self, now: u64) -> ([u64; 2], bool) {
+        let ended = self.changes[1].load(Acquire);
+        let word = self.word.load(Relaxed);
+        let mut totals = [0, 1].map(|i| self.us[i].load(Relaxed));
+        fence(Acquire);
+        let settled = self.changes[0].load(Relaxed) == ended;
+        let (_, share, elapsed) = split_step(word, now, |w| w);
+        if share > 0 {
+            totals[share - 1] += elapsed;
+        }
+        (totals, settled)
+    }
+
+    /// [`SplitClock::look`] again while a change is half made (a few ns; a
+    /// thread taken off its core in between: up to `LOOKS` looks, then the
+    /// last, which [`split_of`] keeps within the idle stretch).
+    fn totals(&self, now: u64) -> [u64; 2] {
+        const LOOKS: u32 = 64;
+        let mut seen = self.look(now);
+        for looked in 1..LOOKS {
+            if seen.1 {
+                break;
+            }
+            if looked < 16 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+            seen = self.look(now);
+        }
+        seen.0
     }
 }
 
 /// The thread that holds the submission lock starts (`on`) or stops working
 /// (`super::working`).
 pub(super) fn split_working(on: bool) {
-    if (SPLIT.load(Relaxed) & WORKING != 0) == on {
+    if (SPLIT.word.load(Relaxed) & WORKING != 0) == on {
         return;
     }
-    split_change(now_us(), |w| if on { w | WORKING } else { w & !WORKING });
+    SPLIT.change(now_us(), |w| if on { w | WORKING } else { w & !WORKING });
 }
 
-/// [`SPLIT_US`] as of `now`, with the stretch under way.
+/// [`SPLIT`]'s shares as of `now`, with the stretch under way.
 fn split_totals(now: u64) -> [u64; 2] {
-    let word = SPLIT.load(Relaxed);
-    let mut totals = [0, 1].map(|i| SPLIT_US[i].load(Relaxed));
-    let (_, share, elapsed) = split_step(word, now, |w| w);
-    if share > 0 {
-        totals[share - 1] += elapsed;
-    }
-    totals
+    SPLIT.totals(now)
 }
 
 /// Of an idle stretch of the card of `idle` µs, `behind` of them with the
@@ -595,6 +651,56 @@ mod tests {
         let (w2, share, us) = split_step(w, 390, wait);
         assert_eq!((w2 & STAMP, share, us), (400, 0, 0));
         assert_eq!(Standing::MemoryValue.share(), Standing::FenceWait.share());
+    }
+
+    /// A look while a change is half made says so, and the totals are
+    /// looked at again until it is not (or given as last seen).
+    #[test]
+    fn a_look_while_a_change_is_half_made_is_taken_again() {
+        let clock = SplitClock::new();
+        clock.change(100, |w| with_share(w, Standing::FenceWait.share()));
+        assert_eq!(clock.look(150), ([50, 0], true));
+        // A change begun (its word, say) and not ended (its share not added).
+        clock.changes[0].fetch_add(1, Relaxed);
+        assert_eq!(clock.look(150), ([50, 0], false));
+        assert_eq!(clock.totals(150), [50, 0], "the last look once the looks run out");
+        clock.changes[1].fetch_add(1, Relaxed);
+        assert_eq!(clock.look(150), ([50, 0], true));
+        // The next change ends the wait's stretch at 170.
+        clock.change(170, |w| with_share(w, Standing::Lists.share()));
+        assert_eq!(clock.look(200), ([70, 30], true));
+    }
+
+    /// Two threads change the shares (never working, so every microsecond
+    /// goes to one of them) while a third looks: a look that says it saw no
+    /// change half made never counts a stretch twice or misses one.
+    #[test]
+    fn a_settled_look_never_sees_a_change_half_made() {
+        const END: u64 = 1 << 40;
+        const CHANGES: u64 = 50_000;
+        let clock = SplitClock::new();
+        clock.change(1, |w| with_share(w, 1));
+        let done = AtomicU32::new(0);
+        std::thread::scope(|s| {
+            for writer in 0..2u64 {
+                let (clock, done) = (&clock, &done);
+                s.spawn(move || {
+                    for k in 0..CHANGES {
+                        clock.change(2 + 2 * k + writer, |w| with_share(w, 1 + (k + writer) % 2));
+                    }
+                    done.fetch_add(1, Relaxed);
+                });
+            }
+            while done.load(Relaxed) < 2 {
+                let (totals, whole) = clock.look(END);
+                if whole {
+                    assert_eq!(totals[0] + totals[1], END - 1, "a settled look adds up");
+                }
+            }
+        });
+        let totals = clock.totals(END);
+        assert_eq!(totals[0] + totals[1], END - 1);
+        assert_eq!(clock.changes.each_ref().map(|c| c.load(Relaxed)), [2 * CHANGES + 1; 2]);
     }
 
     #[test]

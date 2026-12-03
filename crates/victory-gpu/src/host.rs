@@ -345,9 +345,8 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
     }
     let started = std::time::Instant::now();
     let object: ID3D12Pageable = object.cast()?;
-    let _making = stall::making_resident();
     // SAFETY: a live heap or resource of the device's.
-    let made = unsafe { device.MakeResident(&[Some(object)]) };
+    let made = { let _making = stall::making_resident(); unsafe { device.MakeResident(&[Some(object)]) } };
     if let Err(e) = &made {
         RESIDENT_FAILURES.fetch_add(1, Ordering::Relaxed);
         crate::residency::allocation_error(e);

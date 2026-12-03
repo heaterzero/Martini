@@ -115,8 +115,9 @@ pub struct LogStats {
 }
 
 /// Waits up to `timeout` until the writer has written (or, with nobody
-/// reading stderr, dropped) every line queued so far; true if it has. True
-/// at once without a queue (`VICTORY_LOG_QUEUE=0`) or before [`init`].
+/// reading stderr, dropped) every line queued so far, and its line about
+/// lines dropped so far; true if it has. True at once without a queue
+/// (`VICTORY_LOG_QUEUE=0`) or before [`init`].
 /// Takes no lock, so a crash report may call it on any thread; on the
 /// writer thread itself it does not wait.
 pub fn flush(timeout: Duration) -> bool {
@@ -128,17 +129,10 @@ pub fn flush(timeout: Duration) -> bool {
 /// `VICTORY_LOG_QUEUE=0`. That `exit` runs the loader's `detach_all`, which
 /// ends every other thread, the writer too, before the title's images
 /// detach: their lines, and the loader's own, would wait for a writer that
-/// is gone. True if every queued line went out within `timeout`.
+/// is gone. True if every queued line went out within `timeout`, those of
+/// threads already on their way into the queue as it ended among them.
 pub fn finish(timeout: Duration) -> bool {
-    let Some(log) = LOG.get() else {
-        return true;
-    };
-    let start = Instant::now();
-    // Lines queued before the switch go out ahead of those written after it.
-    let drained = log.flush(timeout);
-    log.queued.store(false, Ordering::Release);
-    // And any queued while switching.
-    log.flush(timeout.saturating_sub(start.elapsed())) && drained
+    LOG.get().is_none_or(|log| log.finish(timeout))
 }
 
 /// What the writer did since the last call: lines and bytes written,
@@ -153,8 +147,11 @@ pub fn stats() -> LogStats {
 /// launcher's pipe). A full queue drops an info line at once, a warning or
 /// an error after 250 ms, and the writer says how many it dropped. 16384
 /// lines are minutes of a run's logging (about 53 lines a second, 60 at
-/// once each second, in the 2026-12-02 log). (`VICTORY_LOG_QUEUE=0`: each
-/// line is written by the thread that logs it, as in 0.10.6.1.)
+/// once each second, in the 2026-12-02 log). A write that fails drops its
+/// lines (counted, the next are written); once stderr is a closed pipe
+/// (nobody reads it any more) nothing more is written and every line is only
+/// counted as dropped. (`VICTORY_LOG_QUEUE=0`: each line is written by the
+/// thread that logs it, as in 0.10.6.1, but for that closed pipe.)
 fn queue_lines() -> usize {
     static LINES: OnceLock<usize> = OnceLock::new();
     *LINES.get_or_init(|| queue_lines_from(std::env::var("VICTORY_LOG_QUEUE").ok().as_deref()))
@@ -193,8 +190,8 @@ struct Log {
     /// Lines go through the queue. Otherwise the thread that logs a line
     /// writes it: `VICTORY_LOG_QUEUE=0`, no writer thread, or after [`finish`].
     queued: AtomicBool,
-    /// A write failed (nobody reads stderr any more): nothing more is
-    /// written, and every line counts as dropped.
+    /// A write found the pipe closed (nobody reads stderr any more):
+    /// nothing more is written, and every line counts as dropped.
     broken: AtomicBool,
     state: Mutex<State>,
     /// The writer waits here for lines.
@@ -205,6 +202,13 @@ struct Log {
     /// dropped): [`flush`] waits for the second to reach the first.
     pushed: AtomicU64,
     done: AtomicU64,
+    /// Lines about drops owed (one each time drops begin to go unreported),
+    /// and those the writer is done with: [`flush`] waits for these too.
+    reports_owed: AtomicU64,
+    reports_done: AtomicU64,
+    /// Threads in [`Log::send`] past its look at `queued`, on their way into
+    /// the queue: [`finish`] waits for them.
+    in_flight: AtomicU64,
     /// Lines waiting or being written now.
     depth: AtomicU64,
     // Since `stats` last asked (see `LogStats`):
@@ -242,6 +246,9 @@ impl Log {
             room: Condvar::new(),
             pushed: AtomicU64::new(0),
             done: AtomicU64::new(0),
+            reports_owed: AtomicU64::new(0),
+            reports_done: AtomicU64::new(0),
+            in_flight: AtomicU64::new(0),
             depth: AtomicU64::new(0),
             lines: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
@@ -263,9 +270,17 @@ impl Log {
         }
         if self.broken.load(Ordering::Relaxed) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
-        } else if self.queued.load(Ordering::Acquire) {
+            return;
+        }
+        // Counted before the look at `queued`, which [`Log::finish`] clears
+        // before it looks at this (both SeqCst): either this line sees the
+        // queue ended, or finish sees it on its way.
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        if self.queued.load(Ordering::SeqCst) {
             self.push(line, urgent);
+            self.in_flight.fetch_sub(1, Ordering::Release);
         } else {
+            self.in_flight.fetch_sub(1, Ordering::Release);
             self.write_out(direct, &line, 1);
         }
     }
@@ -280,8 +295,12 @@ impl Log {
             let until = *until.get_or_insert(now + self.urgent_wait);
             if !urgent || now >= until || self.broken.load(Ordering::Relaxed) {
                 // Counted under the lock: the writer, busy with a full
-                // queue, finds it when it next looks.
+                // queue, finds it when it next looks. The first of a run of
+                // drops owes the line about them, which flush waits for.
                 state.unreported += 1;
+                if state.unreported == 1 {
+                    self.reports_owed.fetch_add(1, Ordering::Release);
+                }
                 drop(state);
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 self.queue_peak
@@ -338,8 +357,11 @@ impl Log {
                 }
                 self.write_out(out, &batch, n as u64);
             }
-            if missed > 0 && !self.broken.load(Ordering::Relaxed) {
-                self.write_out(out, dropped_line(missed, self.capacity).as_bytes(), 1);
+            if missed > 0 {
+                if !self.broken.load(Ordering::Relaxed) {
+                    self.write_out(out, dropped_line(missed, self.capacity).as_bytes(), 1);
+                }
+                self.reports_done.fetch_add(1, Ordering::Release);
             }
             if n > 0 {
                 let mut state = self.lock();
@@ -353,8 +375,9 @@ impl Log {
         }
     }
 
-    /// Writes `bytes` (`lines` lines) to `out` and counts them. The first
-    /// failed write ends all writing: whoever read stderr is gone, and
+    /// Writes `bytes` (`lines` lines) to `out` and counts them. A failed
+    /// write counts them as dropped; one that finds the pipe closed
+    /// (`BrokenPipe`: whoever read stderr is gone) ends all writing, and
     /// from then on every line is only counted as dropped.
     fn write_out(&self, out: &mut dyn Write, bytes: &[u8], lines: u64) {
         if self.broken.load(Ordering::Relaxed) {
@@ -364,35 +387,44 @@ impl Log {
         let start = Instant::now();
         let wrote = out.write_all(bytes);
         let took = start.elapsed().as_micros() as u64;
-        if wrote.is_ok() {
-            self.lines.fetch_add(lines, Ordering::Relaxed);
-            self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-            self.longest_write_us.fetch_max(took, Ordering::Relaxed);
-        } else {
-            self.broken.store(true, Ordering::Relaxed);
-            self.dropped.fetch_add(lines, Ordering::Relaxed);
+        match wrote {
+            Ok(()) => {
+                self.lines.fetch_add(lines, Ordering::Relaxed);
+                self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                self.longest_write_us.fetch_max(took, Ordering::Relaxed);
+            }
+            Err(e) => {
+                if e.kind() == io::ErrorKind::BrokenPipe {
+                    self.broken.store(true, Ordering::Relaxed);
+                }
+                self.dropped.fetch_add(lines, Ordering::Relaxed);
+            }
         }
     }
 
     /// See [`flush`]: polls, so that it takes no lock.
     fn flush(&self, timeout: Duration) -> bool {
-        let target = self.pushed.load(Ordering::Acquire);
-        let drained = || self.done.load(Ordering::Acquire) >= target;
-        if drained() {
-            return true;
-        }
-        // A crash report on the writer thread: it cannot wait for itself.
-        if WRITER.try_with(Cell::get).unwrap_or(false) {
-            return false;
-        }
+        let lines = self.pushed.load(Ordering::Acquire);
+        let reports = self.reports_owed.load(Ordering::Acquire);
+        wait_until(timeout, || {
+            self.done.load(Ordering::Acquire) >= lines
+                && self.reports_done.load(Ordering::Acquire) >= reports
+        })
+    }
+
+    /// See [`finish`].
+    fn finish(&self, timeout: Duration) -> bool {
         let start = Instant::now();
-        while start.elapsed() < timeout {
-            std::thread::sleep(FLUSH_POLL);
-            if drained() {
-                return true;
-            }
-        }
-        drained()
+        // Lines queued before the switch go out ahead of those written after it.
+        let drained = self.flush(timeout);
+        self.queued.store(false, Ordering::SeqCst);
+        // Lines past their look at `queued` (a warning waiting for room
+        // among them) are waited for until they are in the queue, then
+        // written with the rest.
+        let arrived = wait_until(timeout.saturating_sub(start.elapsed()), || {
+            self.in_flight.load(Ordering::SeqCst) == 0
+        });
+        self.flush(timeout.saturating_sub(start.elapsed())) && drained && arrived
     }
 
     fn stats(&self) -> LogStats {
@@ -412,6 +444,26 @@ impl Log {
         self.lock().closing = true;
         self.arrived.notify_all();
     }
+}
+
+/// Waits up to `timeout` until `done` says so; whether it does. Polls, so
+/// that it takes no lock; on the writer thread (a crash report there) it does
+/// not wait for what only the writer could do.
+fn wait_until(timeout: Duration, done: impl Fn() -> bool) -> bool {
+    if done() {
+        return true;
+    }
+    if WRITER.try_with(Cell::get).unwrap_or(false) {
+        return false;
+    }
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        std::thread::sleep(FLUSH_POLL);
+        if done() {
+            return true;
+        }
+    }
+    done()
 }
 
 /// The writer's line about lines it never got, formatted as the fmt layer
@@ -516,6 +568,47 @@ mod tests {
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    /// A reader that waits for a word before its first write.
+    struct Held<W>(W, Option<std::sync::mpsc::Receiver<()>>);
+
+    impl<W: Write> Write for Held<W> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if let Some(go) = self.1.take() {
+                let _ = go.recv();
+            }
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Stderr whose first writes (as many as its count) fail, not for a
+    /// closed pipe (a full disk, say).
+    struct Failing(Sink, u32);
+
+    impl Write for Failing {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.1 > 0 {
+                self.1 -= 1;
+                return Err(io::Error::other("no room on the disk"));
+            }
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Until the writer holds a batch it took (and is writing it).
+    fn until_taken(log: &Log) {
+        while log.lock().taken == 0 {
+            std::thread::yield_now();
         }
     }
 
@@ -637,6 +730,93 @@ mod tests {
         assert_eq!((stats.lines, stats.dropped), (20, 0));
         assert!(stats.longest_write_us >= 1_000, "{stats:?}");
         stop(&log, writer);
+    }
+
+    /// Lines dropped after the writer took its last batch: flush waits for
+    /// the line about them as well, not only for the lines queued.
+    #[test]
+    fn flush_waits_for_the_line_about_drops() {
+        let log = queued(1, Duration::from_secs(10));
+        let sink = Sink::default();
+        let (go, gate) = std::sync::mpsc::channel();
+        let writer = serve(&log, Held(Slow(sink.clone(), Duration::from_millis(20)), Some(gate)));
+        log.send(line(0), false, &mut io::sink());
+        // The writer holds line 0: the queue is full, line 1 is dropped.
+        until_taken(&log);
+        log.send(line(1), false, &mut io::sink());
+        go.send(()).unwrap();
+        assert!(log.flush(Duration::from_secs(10)));
+        let text = sink.text();
+        assert!(text.starts_with(&lines(0..1)), "{text}");
+        assert!(
+            text.ends_with("log: 1 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=1)
+"),
+            "{text}"
+        );
+        stop(&log, writer);
+        assert_eq!(log.stats().dropped, 1);
+    }
+
+    /// A line on its way into the queue as finish ends it (past its look at
+    /// the queue, not in it yet: here held at the queue's lock) is waited
+    /// for and written before finish returns; a line after finish is
+    /// written by the thread that logs it.
+    #[test]
+    fn finish_waits_for_lines_on_their_way_into_the_queue() {
+        let log = queued(4, URGENT_WAIT);
+        let sink = Sink::default();
+        let writer = serve(&log, sink.clone());
+        let held = log.lock();
+        let late = Arc::clone(&log);
+        let mut direct = sink.clone();
+        let on_its_way = std::thread::spawn(move || late.send(line(0), false, &mut direct));
+        while log.in_flight.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        // Past its look at `queued`, waiting for the lock.
+        std::thread::sleep(Duration::from_millis(20));
+        let ending = Arc::clone(&log);
+        let finisher = std::thread::spawn(move || ending.finish(Duration::from_secs(10)));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!finisher.is_finished(), "finish waits for the line on its way");
+        drop(held);
+        assert!(finisher.join().unwrap());
+        assert_eq!(sink.text(), lines(0..1), "written before finish returned");
+        on_its_way.join().unwrap();
+        assert_eq!(log.in_flight.load(Ordering::SeqCst), 0);
+        let mut after = Sink::default();
+        log.send(line(1), false, &mut after);
+        assert_eq!(after.text(), lines(1..2));
+        stop(&log, writer);
+        assert_eq!(log.stats().dropped, 0);
+    }
+
+    /// A write that fails, the pipe not closed: its lines are dropped and
+    /// counted, and the next are written, with a queue or without.
+    #[test]
+    fn a_failed_write_drops_its_lines_and_writing_goes_on() {
+        let log = Log::new(0, URGENT_WAIT);
+        let sink = Sink::default();
+        let mut out = Failing(sink.clone(), 1);
+        log.send(line(0), false, &mut out);
+        log.send(line(1), false, &mut out);
+        assert!(!log.broken.load(Ordering::Relaxed));
+        assert_eq!(sink.text(), lines(1..2));
+        let stats = log.stats();
+        assert_eq!((stats.lines, stats.dropped), (1, 1));
+
+        let log = queued(8, URGENT_WAIT);
+        let sink = Sink::default();
+        let writer = serve(&log, Failing(sink.clone(), 1));
+        log.send(line(0), false, &mut io::sink());
+        assert!(log.flush(Duration::from_secs(10)));
+        log.send(line(1), false, &mut io::sink());
+        assert!(log.flush(Duration::from_secs(10)));
+        stop(&log, writer);
+        assert!(!log.broken.load(Ordering::Relaxed));
+        assert_eq!(sink.text(), lines(1..2));
+        let stats = log.stats();
+        assert_eq!((stats.lines, stats.dropped), (1, 1));
     }
 
     #[test]

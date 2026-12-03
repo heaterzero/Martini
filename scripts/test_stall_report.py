@@ -133,6 +133,20 @@ class Parsing(unittest.TestCase):
         found = sr.reports(log)
         self.assertEqual([len(r) for r in found], [3, 1])
 
+    def test_a_watchdog_line_naming_a_pool_switch_is_a_mark(self):
+        # The watchdog's per-second line may name the core plan (house style puts the switch in
+        # parentheses); it stays a mark, and its hard faults reach the bucket table.
+        log = sr.scan(io.StringIO(''.join([
+            line('10:00:01.000000', 'victory_gpu::frame_times', window(33.8)),
+            line('10:00:01.500000', 'victory_hle::stall',
+                 'this second: 5 hard faults, 900 page faults; 3 threads ready but not running '
+                 '(VICTORY_CORE_PLAN=0: the pools by the logical processors)'),
+        ])))
+        self.assertEqual(log.pools, [])
+        self.assertEqual(len(log.marks), 1)
+        self.assertEqual(sr.hard_faults(log.marks[0][2]), 5)
+        self.assertEqual(dict(sr.buckets(log, 500.0, 180.0))[0]['hard'], 5)
+
     def test_buckets(self):
         rows = dict(sr.buckets(self.log, 500.0, 180.0))
         self.assertEqual(sorted(rows), [0, 1])
