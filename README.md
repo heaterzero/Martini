@@ -1,15 +1,56 @@
-# foxhound
+# Foxhound Unified
 
-A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that runs an Xbox Series title
-natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
-DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
-stalls at scene cuts.
+**An experimental, independently maintained Windows graphics compatibility-layer development project.**
 
-> **This repository contains no game files, code or assets.** You need your own legally obtained copy of the
-> title. foxhound is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox,
-> NVIDIA or AMD. Official downloads come only from this repository's
-> [Releases](https://github.com/readmet3xt-lab/foxhound/releases); bundles elsewhere that include game files are
-> not ours. See [What is and is not here](#what-is-and-is-not-here) and [docs/asset-policy.md](docs/asset-policy.md).
+Foxhound Unified grew out of the Foxhound-Mandy Combined 0.8.2.4 source, itself part of the wider VIctory ecosystem. The project's approach is to select useful mechanisms from related implementations, evaluate them against the existing architecture, and integrate compatible improvements alongside original engineering work. This is not a complete merge of every upstream project, nor merely a launcher redesign.
+
+> **Private development repository — public distribution on hold.** The current tree has an unresolved XCL code-provenance and licensing issue. See the [provenance report](https://github.com/tannerd2006-png/foxhound-unified/blob/licensing/xcl-remediation/docs/licensing/xcl-provenance.md). No affected source archive or binary is approved for public distribution until the issue is resolved. The project does not distribute game assets or endorse unauthorized copies. It is independent of the upstream projects, hardware vendors and title publisher.
+
+## Project origins and upstream relationships
+
+| Project | Relationship to Foxhound Unified |
+|---|---|
+| [VIctory](https://github.com/Marvisak/VIctory) | Original compatibility-layer foundation; inherited loader, runtime, graphics backend and shader compiler. |
+| [Foxhound](https://github.com/readmet3xt-lab/foxhound) | Primary upstream foundation, including inherited NVIDIA-oriented graphics and performance work. |
+| [Mandy](https://github.com/ProjectLeonida/mandy) | Part of the original Foxhound-Mandy Combined source; individual inherited changes require source-level attribution rather than an assumption of a full merge. |
+| [ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | Architectural inspiration for experimental storage scheduling in the 0.9.0 preview; not a complete upstream merge. |
+| [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) | Memory architecture reference considered in the 0.9.0 preview; no AMD driver patch or complete software page-table implementation was imported in that preview. |
+| [Darner](https://codefloe.com/TrustNo1/Darner) | Evaluated as a research reference; seven candidates documented, with no imports from that review. |
+
+See [UNIFIED-PREVIEW.md](UNIFIED-PREVIEW.md), the [reference inventory](https://github.com/tannerd2006-png/foxhound-unified/blob/research/darner/REFERENCES.md) and the original [Credits](#credits) below. Inherited upstream work remains credited to its respective authors.
+
+## Development philosophy
+
+- Improve the cost of doing the same work, not performance by dropping required rendering or weakening synchronization.
+- Preserve original graphical fidelity, physics and simulation behavior; restore missing effects without counting a reduction in quality as a gain.
+- Aim for stable native 30 FPS without frame generation, lower CPU/GPU work per frame, lower memory consumption and better hardware compatibility.
+- Evaluate changes individually using measured bottlenecks, correctness tests and repeatable comparisons. Keep experimental changes reversible and report limitations.
+- Verify exact upstream provenance and licensing before adopting code. Research references are not automatically eligible for import.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for engineering standards and [project-owner testing](#foxhound-unified--project-owner-testing) for historical measurements. The performance and fidelity objectives are targets, not demonstrated results.
+
+## Development roadmap
+
+| Release | Planned focus |
+|---|---|
+| 0.10.6.3 | Memory churn, resource reclamation and stall diagnosis |
+| 0.10.6.4 | Submission-path efficiency and GPU timing |
+| 0.10.6.5 | Graphical correctness |
+| 0.10.6.6 | GPU efficiency without fidelity loss |
+| 0.10.6.7 | Lower-end hardware scalability |
+| 0.11.0 | Consolidation and regression validation |
+
+The [official roadmap](ROADMAP.md) defines the detailed acceptance criteria and benchmark protocol. The [consolidated research branch](https://github.com/tannerd2006-png/foxhound-unified/tree/research/consolidated) holds investigation materials. Release plans may change based on measured evidence.
+
+## Long-term architectural research
+
+The following are references for future evaluation, not claims of integrated code: [D3D12TranslationLayer](https://github.com/microsoft/D3D12TranslationLayer), [D3D12MemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator), [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), [gpu-allocator](https://github.com/Traverse-Research/gpu-allocator), [wgpu](https://github.com/gfx-rs/wgpu), [DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler), [DirectStorage](https://github.com/microsoft/DirectStorage), [FidelityFX](https://github.com/GPUOpen-Effects/FidelityFX), [RenderDoc](https://github.com/baldurk/renderdoc) and [Mesa](https://gitlab.freedesktop.org/mesa/mesa).
+
+The [reference inventory](https://github.com/tannerd2006-png/foxhound-unified/blob/research/darner/REFERENCES.md) maps them to releases and sets the review requirements. Licenses must be checked at the specific component and revision before any adoption.
+
+## Inherited upstream documentation
+
+The following historical Foxhound instructions, features, benchmarks and contributor credits are preserved for context. Upstream release links refer to upstream Foxhound, not a public Foxhound Unified release. Known limitations remain documented below.
 
 ## Quick start: the ready-made program
 
@@ -622,8 +663,7 @@ before it is in the projects named here, whose authors wrote most of this code.
   Robotniq), Capt-Speed, henriazz10 and shawn.
 - **[FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY)**, **[myokex/victory-amd](https://github.com/myokex/victory-amd)**
   (with Spexivus, joroyt and tightfall), Joshua Odom, **Geckomacabre** and **cxy0072019-sketch**.
-- **[XCL](https://github.com/ivall/xcl)** (GPL-2.0-only) was read for how the same title behaves under another
-  layer; no code of it is here.
+- **[XCL](https://github.com/ivall/xcl)**: the provenance review identified copied and adapted code from a revision licensed GPL-2.0-only in the current tree. The original README's claim that no XCL code was present was inaccurate. Whether the subsequent relicense covers the affected contributions remains unresolved. Public distribution is on hold pending remediation and licensing sign-off; see the [XCL provenance report](https://github.com/tannerd2006-png/foxhound-unified/blob/licensing/xcl-remediation/docs/licensing/xcl-provenance.md).
 - NVIDIA Streamline, DLSS and Reflex are NVIDIA's; they are loaded at run time from a folder you supply.
 - Much of this fork's code was written with [Claude Code](https://claude.com/claude-code).
 
@@ -645,8 +685,7 @@ put DLLs there that you trust, and say so when you report a crash.
 - It is meant only for a copy of the title that you own and may run. It contains no game files, keys or
   decryption, and no tools or instructions to obtain, decrypt or extract a copy. Requests for game files, or posts
   that link to them, are deleted.
-- **Official downloads come only from this repository's
-  [Releases](https://github.com/readmet3xt-lab/foxhound/releases).** Repacks or bundles distributed elsewhere,
+- **Upstream Foxhound downloads are listed on the upstream [Releases](https://github.com/readmet3xt-lab/foxhound/releases) page. Foxhound Unified is not currently approved for public distribution.** Repacks or bundles distributed elsewhere,
   especially ones that include game files, are not made, checked or endorsed by this project.
 - foxhound is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox, NVIDIA or AMD.
   Names and trademarks belong to their owners.
@@ -654,5 +693,4 @@ put DLLs there that you trust, and say so when you report a crash.
 
 ## License
 
-GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE); the one file that is not covered is named in
-[docs/asset-policy.md](docs/asset-policy.md).
+The project declares GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE) and [docs/asset-policy.md](docs/asset-policy.md). The unresolved XCL-derived code issue described above prevents treating that declaration as clearance for public distribution.
