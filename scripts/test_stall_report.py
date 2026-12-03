@@ -1,12 +1,14 @@
 """Log-parser tests for stall_report.py with synthetic lines (no real logs: asset policy)."""
 import contextlib
 import io
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # siblings, also under python -I
+ROOT = Path(__file__).resolve().parents[1]
 import stall_report as sr  # noqa: E402
 from compare_runs import STAMP  # noqa: E402
 from compare_shaders import ANSI  # noqa: E402
@@ -73,6 +75,75 @@ NEW_LOG = ''.join([
     line('10:03:10.500000', 'victory_gpu::memory_inventory', inventory(2**35, 2**32, 'false')),
     line('10:03:11.000000', 'victory_gpu::host', 'the device was removed', 'ERROR'),
 ])
+
+def plain(stamp, target, message, level='INFO'):
+    """A line in the shape 0.10.6.2 writes to the launcher's pipe: no colours."""
+    return f'2026-12-03T{stamp}Z {level:>5} {target}: {message}\n'
+
+
+def rust_text(path):
+    """A Rust source with its string continuations (a backslash, the line end, the indent) joined, so
+    that a message split over lines reads as it is logged."""
+    return re.sub(r'\\\n\s*', '', (ROOT / path).read_text(encoding='utf-8'))
+
+
+# The watchdog's lines exactly as crates/victory-hle/src/stall.rs writes them (its unit tests hold the
+# same strings; RealWording checks that they still do).
+REAL_START = ('the stall watchdog runs: no title present for 100 ms is a stall (VICTORY_STALL_MS), sampled every 20 ms '
+              '(VICTORY_STALL_SAMPLE_MS), reported from 250 ms (VICTORY_STALL_REPORT_MS), at most 20 reports a minute '
+              'under 1 s (VICTORY_STALL_REPORTS), instruction pointers read (VICTORY_STALL_IP=0: not read); a line a '
+              'second (VICTORY_STALL_WATCH=0: no watchdog)')
+REAL_SECOND = ('this second: 1234 hard faults, 56000 page faults; CPU ms the title 900, ours 420, driver and system 60; 3 '
+               'threads ready but not running (1 of the title); card memory 9.0 of 14.0 GiB, shared 0.5 of 16.0 GiB; '
+               'DirectStorage 120 done, 85.0 MiB, queue wait p50/p99/max 0.2/3.1/5.0 ms, latency 1.0/9.0/12.0 ms, 3 waiting, '
+               '2 running, 2 waits for room (1.5 ms); log 53 lines, 18.0 KiB, 0 dropped, longest write 0.3 ms, queue peak '
+               '60; the frame meter 1.2 ms (longest 0.9); stalls ended 2: 1 under 250 ms, 1 under 1 s, 0 of 1 s or more, 1 '
+               'not reported; the watchdog 0.8 ms')
+# The same line written during a stall, by a watchdog that was itself held up.
+REAL_SECOND_IN_STALL = ('this second: 7 hard faults, 300 page faults; CPU ms the title 20, ours 400, driver and system 5; 9 '
+                        'threads ready but not running (2 of the title); card memory not read in a stall; DirectStorage 0 '
+                        'done, 0.0 MiB, queue wait p50/p99/max 0.0/0.0/0.0 ms, latency 0.0/0.0/0.0 ms, 12 waiting, 4 '
+                        'running, 0 waits for room (0.0 ms); log 3 lines, 1.2 KiB, 0 dropped, longest write 0.1 ms, queue '
+                        'peak 3; the frame meter 0.0 ms (longest 0.0); stalls ended 0: 0 under 250 ms, 0 under 1 s, 0 of 1 '
+                        's or more, 0 not reported; the watchdog 31.5 ms; the watchdog held up 350 ms')
+REAL_REPORT = [
+    'stall: 3134 ms without a title present, 150 samples every 20 ms; the process had 1234 hard faults and 56000 '
+    'page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s)',
+    'stall: share of thread samples running/ready/paging/waiting on objects/sleeping/locks/other, CPU ms: the '
+    'title (12 threads) 10/10/80/0/0/0/0% 400 ms; ours (80 threads) 0/0/0/40/10/50/0% 420 ms (victory-list 300, dstorage 80, '
+    'victory-submit 40); thread pool (1 threads) 0/0/0/100/0/0/0% 0 ms',
+    'stall: thread 42 title-main (presents, submits lists): paging 80%, running 20%; waits WrPageIn 80%; labels no '
+    'label 80%, FrameWait 20%; code victory-image-0011.dll+0x1000 50%, ntdll.dll+0x9000 30%, '
+    'victory-image-0011.dll+0x7000 20%; called from victory-image-0011.dll+0x2345 < victory-image-0011.dll+0x6000 '
+    '40%, victory-image-0011.dll+0x3000 10%',
+    'stall: thread 43 (waits for frames): not in the samples (it had ended, or the snapshots were lost)',
+    'stall: at the start the submitting thread was waiting for the card to run a submission for 100 ms, our line '
+    'held 3 and stood at lists being translated for 50 ms, the card idle for 200 ms; longest seen: waiting for the '
+    'card to run a submission 2100 ms, our line at lists being translated 2050 ms, the card idle 2200 ms; '
+    'DirectStorage at most 12 waiting and 4 running, the oldest request 300 ms; pipelines being made at most 0; '
+    'submissions begun/finished 100/98 at the start, 100/98 at the last sample',
+]
+REAL_PLAN = ("threads of ours by the processor's cores (VICTORY_CORE_PLAN=1; 0: by its logical processors, as before; "
+             'VICTORY_DSTORAGE_WORKERS and VICTORY_PIPELINE_WORKERS still win)')
+REAL_WORKERS = 'dstorage: workers (VICTORY_DSTORAGE_WORKERS, VICTORY_DSTORAGE_PRIORITY); how many: '
+REAL_HOW_MANY = ('as asked (VICTORY_DSTORAGE_WORKERS, at most 64)', "the core plan's (VICTORY_CORE_PLAN=1)",
+                 "one per logical processor, as before (VICTORY_CORE_PLAN=1: the core plan's)")
+
+REAL_LOG = ''.join([
+    plain('10:00:00.010000', 'victory_hle::stall', REAL_START),
+    plain('10:00:00.100000', 'victory_gpu::cores', REAL_PLAN + ' physical=8 logical=16 storage_workers=8 pipeline_workers=4'),
+    plain('10:00:00.200000', 'victory_hle::modules::dstorage',
+          REAL_WORKERS + REAL_HOW_MANY[1] + ' workers=8 priority=-1 chosen_by=VICTORY_CORE_PLAN'),
+    plain('10:00:00.300000', 'victory_gpu::land', 'victory-land threads started: 3 beside the caller (VICTORY_LAND_THREADS=4)'),
+    plain('10:00:00.400000', 'victory_gpu::shadow', 'victory-wide threads started: 4 (VICTORY_WIDE_THREADS)'),
+    plain('10:00:01.000000', 'victory_gpu::frame_times', window(33.8)),
+    plain('10:00:01.500000', 'victory_hle::stall', REAL_SECOND),
+    plain('10:00:02.500000', 'victory_hle::stall', REAL_SECOND_IN_STALL),
+    plain('10:00:04.200000', 'victory_gpu::frame_times', window(3134.4, 2)),
+    plain('10:00:04.200100', 'victory_gpu::host', NEW_CLOCK),
+    plain('10:00:04.200200', 'victory_gpu::host::stall',
+          'presents per window: the title 2, shown 2; the frame meter took 3.1 ms (longest 1.2)'),
+] + [plain(f'10:00:04.20{3 + i}000', 'victory_hle::stall', text) for i, text in enumerate(REAL_REPORT)])
 
 OLD_LOG = ''.join([
     '# launcher 0.10.6.1; card: Test card; switches: VICTORY_PRIVATE_TARGET_MB=24576 VICTORY_THIN_THREADS=8\r\n',
@@ -187,6 +258,59 @@ class Parsing(unittest.TestCase):
         self.assertIn('== stall reports: 0 (0 lines) ==', text)
         empty = '\n'.join(sr.render(sr.scan(io.StringIO('')), 500.0, 180.0, 40, False, 'empty.log'))
         self.assertIn('no frame-time windows in this log', empty)
+
+
+class RealWording(unittest.TestCase):
+    """The parser on the lines as the 0.10.6.2 code writes them (no colours)."""
+
+    def test_the_fixture_is_the_code_s_wording(self):
+        tests = rust_text('crates/victory-hle/src/stall/tests.rs')
+        self.assertIn(REAL_SECOND, tests)
+        for text in REAL_REPORT:
+            self.assertIn(text, tests)
+        stall = rust_text('crates/victory-hle/src/stall.rs')
+        start = re.search(r'"(the stall watchdog runs: [^"]*)"', stall)[1]
+        self.assertEqual(start.format(100, 20, 250, 20, 'read'), REAL_START)
+        for piece in ('"this second: ', '; card memory not read in a stall', '; the watchdog held up {} ms',
+                      '; called from {called}', '" < {}"'):
+            self.assertIn(piece, stall)
+        self.assertIn('"' + REAL_PLAN + '"', rust_text('crates/victory-gpu/src/cores.rs'))
+        dstorage = rust_text('crates/victory-hle/src/modules/dstorage.rs')
+        self.assertIn('"' + REAL_WORKERS + '{}"', dstorage)
+        for words in REAL_HOW_MANY:
+            self.assertIn('"' + words + '"', dstorage)
+        self.assertIn('"{name} threads started: {started} beside the caller ({switch}={threads})"',
+                      rust_text('crates/victory-gpu/src/land.rs'))
+
+    def test_the_lines_land_where_the_report_wants_them(self):
+        log = sr.scan(io.StringIO(REAL_LOG))
+        self.assertEqual(log.levels['INFO'], 16)
+        self.assertEqual([m[2] for m in log.marks],
+                         [REAL_START, REAL_SECOND, REAL_SECOND_IN_STALL,
+                          'presents per window: the title 2, shown 2; the frame meter took 3.1 ms (longest 1.2)'])
+        self.assertEqual([sr.hard_faults(m[2]) for m in log.marks], [None, 1234, 7, None])
+        self.assertEqual([p[1] for p in log.pools], ['victory_gpu::cores', 'victory_hle::modules::dstorage',
+                                                     'victory_gpu::land', 'victory_gpu::shadow'])
+        frozen = log.windows[1]
+        self.assertEqual((frozen['presents'], frozen['meter']), ((2, 2), (3.1, 1.2)))
+        self.assertTrue(frozen['clock']['measured'])
+        found = sr.reports(log)
+        self.assertEqual([len(r) for r in found], [5])
+        self.assertEqual([m for _, m in found[0]], REAL_REPORT)
+        self.assertEqual(dict(sr.buckets(log, 500.0, 180.0))[0]['hard'], 1241)
+        self.assertEqual(dict(sr.buckets(log, 500.0, 180.0))[0]['reports'], 1)
+        text = '\n'.join(sr.render(log, 500.0, 180.0, 40, False, 'real.log'))
+        self.assertIn('== stall reports: 1 (5 lines) ==', text)
+        self.assertIn('called from victory-image-0011.dll+0x2345 < victory-image-0011.dll+0x6000 40%', text)
+        self.assertIn('the watchdog held up 350 ms', text)
+        self.assertIn('thread pools and the core plan: 4', text)
+
+    def test_each_how_many_lands_in_the_pools(self):
+        for words in REAL_HOW_MANY:
+            log = sr.scan(io.StringIO(plain('10:00:00.200000', 'victory_hle::modules::dstorage',
+                                            REAL_WORKERS + words + ' workers=8 priority=-1')))
+            self.assertEqual(len(log.pools), 1, words)
+            self.assertEqual(log.marks, [])
 
 
 class Command(unittest.TestCase):

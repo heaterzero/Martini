@@ -7,12 +7,22 @@ SWITCHES={'VICTORY_STALL_WATCH':('1',0,1),'VICTORY_STALL_MS':('100',20,10000),'V
           'VICTORY_STALL_SAMPLE_MS':('20',5,200),'VICTORY_STALL_IP':('1',0,1),'VICTORY_STALL_REPORTS':('20',1,120),
           'VICTORY_CORE_PLAN':('0',0,1),'VICTORY_LOG_QUEUE':('16384',0,1048576)}
 BOOLEAN={'VICTORY_STALL_WATCH','VICTORY_STALL_IP','VICTORY_CORE_PLAN'}
+# Where each switch is read (once, at its doc comment).
+READ_IN={'crates/victory-hle/src/stall.rs':[k for k in SWITCHES if k.startswith('VICTORY_STALL_')],
+         'crates/victory-gpu/src/cores.rs':['VICTORY_CORE_PLAN'],
+         'crates/victory-core/src/logging.rs':['VICTORY_LOG_QUEUE']}
 
 def plan(physical):
     return max(4,min(16,physical)), max(2,min(8,physical//2))
 
 def section(text,start,end):
     return text.split(start,1)[1].split(end,1)[0]
+
+def code_of(path):
+    """A Rust source without its comment lines, string continuations joined."""
+    text=(ROOT/path).read_text(encoding='utf-8')
+    text='\n'.join(x for x in text.splitlines() if not x.lstrip().startswith('//'))
+    return re.sub(r'\\\n\s*','',text)
 
 class Stutter(unittest.TestCase):
     def test_version(self):
@@ -48,6 +58,21 @@ class Stutter(unittest.TestCase):
         self.assertEqual(set(ranges),set(SWITCHES)-BOOLEAN)
         self.assertNotIn('env["VICTORY_STALL',l)  # defaults live in the code, not the launcher
         self.assertNotIn('env["VICTORY_CORE_PLAN"]',l)
+    def test_each_switch_is_read_in_rust_and_left_out_of_the_shader_stamp(self):
+        self.assertEqual(sorted(k for keys in READ_IN.values() for k in keys),sorted(SWITCHES))
+        for path,keys in READ_IN.items():
+            code=code_of(path)
+            self.assertRegex(code,r'std::env::var(?:_os)?\(',path)
+            for k in keys:
+                # Read in code (not only named in a comment): env::var("K"), var_os("K"), or the
+                # watchdog's on("K") / number("K", ..) over std::env::var.
+                self.assertRegex(code,r'\b(?:var|var_os|on|number)\("'+k+'"',f'{k} in {path}')
+        self.assertIn('Switches::read_with(|name| std::env::var(name).ok())',code_of('crates/victory-hle/src/stall.rs'))
+        l=(ROOT/'launcher/Launcher.cs').read_text()
+        stamp=section(l,'public static readonly string[] NotOfShaders = {','};')
+        listed=set(re.findall(r'"(VICTORY_\w+)"',stamp))
+        for k in SWITCHES:
+            self.assertIn(k,listed,k)
     def test_plan_model(self):
         self.assertEqual(plan(8),(8,4))
         self.assertEqual(plan(1),(4,2))
@@ -67,7 +92,7 @@ class Stutter(unittest.TestCase):
                        '## A/B for `VICTORY_CORE_PLAN`','## What is not changed','## Validation and limitations',
                        'called from','StoragePoll','0.10.6.3','8 and 4 instead of 16 and 8','"log: N lines dropped'):
             self.assertIn(phrase,n)
-        for name in ('title','ours','driver','d3d','thread pool','other'):
+        for name in ('the title','ours','driver','d3d','thread pool','other'):
             self.assertRegex(n,r'\n\| '+name+r' \| ')
         for bucket in ('running','ready','paging','waiting on objects','sleeping','locks','other'):
             self.assertRegex(n,r'\n\| '+bucket+r' \| ')
@@ -76,6 +101,47 @@ class Stutter(unittest.TestCase):
         for label in ('ExecuteLists','Present','PresentWait','FrameWait','PipelineWait','BakeWait','StorageLaneFull','StoragePoll','MapMemory'):
             self.assertIn('| `'+label+'` |',n)
         self.assertEqual([x for x in n.splitlines() if x.startswith('# ')],['# Foxhound Unified 0.10.6.2 \u2014 anti-stutter diagnostics candidate'])
+    def test_notes_quote_the_code(self):
+        n=(ROOT/'STUTTER-0.10.6.2.md').read_text(encoding='utf-8')
+        stall=code_of('crates/victory-hle/src/stall.rs')
+        # The watchdog's lines as written.
+        for words in ('this second:','card memory not read in a stall',
+                      'card memory not read (no title present for half of VICTORY_STALL_MS)','; the watchdog held up ',
+                      ' (every 200 ms after 5 s)',' threads new in the stall, not in a class yet'):
+            self.assertIn(words,stall); self.assertTrue(words in n,words)
+        self.assertIn('; called from {called}',stall)
+        self.assertIn('" < {}"',stall)
+        self.assertTrue('"A < B": A, called from B' in n)
+        for name in ('"the title"','"ours"','"driver"','"d3d"','"thread pool"','"other"'):
+            self.assertIn(name,stall)
+        start=re.search(r'"(the stall watchdog runs: [^"]*)"',stall)[1]
+        self.assertIn(start.format(100,20,250,20,'read'),n)
+        # The plan's line, the DirectStorage workers line and the pools' start lines.
+        plan=re.search(r'"(threads of ours by the processor\'s cores[^"]*)"',code_of('crates/victory-gpu/src/cores.rs'))[1]
+        self.assertIn('"'+plan+'"',n)
+        dstorage=code_of('crates/victory-hle/src/modules/dstorage.rs')
+        head=re.search(r'"(dstorage: workers \([^"]*how many: )\{\}"',dstorage)[1]
+        self.assertIn('"'+head+'"',n)
+        for words in re.findall(r'WorkerRule::\w+ => "([^"]*)",',dstorage):
+            if 'VICTORY_' in words and ' ' in words:
+                self.assertIn('"'+words+'"',n)
+        self.assertIn('"{name} threads started: {started} beside the caller ({switch}={threads})"',code_of('crates/victory-gpu/src/land.rs'))
+        self.assertIn('"victory-land threads started: N beside the caller (VICTORY_LAND_THREADS=M)"',n)
+        self.assertIn('"victory-wide threads started: N (VICTORY_WIDE_THREADS)"',n)
+        self.assertIn('"uploads ahead threads started: 2 (VICTORY_UPLOAD_AHEAD)"',n)
+        # StoragePoll is never set; MapMemory is, also on CopyPageMappingsBatchX's path.
+        hle=[p for p in (ROOT/'crates').rglob('*.rs') if 'activity.rs' not in p.name]
+        setters=[p.name for p in hle if 'Activity::StoragePoll' in p.read_text(encoding='utf-8')]
+        self.assertEqual(setters,[])
+        self.assertIn('never set in 0.10.6.2',n)
+        xmem=code_of('crates/victory-hle/src/modules/xmem.rs')
+        for f in ('pub fn map_alias(','pub fn map_aliases('):
+            body=xmem.split(f,1)[1][:400]
+            self.assertIn('Activity::MapMemory',body,f)
+        self.assertIn('CopyPageMappingsBatchX',n)
+        # Honest: it measures, it does not fix.
+        self.assertIn('does not fix the freezes',n)
+        self.assertIn('a quarter of',n)
     def test_readme_and_scripts(self):
         r=(ROOT/'README.md').read_text(encoding='utf-8')
         for k in ('VICTORY_STALL_WATCH','VICTORY_CORE_PLAN','VICTORY_LOG_QUEUE'):

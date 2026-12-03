@@ -1364,6 +1364,9 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
 /// the title maps pages into a pool view, then has the GPU map them into its tiled
 /// heap. Page by page; false if a source page is not mapped physical memory.
 pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
+    // For the stall watchdog: the title's thread is mapping (its
+    // CopyPageMappingsBatchX, run at once on its own thread).
+    let _label = victory_gpu::activity::enter(victory_gpu::activity::Activity::MapMemory);
     let _costed = Costed::begin(None);
     alias(to, from, len)
 }
@@ -1534,6 +1537,9 @@ fn alias_runs() -> bool {
 
 /// [`map_alias`] of many ranges, in order.
 pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
+    // For the stall watchdog, as in `map_alias`: the title's
+    // CopyPageMappingsBatchX.
+    let _label = victory_gpu::activity::enter(victory_gpu::activity::Activity::MapMemory);
     let _costed = Costed::begin(None);
     lift_thread();
     if side_by_side() <= 1 {

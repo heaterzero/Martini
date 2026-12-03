@@ -20,7 +20,13 @@
 //!   "this second:": hard and page faults, CPU time of the title's threads,
 //!   ours and the rest, threads ready but not running, the card's memory as
 //!   the system sees it, DirectStorage, the log writer, the frame meter, and
-//!   the stalls that ended.
+//!   the stalls that ended. The line is written during a stall too. In a
+//!   stall, and once the title has gone half of `VICTORY_STALL_MS` without a
+//!   present, nothing that may wait on another thread runs (the card's
+//!   memory, the list of modules, naming new threads): that waits for a
+//!   later quiet second. If the watchdog itself was held up for
+//!   `VICTORY_STALL_MS` or more between two looks, the line says so: a stall
+//!   may have come and gone unseen meanwhile.
 //! - When the title has not presented for `VICTORY_STALL_MS`, it samples
 //!   every `VICTORY_STALL_SAMPLE_MS`: the state of every thread by class, and
 //!   for the title's threads with a role (they present, submit lists, wait for
@@ -36,8 +42,8 @@
 //! `ReadProcessMemory` of its stack into a buffer made up front run: nothing
 //! allocates, takes a lock or logs then, because the suspended thread may
 //! hold the heap's, the loader's or the log's lock. Threads and modules are
-//! named only while no thread is suspended, and only outside a stall (the
-//! stall may be a thread that holds one of those locks).
+//! named only while no thread is suspended, and only on a quiet second or
+//! after a stall (the stall may be a thread that holds one of those locks).
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -441,6 +447,17 @@ impl Known {
     }
 }
 
+/// The class a thread of a snapshot counts in, in every kind of snapshot:
+/// as known ([`Known::effective`], `role`: it has a role now), or, not known
+/// (first seen in or near a stall, not classified yet), the title's with a
+/// role and none without (in a stall it is counted as new).
+fn class_at(known: Option<&Known>, role: bool) -> Option<Class> {
+    match known {
+        Some(known) => Some(known.effective(role)),
+        None => role.then_some(Class::Title),
+    }
+}
+
 /// What classifying a thread found.
 struct Classified {
     class: Class,
@@ -748,6 +765,15 @@ impl Modules {
         self.find(address).map(|m| m.kind)
     }
 
+    /// The start of the function that holds `address` ([`function_start`]) if
+    /// a known module holds it, else `address` itself. Code outside every
+    /// known image (made at run time) is not looked up: its unwind data may
+    /// come from a callback of whoever made it, which may wait on a lock, in
+    /// the middle of a stall.
+    fn function_of(&self, address: u64) -> u64 {
+        if self.find(address as usize).is_some() { function_start(address) } else { address }
+    }
+
     /// `address` as module+offset (the module's file name), or the bare
     /// address if no known module holds it.
     fn place(&self, address: u64) -> String {
@@ -1017,34 +1043,57 @@ fn function_start(address: u64) -> u64 {
     function_entry(address).unwrap_or(address)
 }
 
-/// Whether `address` is in a function with unwind data: a return address is
-/// (the caller calls, so it has some); most data pointers are not.
-fn is_code(address: u64) -> bool {
-    function_entry(address).is_some()
-}
-
-/// The first word of `stack` that points into code of the title or our exe
-/// (`in_title_or_exe`) and is code (`is_code`): where a wait in ntdll or
-/// another module was called from.
-fn called_from(stack: &[u64], in_title_or_exe: impl Fn(u64) -> bool, is_code: impl Fn(u64) -> bool) -> Option<u64> {
-    stack.iter().copied().find(|&word| in_title_or_exe(word) && is_code(word))
+/// Where a wait outside the title and our exe was called from: the starts of
+/// the first two distinct functions of the title or our exe
+/// (`in_title_or_exe`) that words of `stack` point into, nearest first (the
+/// second 0 if there is none). `function_of` gives the start of the function
+/// that holds a word, `None` if it is not code: a return address is in a
+/// function with unwind data (the caller calls, so it has some), most data
+/// pointers are not. Two, because the nearest is often a wrapper every such
+/// wait goes through (std's lock or condition variable), and the one that
+/// called it says whose wait it was.
+fn called_from(
+    stack: &[u64],
+    in_title_or_exe: impl Fn(u64) -> bool,
+    function_of: impl Fn(u64) -> Option<u64>,
+) -> Option<[u64; 2]> {
+    let mut chain = [0u64; 2];
+    let mut found = 0;
+    for &word in stack {
+        if !in_title_or_exe(word) {
+            continue;
+        }
+        let Some(start) = function_of(word) else { continue };
+        if found == 1 && chain[0] == start {
+            continue;
+        }
+        chain[found] = start;
+        found += 1;
+        if found == chain.len() {
+            break;
+        }
+    }
+    (found > 0).then_some(chain)
 }
 
 // --- counting -------------------------------------------------------------------------
 
 /// Counts per key, for up to `N` keys (more are counted as missed).
 #[derive(Clone, Copy)]
-struct Tally<const N: usize> {
-    keys: [u64; N],
+struct Tally<K, const N: usize> {
+    keys: [K; N],
     counts: [u32; N],
     len: usize,
     missed: u32,
 }
 
-impl<const N: usize> Tally<N> {
-    const EMPTY: Tally<N> = Tally { keys: [0; N], counts: [0; N], len: 0, missed: 0 };
+impl<K: Copy + Ord, const N: usize> Tally<K, N> {
+    /// None counted (`empty` fills the places not used).
+    const fn new(empty: K) -> Tally<K, N> {
+        Tally { keys: [empty; N], counts: [0; N], len: 0, missed: 0 }
+    }
 
-    fn add(&mut self, key: u64) {
+    fn add(&mut self, key: K) {
         if let Some(at) = self.keys[..self.len].iter().position(|&k| k == key) {
             self.counts[at] = self.counts[at].saturating_add(1);
         } else if self.len < N {
@@ -1057,8 +1106,8 @@ impl<const N: usize> Tally<N> {
     }
 
     /// The `n` most counted, most first.
-    fn top(&self, n: usize) -> Vec<(u64, u32)> {
-        let mut all: Vec<(u64, u32)> = self.keys[..self.len].iter().copied().zip(self.counts[..self.len].iter().copied()).collect();
+    fn top(&self, n: usize) -> Vec<(K, u32)> {
+        let mut all: Vec<(K, u32)> = self.keys[..self.len].iter().copied().zip(self.counts[..self.len].iter().copied()).collect();
         all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         all.truncate(n);
         all
@@ -1178,6 +1227,24 @@ impl Detector {
     }
 }
 
+/// Whether the line a second at `now` may make calls that can wait on
+/// another thread (the card's memory, the list of modules, naming new
+/// threads): not in a stall, and not once the title has gone half of
+/// `VICTORY_STALL_MS` (`stall_ms`) without a present (its last stamped
+/// `last_present`). A call held up across a freeze would keep the watchdog
+/// from seeing it; what is skipped is done on a later quiet second.
+fn quiet(in_stall: bool, last_present: u64, now: u64, stall_ms: u64) -> bool {
+    !in_stall && age_us(last_present, now) < stall_ms * 1000 / 2
+}
+
+/// How long the watchdog was away between its look at `last` (`None`: no
+/// look yet) and the one at `now`, if `VICTORY_STALL_MS` (`stall_ms`) or
+/// more: long enough for a stall to begin and end unseen.
+fn held_up(last: Option<u64>, now: u64, stall_ms: u64) -> Option<u64> {
+    let gap = now.saturating_sub(last?);
+    (gap >= stall_ms * 1000).then_some(gap)
+}
+
 /// The time between samples `stalled_us` into a stall:
 /// `VICTORY_STALL_SAMPLE_MS`, and after 5 s no shorter than 200 ms (a title
 /// that stopped presenting for long costs five snapshots a second, not fifty).
@@ -1239,11 +1306,13 @@ struct RoleTally {
     /// Instruction pointers read, and those that could not be.
     ip_read: u32,
     ip_failed: u32,
-    /// The functions its instruction pointer was in (their starts).
-    places: Tally<32>,
-    /// Where a wait outside the title and our exe was called from (the
-    /// return address in the title or our exe).
-    called: Tally<16>,
+    /// The functions its instruction pointer was in (their starts; outside
+    /// every known module, the pointer itself).
+    places: Tally<u64, 32>,
+    /// Where a wait outside the title and our exe was called from: the first
+    /// two distinct functions of the title or our exe on its stack
+    /// ([`called_from`]).
+    called: Tally<[u64; 2], 16>,
 }
 
 impl RoleTally {
@@ -1256,8 +1325,8 @@ impl RoleTally {
         labels: [0; LABELS],
         ip_read: 0,
         ip_failed: 0,
-        places: Tally::EMPTY,
-        called: Tally::EMPTY,
+        places: Tally::new(0),
+        called: Tally::new([0; 2]),
     };
 }
 
@@ -1570,7 +1639,8 @@ fn role_line(role: &RoleTally, s: &Switches, naming: &Naming) -> String {
         } else {
             let places = role.places.top(3).into_iter().map(|(at, n)| ((naming.place)(at), u64::from(n))).collect();
             let _ = write!(line, "; code {}", shares(places, read, 3));
-            let called = role.called.top(2).into_iter().map(|(at, n)| ((naming.place)(at), u64::from(n))).collect();
+            let called =
+                role.called.top(2).into_iter().map(|(chain, n)| (chain_named(chain, naming), u64::from(n))).collect();
             let called = shares(called, read, 2);
             if !called.is_empty() {
                 let _ = write!(line, "; called from {called}");
@@ -1578,6 +1648,15 @@ fn role_line(role: &RoleTally, s: &Switches, naming: &Naming) -> String {
         }
     }
     line
+}
+
+/// A "called from" chain ([`called_from`]) as "A < B": A, called from B.
+fn chain_named(chain: [u64; 2], naming: &Naming) -> String {
+    let mut text = (naming.place)(chain[0]);
+    if chain[1] != 0 {
+        let _ = write!(text, " < {}", (naming.place)(chain[1]));
+    }
+    text
 }
 
 /// The host side: at the start of the stall, the longest of each phase,
@@ -1663,10 +1742,8 @@ struct Second {
     /// title's.
     ready: u32,
     ready_title: u32,
-    /// The card's memory: local budget and use, shared budget and use
-    /// (bytes); `None` in a stall or before the device.
-    video: Option<[u64; 4]>,
-    in_stall: bool,
+    /// The card's memory, or why not.
+    video: Video,
     storage: StorageWindow,
     /// DirectStorage requests waiting and running now.
     depth: (u64, u64),
@@ -1680,6 +1757,23 @@ struct Second {
     /// The watchdog's own time (µs) and snapshots lost.
     watchdog_us: u64,
     lost: u32,
+    /// How long the watchdog was held up between two looks at the title, in
+    /// all, counting only gaps of `VICTORY_STALL_MS` or more ([`held_up`]).
+    held_up_us: u64,
+}
+
+/// The card's memory in the line a second.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Video {
+    /// Local budget and use, shared budget and use (bytes).
+    Read([u64; 4]),
+    /// Not read: in a stall.
+    InStall,
+    /// Not read: the title had gone half a stall without a present ([`quiet`]).
+    Late,
+    /// No device yet.
+    #[default]
+    NotKnown,
 }
 
 /// The line a second, beginning "this second:".
@@ -1698,7 +1792,7 @@ fn second_line(n: &Second) -> String {
         n.ready_title
     );
     match n.video {
-        Some([local_budget, local_use, shared_budget, shared_use]) => {
+        Video::Read([local_budget, local_use, shared_budget, shared_use]) => {
             let _ = write!(
                 line,
                 "; card memory {:.1} of {:.1} GiB, shared {:.1} of {:.1} GiB",
@@ -1708,8 +1802,9 @@ fn second_line(n: &Second) -> String {
                 shared_budget as f64 / GIB
             );
         }
-        None if n.in_stall => line.push_str("; card memory not read in a stall"),
-        None => line.push_str("; card memory not known yet"),
+        Video::InStall => line.push_str("; card memory not read in a stall"),
+        Video::Late => line.push_str("; card memory not read (no title present for half of VICTORY_STALL_MS)"),
+        Video::NotKnown => line.push_str("; card memory not known yet"),
     }
     let st = &n.storage;
     let _ = write!(
@@ -1750,6 +1845,9 @@ fn second_line(n: &Second) -> String {
     if n.lost > 0 {
         let _ = write!(line, " ({} snapshots lost)", n.lost);
     }
+    if n.held_up_us > 0 {
+        let _ = write!(line, "; the watchdog held up {} ms", ms_of(n.held_up_us));
+    }
     line
 }
 
@@ -1768,6 +1866,9 @@ struct Observe {
 
 /// The snapshot a second.
 const NORMAL: Observe = Observe { classify: true, sample: false, stall_cpu: false };
+/// The snapshot a second once the title has gone half a stall without a
+/// present ([`quiet`]): new threads wait for a quiet second.
+const LATE: Observe = Observe { classify: false, sample: false, stall_cpu: false };
 /// The first sample of a stall: its CPU time is from before the stall was seen.
 const FIRST: Observe = Observe { classify: false, sample: true, stall_cpu: false };
 const SAMPLE: Observe = Observe { classify: false, sample: true, stall_cpu: true };
@@ -1792,6 +1893,7 @@ struct Window {
     unreported: u32,
     watchdog_us: u64,
     lost: u32,
+    held_up_us: u64,
 }
 
 /// The watchdog's state: everything it fills made up front.
@@ -1818,6 +1920,8 @@ struct Watch {
     next_second: u64,
     next_sample: u64,
     next_modules: u64,
+    /// When the last pass looked at the title's presents ([`held_up`]).
+    last_look: Option<u64>,
 }
 
 impl Watch {
@@ -1847,6 +1951,7 @@ impl Watch {
             next_second: now + 1_000_000,
             next_sample: 0,
             next_modules: now + 5_000_000,
+            last_look: None,
         };
         watch.modules.refresh();
         watch.observe(now, NORMAL);
@@ -1857,6 +1962,12 @@ impl Watch {
     fn run(&mut self) {
         loop {
             let now = victory_gpu::now_us();
+            // Each pass is timed: a watchdog held up (a call that waited, no
+            // processor for it) may miss a whole stall, so that is counted.
+            if let Some(gap) = held_up(self.last_look, now, self.s.stall_ms) {
+                self.window.held_up_us += gap;
+            }
+            self.last_look = Some(now);
             match self.detector.look(now, victory_gpu::title_presents(), victory_gpu::last_title_present_us()) {
                 Look::Begins { since } => self.begin(since, now),
                 Look::Ends { took_us } => self.end(now, took_us),
@@ -1916,7 +2027,8 @@ impl Watch {
     fn report(&mut self, took_us: u64) -> Vec<String> {
         let stall = &self.stall;
         for role in &stall.roles[..stall.role_count] {
-            for (at, _) in role.places.top(3).into_iter().chain(role.called.top(2)) {
+            let called = role.called.top(2).into_iter().flat_map(|(chain, _)| chain).filter(|&at| at != 0);
+            for at in role.places.top(3).into_iter().map(|(at, _)| at).chain(called) {
                 if self.modules.find(at as usize).is_none() {
                     self.modules.learn(at as usize);
                 }
@@ -1929,11 +2041,14 @@ impl Watch {
         report_lines(stall, took_us, self.unreported, &self.s, &naming)
     }
 
-    /// The line a second.
+    /// The line a second. Near a stall or in one ([`quiet`]) nothing that may
+    /// wait on another thread: the card's memory, the modules and new threads
+    /// wait for a quiet second.
     fn second(&mut self, now: u64) {
+        let quiet = quiet(self.in_stall, victory_gpu::last_title_present_us(), now, self.s.stall_ms);
         if !self.in_stall {
-            self.observe(now, NORMAL);
-            if now >= self.next_modules {
+            self.observe(now, if quiet { NORMAL } else { LATE });
+            if quiet && now >= self.next_modules {
                 let began = Instant::now();
                 self.modules.refresh();
                 self.window.watchdog_us += began.elapsed().as_micros() as u64;
@@ -1943,10 +2058,13 @@ impl Watch {
         let window = std::mem::take(&mut self.window);
         let faults = self.latest.faults;
         let video = if self.in_stall {
-            None
+            Video::InStall
+        } else if !quiet {
+            Video::Late
         } else {
-            victory_gpu::video_memory()
-                .map(|v| [v.local_budget, v.local_usage, v.nonlocal_budget, v.nonlocal_usage])
+            victory_gpu::video_memory().map_or(Video::NotKnown, |v| {
+                Video::Read([v.local_budget, v.local_usage, v.nonlocal_budget, v.nonlocal_usage])
+            })
         };
         let second = Second {
             hard_faults: faults.0.wrapping_sub(window.faults.0),
@@ -1955,7 +2073,6 @@ impl Watch {
             ready: self.latest.ready,
             ready_title: self.latest.ready_title,
             video,
-            in_stall: self.in_stall,
             storage: storage_window(),
             depth: storage_depth(),
             log: log_writer::stats(),
@@ -1964,6 +2081,7 @@ impl Watch {
             unreported: window.unreported,
             watchdog_us: window.watchdog_us,
             lost: window.lost,
+            held_up_us: window.held_up_us,
         };
         self.window.faults = faults;
         tracing::info!("{}", second_line(&second));
@@ -1972,7 +2090,9 @@ impl Watch {
     /// One snapshot of the process, for `how`.
     fn observe(&mut self, now: u64, how: Observe) {
         let began = Instant::now();
-        let roles = if how.sample { victory_gpu::title_threads(&mut self.roles) } else { 0 };
+        // Roles in every snapshot, so that a thread's class is the same in the
+        // line a second as in a stall's samples; labels only for samples.
+        let roles = victory_gpu::title_threads(&mut self.roles);
         let slots = if how.sample { activity::read(&mut self.slots) } else { 0 };
         let Watch {
             snapshot, threads, modules, stall, window, latest, me, pid, seen, s, stack, roles: role_list, slots: labels, ..
@@ -2012,13 +2132,17 @@ impl Watch {
             let bits = role_bits(row.tid);
             let accounted = threads.account(&row, *seen, classify, !first);
             let state = bucket(row.state, row.wait_reason);
-            let class = match &accounted {
-                Some(a) => a.known.effective(bits != 0),
-                None if bits != 0 => Class::Title,
-                None => {
-                    unknown += 1;
-                    Class::Other
+            let class = class_at(accounted.as_ref().map(|a| &a.known), bits != 0);
+            if state == Bucket::Ready {
+                ready += 1;
+                if class == Some(Class::Title) {
+                    ready_title += 1;
                 }
+            }
+            let Some(class) = class else {
+                // New in a stall, no role: counted as new, in no class.
+                unknown += 1;
+                continue;
             };
             if let Some(a) = &accounted {
                 window.cpu[class as usize] += a.cpu;
@@ -2029,14 +2153,8 @@ impl Watch {
                     }
                 }
             }
-            if state == Bucket::Ready {
-                ready += 1;
-                if class == Class::Title {
-                    ready_title += 1;
-                }
-            }
             counts[class as usize] += 1;
-            if how.sample && (accounted.is_some() || bits != 0) {
+            if how.sample {
                 let tally = &mut stall.classes[class as usize];
                 tally.states[state as usize] = tally.states[state as usize].saturating_add(1);
             }
@@ -2088,13 +2206,14 @@ impl Watch {
                         continue;
                     };
                     role.ip_read += 1;
-                    role.places.add(function_start(rip));
+                    role.places.add(modules.function_of(rip));
                     let in_title_or_exe =
                         |at: u64| matches!(modules.kind_at(at as usize), Some(ModuleKind::Title | ModuleKind::Exe));
+                    // Only words in the title or our exe are looked up.
                     if !in_title_or_exe(rip)
-                        && let Some(from) = called_from(&stack[..words.min(STACK_WORDS)], in_title_or_exe, is_code)
+                        && let Some(chain) = called_from(&stack[..words.min(STACK_WORDS)], in_title_or_exe, function_entry)
                     {
-                        role.called.add(from);
+                        role.called.add(chain);
                     }
                 }
             }

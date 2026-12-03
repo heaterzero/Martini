@@ -634,7 +634,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        // As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<1..64>`: that many;
+        // As many workers as processors (`VICTORY_DSTORAGE_WORKERS=<n>`: that many, at most 64;
         // `VICTORY_CORE_PLAN=1`: the core plan's, [`worker_count`]), below
         // normal priority (`VICTORY_DSTORAGE_PRIORITY=<-2..2>`, 0: normal, as before
         // 2026-11-27). While a scene streams in, all of them unpack at once: in a crowded
@@ -700,7 +700,7 @@ impl WorkerRule {
     /// In words, for the log line.
     fn words(self) -> &'static str {
         match self {
-            WorkerRule::Asked => "as many as asked for (VICTORY_DSTORAGE_WORKERS, 1..64)",
+            WorkerRule::Asked => "as asked (VICTORY_DSTORAGE_WORKERS, at most 64)",
             WorkerRule::CorePlan => "the core plan's (VICTORY_CORE_PLAN=1)",
             WorkerRule::Logical => "one per logical processor, as before (VICTORY_CORE_PLAN=1: the core plan's)",
         }

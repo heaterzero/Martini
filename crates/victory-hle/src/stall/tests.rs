@@ -155,6 +155,24 @@ fn threads_are_put_in_classes_by_name_then_by_where_they_start() {
     assert_eq!(Class::ALL.map(|c| c as usize), [0, 1, 2, 3, 4, 5]);
 }
 
+#[test]
+fn a_thread_counts_in_one_class_in_every_snapshot_and_a_new_one_in_none() {
+    // An unnamed thread of ours that runs the title's work (an xasync worker,
+    // say) is the title's whenever it has a role: the same in the line a
+    // second as in a stall's samples.
+    let known = Known { tid: 1, created: 1, class: Class::Ours, named: false, group: 0, cpu: 0, seen: 0 };
+    assert_eq!(class_at(Some(&known), true), Some(Class::Title));
+    assert_eq!(class_at(Some(&known), false), Some(Class::Ours));
+    let pool = Known { class: Class::Pool, ..known };
+    assert_eq!(class_at(Some(&pool), true), Some(Class::Title));
+    // Named ours: a role changes nothing.
+    assert_eq!(class_at(Some(&Known { named: true, ..known }), true), Some(Class::Ours));
+    // First seen in a stall: the title's with a role, else in no class (it is
+    // counted as new, not as "other").
+    assert_eq!(class_at(None, true), Some(Class::Title));
+    assert_eq!(class_at(None, false), None);
+}
+
 fn row(tid: u32, created: u64, cpu: u64) -> ThreadRow {
     ThreadRow { tid, kernel: cpu, user: cpu, created, state: WAITING, wait_reason: reason::WR_ALERT_BY_THREAD_ID }
 }
@@ -304,13 +322,20 @@ fn an_images_size_is_read_from_its_header() {
 
 #[test]
 fn a_tally_keeps_the_most_counted_and_counts_what_does_not_fit() {
-    let mut tally: Tally<3> = Tally::EMPTY;
+    let mut tally: Tally<u64, 3> = Tally::new(0);
     for key in [5, 6, 5, 7, 5, 6, 8, 9] {
         tally.add(key);
     }
     assert_eq!(tally.top(2), [(5, 3), (6, 2)]);
     assert_eq!(tally.top(9), [(5, 3), (6, 2), (7, 1)]);
     assert_eq!(tally.missed, 2);
+    // Pairs as keys ("called from" chains).
+    let mut chains: Tally<[u64; 2], 2> = Tally::new([0; 2]);
+    for chain in [[1, 2], [1, 3], [1, 2], [4, 0]] {
+        chains.add(chain);
+    }
+    assert_eq!(chains.top(3), [([1, 2], 2), ([1, 3], 1)]);
+    assert_eq!(chains.missed, 1);
     assert_eq!(percent(1, 3), 33);
     assert_eq!(percent(2, 3), 67);
     assert_eq!(percent(5, 0), 0);
@@ -368,16 +393,45 @@ fn a_stall_begins_after_the_gap_and_ends_at_the_next_present() {
 }
 
 #[test]
-fn a_wait_is_called_from_the_first_code_word_in_the_title_or_our_exe() {
+fn near_a_stall_the_line_a_second_waits_on_nobody() {
+    // VICTORY_STALL_MS=100: from 50 ms without a present nothing that may wait.
+    assert!(quiet(false, 0, 9_000_000, 100), "before the first present");
+    assert!(quiet(false, 1_000_001, 1_049_999, 100));
+    assert!(!quiet(false, 1_000_001, 1_050_000, 100), "half a stall");
+    assert!(!quiet(false, 1_000_001, 3_000_000, 100));
+    assert!(!quiet(true, 1_000_001, 1_000_001, 100), "in a stall");
+    assert!(quiet(false, 1_000_001, 1_000_001, 20));
+    assert!(!quiet(false, 1_000_001, 1_010_000, 20));
+}
+
+#[test]
+fn a_watchdog_held_up_for_a_stall_is_counted() {
+    assert_eq!(held_up(None, 5_000_000, 100), None, "no look before");
+    assert_eq!(held_up(Some(1_000_000), 1_010_000, 100), None, "a pass of 10 ms");
+    assert_eq!(held_up(Some(1_000_000), 1_099_999, 100), None);
+    assert_eq!(held_up(Some(1_000_000), 1_100_000, 100), Some(100_000));
+    assert_eq!(held_up(Some(1_000_000), 4_000_000, 100), Some(3_000_000));
+    assert_eq!(held_up(Some(1_000_000), 1_030_000, 20), Some(30_000));
+    assert_eq!(held_up(Some(5_000_000), 1_000_000, 20), None, "a clock read out of order");
+}
+
+#[test]
+fn a_wait_is_called_from_the_first_two_functions_in_the_title_or_our_exe() {
     let title = 0x1000..0x2000u64;
     let exe = 0x5000..0x6000u64;
     let inside = |w: u64| title.contains(&w) || exe.contains(&w);
-    let code = |w: u64| w % 2 == 1;
-    // A data pointer into the title (even) is passed over.
-    assert_eq!(called_from(&[0x10, 0x1000, 0x7777, 0x1235, 0x5001], inside, code), Some(0x1235));
-    assert_eq!(called_from(&[0x10, 0x7777, 0x5001], inside, code), Some(0x5001));
-    assert_eq!(called_from(&[0x10, 0x20, 0x1000], inside, code), None);
-    assert_eq!(called_from(&[], inside, code), None);
+    // Odd words are code, in functions 0x100 long; even ones are data.
+    let function = |w: u64| (w % 2 == 1).then_some(w & !0xff);
+    // A data pointer into the title (even) is passed over, and so is a word
+    // outside the title and our exe (0x7777).
+    assert_eq!(called_from(&[0x10, 0x1000, 0x7777, 0x1235, 0x5001], inside, function), Some([0x1200, 0x5000]));
+    // A second word of the first function (std's lock wrapper, say) is not
+    // its caller: the next function is.
+    assert_eq!(called_from(&[0x5011, 0x5033, 0x50ff, 0x1301, 0x1401], inside, function), Some([0x5000, 0x1300]));
+    // One function only.
+    assert_eq!(called_from(&[0x10, 0x7777, 0x5001, 0x5003], inside, function), Some([0x5000, 0]));
+    assert_eq!(called_from(&[0x10, 0x20, 0x1000], inside, function), None);
+    assert_eq!(called_from(&[], inside, function), None);
 }
 
 // --- the report and the line a second ----------------------------------------------------------
@@ -423,7 +477,10 @@ fn synthetic() -> Box<Stall> {
         }
     }
     for _ in 0..40 {
-        role.called.add(0x2345);
+        role.called.add([0x2345, 0x6000]);
+    }
+    for _ in 0..10 {
+        role.called.add([0x3000, 0]);
     }
     stall.role(43).unwrap().roles = WAITS_FOR_FRAMES;
     // Later samples: the card idle longer, the submitting thread still at it.
@@ -471,7 +528,8 @@ fn a_report_is_at_most_eight_lines_of_what_the_stall_held() {
         lines[2],
         "stall: thread 42 title-main (presents, submits lists): paging 80%, running 20%; waits WrPageIn 80%; labels no \
          label 80%, FrameWait 20%; code victory-image-0011.dll+0x1000 50%, ntdll.dll+0x9000 30%, \
-         victory-image-0011.dll+0x7000 20%; called from victory-image-0011.dll+0x2345 40%"
+         victory-image-0011.dll+0x7000 20%; called from victory-image-0011.dll+0x2345 < victory-image-0011.dll+0x6000 \
+         40%, victory-image-0011.dll+0x3000 10%"
     );
     assert_eq!(
         lines[3],
@@ -532,7 +590,7 @@ fn the_line_a_second_reads_as_the_log_reader_expects() {
         cpu: [9_000_000, 4_200_000, 300_000, 100_000, 100_000, 100_000],
         ready: 3,
         ready_title: 1,
-        video: Some([14 << 30, 9 << 30, 16 << 30, 1 << 29]),
+        video: Video::Read([14 << 30, 9 << 30, 16 << 30, 1 << 29]),
         storage: StorageWindow {
             completed: 120,
             bytes: 85 << 20,
@@ -566,10 +624,19 @@ fn the_line_a_second_reads_as_the_log_reader_expects() {
         assert!(!line.contains(word), "{word}");
     }
     assert!(!line.starts_with("log:"));
-    let stalled = second_line(&Second { in_stall: true, lost: 2, ..Second::default() });
+    let stalled = second_line(&Second { video: Video::InStall, lost: 2, ..Second::default() });
     assert!(stalled.contains("; card memory not read in a stall;"), "{stalled}");
     assert!(stalled.ends_with("the watchdog 0.0 ms (2 snapshots lost)"), "{stalled}");
     assert!(second_line(&Second::default()).contains("; card memory not known yet;"));
+    // Half a stall without a present: not read either. A watchdog held up
+    // says for how long.
+    let late = second_line(&Second { video: Video::Late, held_up_us: 350_400, ..Second::default() });
+    assert!(late.contains("; card memory not read (no title present for half of VICTORY_STALL_MS);"), "{late}");
+    assert!(late.ends_with("the watchdog 0.0 ms; the watchdog held up 350 ms"), "{late}");
+    assert!(!line.contains("held up"));
+    for word in ["stall:", "threads started:", "VICTORY_CORE_PLAN", "core plan", "the frame meter took"] {
+        assert!(!late.contains(word), "{word}");
+    }
 }
 
 // --- live: this process ------------------------------------------------------------------
@@ -799,12 +866,31 @@ fn the_watchdog_runs_through_a_stall_in_this_process() {
     assert_eq!(watch.stall.samples + watch.stall.lost, 4);
     let ours = &watch.stall.classes[Class::Ours as usize];
     assert!(ours.threads > 0 && ours.states.iter().sum::<u32>() > 0);
+    // A thread started in the stall is new: counted as such, in no class
+    // ("other" holds no more threads than it had known ones; a role moves a
+    // thread to the title's, never to "other").
+    let other = watch.threads.list.iter().filter(|k| k.class == Class::Other).count() as u32;
+    let (told, tid) = channel();
+    let (go, wait) = channel::<()>();
+    let late = std::thread::spawn(move || {
+        told.send(this_thread()).unwrap();
+        let _ = wait.recv();
+    });
+    let late_tid = tid.recv().unwrap();
+    watch.observe(victory_gpu::now_us(), SAMPLE);
+    assert!(watch.stall.unknown >= 1 || watch.stall.lost > 0);
+    assert!(!watch.threads.list.iter().any(|k| k.tid == late_tid), "not classified in a stall");
+    assert!(watch.stall.classes[Class::Other as usize].threads <= other);
     watch.second(victory_gpu::now_us());
     watch.end(victory_gpu::now_us(), 400_000);
     assert!(!watch.in_stall);
     assert_eq!(watch.window.stalls, [0, 1, 0]);
+    // After the stall it is classified.
+    assert!(watch.threads.list.iter().any(|k| k.tid == late_tid && k.class == Class::Ours));
+    go.send(()).unwrap();
+    late.join().unwrap();
     let lines = watch.report(400_000);
     assert_eq!(lines.len(), 3, "{lines:#?}");
-    assert!(lines[0].starts_with("stall: 400 ms without a title present, 4 samples every 20 ms"), "{}", lines[0]);
+    assert!(lines[0].starts_with("stall: 400 ms without a title present, 5 samples every 20 ms"), "{}", lines[0]);
     assert!(lines[1].contains(" ours ("), "{}", lines[1]);
 }

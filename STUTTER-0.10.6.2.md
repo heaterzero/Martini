@@ -32,18 +32,23 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
 
 ## What 0.10.6.2 adds
 
-- **A stall watchdog** (`victory-stall` thread, above-normal priority, `crates/victory-hle/src/stall.rs`, started from `apps/victory/src/run.rs` before the title's main thread).
-  - It checks every 10 ms whether the title has presented. Once a second it takes a snapshot of the process with `NtQuerySystemInformation` into a preallocated buffer and writes one window line:
+- **A stall watchdog** (`victory-stall` thread, above-normal priority, `crates/victory-hle/src/stall.rs`, started from `apps/victory/src/run.rs` before the title's main thread). Its lines are INFO lines of `victory_hle::stall`.
+  - At start it says how it is set: "the stall watchdog runs: no title present for 100 ms is a stall (VICTORY_STALL_MS), sampled every 20 ms (VICTORY_STALL_SAMPLE_MS), reported from 250 ms (VICTORY_STALL_REPORT_MS), at most 20 reports a minute under 1 s (VICTORY_STALL_REPORTS), instruction pointers read (VICTORY_STALL_IP=0: not read); a line a second (VICTORY_STALL_WATCH=0: no watchdog)".
+  - It checks every 10 ms whether the title has presented; the title's first present arms it. Once a second it takes a snapshot of the process with `NtQuerySystemInformation` into a preallocated buffer and writes one line beginning `this second:`:
     - hard faults and page faults this second;
-    - CPU time of the title's threads, ours, and driver and system threads;
-    - threads ready but not running;
-    - the OS video-memory budget and usage;
-    - DirectStorage throughput, latency and queue depth;
-    - the log writer's numbers;
-    - the stalls of the second by length.
-  - When the title has not presented for `VICTORY_STALL_MS`, it samples every `VICTORY_STALL_SAMPLE_MS` until the title presents again. It writes a report of at most 8 lines starting `stall:` (see below).
+    - CPU ms of the title's threads, ours, and "driver and system" (the driver, d3d, thread pool and other classes together);
+    - threads ready but not running at the last snapshot, and how many of them are the title's;
+    - the card's own and shared memory as the system sees them: GiB used of the budget;
+    - DirectStorage: requests done, MiB, queue wait and latency p50/p99/max, requests waiting and running, waits for room;
+    - the log writer: lines, KiB, lines dropped, its longest write, the queue's peak;
+    - the frame meter's time;
+    - the stalls that ended this second by length (under 250 ms, under 1 s, 1 s or more) and those not reported;
+    - the watchdog's own time.
+  - The `this second:` line is also written during a stall, from the latest sample, so hard faults show second by second while the title stands. During a stall it says "card memory not read in a stall". Once the title has gone half of `VICTORY_STALL_MS` without a present, the watchdog makes no call that could wait on another thread (the card's memory, the list of modules, naming new threads). The line then says "card memory not read (no title present for half of VICTORY_STALL_MS)", and that work waits for a later quiet second.
+  - The watchdog times each of its passes. If it was itself held up for `VICTORY_STALL_MS` or more between two looks at the title, the line ends with "; the watchdog held up N ms". A stall may have begun and ended unseen in that time.
+  - When the title has not presented for `VICTORY_STALL_MS`, it samples every `VICTORY_STALL_SAMPLE_MS` until the title presents again; once a stall has lasted 5 s, no more often than every 200 ms. It then writes a report of at most 8 lines starting `stall:` (see below).
 - **Labels and stamps in the renderer** (`victory_gpu`), all lock-free:
-  - what each title-facing thread is doing: executing lists, presenting, waiting in a present, waiting for a frame, for a pipeline, for a bake, for room in a DirectStorage lane, polling DirectStorage, or mapping memory;
+  - what each title-facing thread is doing: executing lists, presenting, waiting in a present, waiting for a frame, for a pipeline, for a bake, for room in a DirectStorage queue, or mapping memory (the table below; the `StoragePoll` label exists but is never set);
   - which threads present, submit lists and wait for frames;
   - the title's presents against the presents really shown;
   - the submitting thread's phase, what our line stands at, when the card went idle;
@@ -55,17 +60,22 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
 
   The old numbers are unchanged, so old parsers keep working.
 - **New per-window and start-up lines.**
-  - Per window: "presents per window: the title N, shown M; the frame meter took T ms (longest L)".
-  - One line when each lazily started pool starts: "... threads started: N (VICTORY_...)".
-- **DirectStorage numbers.**
-  - Queue wait and request latency (submit to status written) as p50/p99/max from a log2 histogram, plus lane-full waits.
+  - Per window (`victory_gpu::host::stall`): "presents per window: the title N, shown M; the frame meter took T ms (longest L)".
+  - One line when each lazily started pool starts, in one of two forms:
+    - "victory-land threads started: N beside the caller (VICTORY_LAND_THREADS=M)", and the same for `victory-under` (`VICTORY_UNDER_THREADS`), `victory-records` and `victory-views` (both `VICTORY_VIEW_THREADS`). N counts the helper threads started; M is the pool's size, the calling thread included.
+    - "victory-wide threads started: N (VICTORY_WIDE_THREADS)" and "uploads ahead threads started: 2 (VICTORY_UPLOAD_AHEAD)".
+- **DirectStorage numbers**, written by the watchdog in its `this second:` line and its reports.
+  - Queue wait and request latency (submit to status written) as p50/p99/max from a log2 histogram, plus waits for room in a full queue.
   - Waiting and running requests, and the age of the oldest running one.
-  - An explicit `VICTORY_DSTORAGE_WORKERS` is now clamped to at most 64.
+  - An explicit `VICTORY_DSTORAGE_WORKERS` is now capped at 64. A value of 0 or less still counts as not set.
+  - The workers line keeps its start and its `workers` and `priority` fields. It gains a `chosen_by` field and says how the count was chosen: "dstorage: workers (VICTORY_DSTORAGE_WORKERS, VICTORY_DSTORAGE_PRIORITY); how many: " followed by "as asked (VICTORY_DSTORAGE_WORKERS, at most 64)", "the core plan's (VICTORY_CORE_PLAN=1)", or "one per logical processor, as before (VICTORY_CORE_PLAN=1: the core plan's)".
 - **An opt-in core-aware worker plan** (`VICTORY_CORE_PLAN=1`). It counts physical cores from the CPU sets.
   - DirectStorage workers = physical cores clamped to 4..16.
   - Pipeline workers = half the physical cores clamped to 2..8.
   - On the 8700F that is 8 and 4 instead of 16 and 8.
-  - An explicit `VICTORY_DSTORAGE_WORKERS` or `VICTORY_PIPELINE_WORKERS` still wins. The plan is logged once. Priorities are not changed.
+  - An explicit `VICTORY_DSTORAGE_WORKERS` or `VICTORY_PIPELINE_WORKERS` still wins. Priorities are not changed.
+  - The plan is logged once, when a pool first asks for it (`victory_gpu::cores`, with the fields `physical`, `logical`, `storage_workers` and `pipeline_workers`): "threads of ours by the processor's cores (VICTORY_CORE_PLAN=1; 0: by its logical processors, as before; VICTORY_DSTORAGE_WORKERS and VICTORY_PIPELINE_WORKERS still win)".
+  - An explicit `VICTORY_PIPELINE_WORKERS`, or else the plan, now also sets how many workers may make known-slow pipelines at once: a quarter of that count, at least 1. With neither, the limit is a quarter of the default count, as before.
 - **Bounded, non-blocking logging** (`crates/victory-core/src/logging.rs`).
   - Lines go into a queue of `VICTORY_LOG_QUEUE` lines, written to stderr by the `victory-log` thread.
   - When the queue is full, an INFO line is dropped and counted. A WARN or ERROR line waits up to 250 ms for room before it is dropped.
@@ -78,7 +88,7 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
 - **`scripts/stall_report.py`** reads a log and prints:
   - the windows with long frames, each with the card's clock split;
   - the freezes by time bucket beside the memory figures;
-  - the launcher's memory lines and the 0.10.6.2 window lines near the long frames;
+  - the launcher's memory lines, and the 0.10.6.2 per-window and `this second:` lines near the long frames;
   - every `stall:` report.
 
   It strips ANSI codes, so it reads 0.10.6.1 logs too. `scripts/test_stall_report.py` and `scripts/test_stutter_01062.py` cover it, the launcher and this note.
@@ -93,30 +103,30 @@ cd C:\fh1062
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build-Unified.ps1 -OpenOutput
 ```
 
-The watchdog is in the release build; `-Diagnostics` is not needed. Launch `target\unified-0.10.6.2-stutter\Foxhound-Combined.exe` only after the build succeeds. Do not overwrite the original installation. Keep the launcher's Log setting on "Full": "Warnings only" filters out the INFO lines that carry the window lines and the stall reports.
+The watchdog is in the release build; `-Diagnostics` is not needed. Launch `target\unified-0.10.6.2-stutter\Foxhound-Combined.exe` only after the build succeeds. Do not overwrite the original installation. Keep the launcher's Log setting on "Full": "Warnings only" filters out the INFO lines that carry the per-window lines, the `this second:` lines and the stall reports.
 
 ## Reading a stall report
 
-A gap of `VICTORY_STALL_MS` (100 ms) without a title present counts as a stall. During it the watchdog samples every thread of the process every `VICTORY_STALL_SAMPLE_MS` (20 ms) without stopping any of them. For the title's presenting, submitting and frame-waiting threads it also reads the instruction pointer and a short copy of the stack: it suspends each thread for a moment and resumes it before doing anything else (`VICTORY_STALL_IP=0`: never).
+A gap of `VICTORY_STALL_MS` (100 ms) without a title present counts as a stall. During it the watchdog samples every thread of the process every `VICTORY_STALL_SAMPLE_MS` (20 ms) without stopping any of them. Once the stall has lasted 5 s it samples no more often than every 200 ms. For the title's presenting, submitting and frame-waiting threads it also reads the instruction pointer and 64 words of the stack: it suspends each thread for a moment and resumes it before doing anything else (`VICTORY_STALL_IP=0`: never). Threads are not named and no module is looked up during a stall; that waits until the title presents again.
 
 When the title presents again, a stall of `VICTORY_STALL_REPORT_MS` (250 ms) or more gets a report of at most 8 lines, each beginning `stall:`. A rate limit applies: stalls under 1 s get at most `VICTORY_STALL_REPORTS` reports a minute (default 20); stalls of 1 s or more always get one, at most 60 a minute. Stalls left unreported are counted.
 
-A report holds:
+A report holds, line by line:
 
-- how long the stall was and how many samples it holds;
-- for each class of thread: the share of samples in each state, the CPU time it used and the hard faults of the process;
-- for each title thread with a role (presents, submits lists, waits for frames):
-  - its states, wait reasons and our activity label;
-  - its three most frequent code places, as module plus offset. Title images are named as their `victory-image-*.dll`.
-  - for a wait inside ntdll or kernelbase, the first return address on its stack that points into the title or our exe ("called from");
-- our submission state at the start of the stall and the longest phase seen: the submitting thread's phase, what our line stood at, whether the title stood in a present or in DXGI's `Present`, how long the card had been idle;
-- DirectStorage requests waiting and running and the age of the oldest; pipelines being made.
+1. "stall: N ms without a title present, S samples every M ms", with " (every 200 ms after 5 s)" for a long stall; the hard faults and page faults of the process meanwhile; the stalls not reported since the last report. Optional clauses: samples lost (the snapshot buffer was too small), "no code places (VICTORY_STALL_IP=0)", and role threads not shown.
+2. "stall: share of thread samples running/ready/paging/waiting on objects/sleeping/locks/other, CPU ms:", then for each class with anything in it: its name, the most threads it had at a sample, the share of its thread samples in each state, and the CPU ms it used from when the stall was seen until the title presented. For "ours", up to 3 groups with the most CPU ms follow in parentheses. Threads that appeared during the stall are in no class; the line ends with "N threads new in the stall, not in a class yet".
+3. Up to five lines, one per title thread with a role (presents, submits lists, waits for frames): "stall: thread TID NAME (roles): ..." with
+   - its states, and its top 3 wait reasons and activity labels, as shares of the samples that found it;
+   - its top 3 code places ("code"), as module plus offset of the function, as shares of the instruction pointers read. Title images are named as their `victory-image-*.dll`. An address outside every known module is shown as it is.
+   - "called from" (top 2), for samples whose instruction pointer was outside the title images and our exe (ntdll, kernelbase, ucrtbase, d3d12, the driver ...). The watchdog looks through the 64 stack words for words that point into a title image or our exe, in a function with unwind data. It keeps the first two distinct functions, nearest first, and prints them as "A < B": A, called from B. Two, because the nearest is often a wrapper that every such wait goes through, such as std's lock or condition variable in our exe.
+   - A thread never sampled says "not in the samples"; one whose instruction pointer could not be read says "code not read".
+4. "stall: at the start the submitting thread ...": our submission state when the stall was seen (the submitting thread's phase, what our line held and stood at, whether the title stood at a present or in DXGI's `Present`, how long the card had been idle, a MakeResident in progress), the longest of each seen during the stall, the most DirectStorage requests waiting and running and the age of the oldest, the most pipelines being made, and the submissions begun and finished.
 
-**Thread classes.**
+**Thread classes**, as the report names them. The `this second:` line gives CPU ms for "the title", "ours", and "driver and system" (the last four together).
 
 | Class | Which threads |
 |---|---|
-| title | start address in a `victory-image-*.dll` or in ucrtbase, the thread `title-main`, or a thread registered in a title role |
+| the title | start address in a `victory-image-*.dll` or in ucrtbase, the thread `title-main`, or a thread in a title role (unless its name says it is ours). Roles are read at every snapshot, so a thread counts in the same class in the `this second:` line and in a report. |
 | ours | named `victory-*`, `dstorage *`, `mapping *`, `hid-pad`, or a Rust thread starting in our exe; grouped by name without trailing digits |
 | driver | start in a module under DriverStore or named nv*, amd*, igd* |
 | d3d | start in d3d12*, dxgi*, D3D12Core |
@@ -135,29 +145,30 @@ A report holds:
 | locks | WrAlertByThreadId, WrKeyedEvent, WrPushLock, WrResource, WrMutex, WrFastMutex, WrGuardedMutex: SRW locks, critical sections, condition variables and Rust's own locks |
 | other | any other wait |
 
-Activity labels are what our code says a title-facing thread was doing when sampled:
+Activity labels are what our code says a title-facing thread was doing when sampled. The report prints them by these names:
 
 | Label | Meaning |
 |---|---|
-| `ExecuteLists` | executing the title's command lists |
+| `ExecuteLists` | in the title's ExecuteCommandLists |
 | `Present` | in the title's present |
-| `PresentWait` | waiting inside our present for the line |
-| `FrameWait` | waiting for a frame |
-| `PipelineWait` | waiting for a pipeline being made |
-| `BakeWait` | waiting for a list being translated |
-| `StorageLaneFull` | waiting for room in a DirectStorage lane |
-| `StoragePoll` | polling a DirectStorage request |
-| `MapMemory` | mapping memory |
-| `Other` | anything else |
+| `PresentWait` | waiting at its present for the present before it to be sent (`VICTORY_SUBMIT_FRAMES`) |
+| `FrameWait` | in the title's frame wait (the frame clock's sleep) |
+| `PipelineWait` | waiting for a pipeline being made, within `VICTORY_PIPELINE_WAIT_MS` or `VICTORY_SCREEN_WAIT_MS` |
+| `BakeWait` | waiting, at a bake's pipeline, for its lists to be translated |
+| `StorageLaneFull` | waiting for room in a full DirectStorage queue |
+| `StoragePoll` | never set in 0.10.6.2: the title polls its DirectStorage requests from its own `Sleep(1)` loop, and each poll returns at once, so no code of ours runs while it waits |
+| `MapMemory` | mapping memory: the title's `XMemMapPhysicalPages` and `XMemMapPhysicalPagesScatter`, and the page mappings of its `CopyPageMappingsBatchX`, which run at once on the title's own thread |
+| `Other` | anything else labelled (nothing sets it in 0.10.6.2) |
 
-A thread with no label was in the title's own code or in a part of ours with no label.
+A thread with no label ("no label") was in the title's own code or in a part of ours with no label.
 
 **What the patterns point to.** One report is a hint; the same pattern over several stalls is a finding.
 
-- **Title threads paging**, with hard faults in the window line during the stall: the title's memory was paged out and read back from disk. This points at memory: budgets, trimming and residency, the work planned for 0.10.6.3. Compare with the working set and available memory in `stall_report.py`'s table.
+- **Title threads paging**, with hard faults in the `this second:` lines written during the stall: the title's memory was paged out and read back from disk. This points at memory: budgets, trimming and residency, the work planned for 0.10.6.3. Compare with the working set and available memory in `stall_report.py`'s table.
 - **Title threads ready but not running**, while our classes ran: the processors were taken, often by threads of ours. This is what the worker plan is for: run the `VICTORY_CORE_PLAN` A/B below.
-- **Title threads in locks, "called from" our exe** (`victory-combined.exe`): they waited on one of our locks or condition variables. That is our contention; the code places name where. Note that our idle pool threads also wait in locks while there is nothing to do, so a lock share in the "ours" class alone means nothing.
-- **Title threads sleeping with `StoragePoll`**, or waiting with `StorageLaneFull`, with requests waiting and an old oldest request: the title waited for DirectStorage. Look at the DirectStorage numbers (queue wait, latency p99, depth) and at the worker plan.
+- **Title threads in locks, "called from" our exe** (`victory-combined.exe`): they waited on one of our locks or condition variables. That is our contention. The first function of the chain is often std's own lock or condition-variable code; the second ("A < B") names the place in ours that locked. Note that our idle pool threads also wait in locks while there is nothing to do, so a lock share in the "ours" class alone means nothing.
+- **Title threads sleeping** (`DelayExecution`) **with DirectStorage requests waiting and an old oldest request**, or waiting with `StorageLaneFull`: the title waited for DirectStorage. It polls its requests from its own `Sleep(1)` loop, so such a thread shows as sleeping with no label. Look at the DirectStorage numbers (queue wait, latency p99, depth) and at the worker plan.
+- **`MapMemory`** on a role thread, in locks or waiting on objects: that thread was mapping the title's memory, and each mapping call may wait for the process's address-space lock behind other mappings.
 - **Title threads waiting on objects, "called from" the title image**, or our line standing at a fence wait: the title waited on its own work, such as a GPU fence or its own threads. This is title-side work; the card's clock split shows how much of the idle card it explains.
 - **`PresentWait`**, or the title standing in a present while our line has work: the title waited for us. The submitting thread's phase in the report says where.
 - **Standing in DXGI's `Present`**: the driver or Windows' compositor held the present.
@@ -176,10 +187,10 @@ All are read once at start, clamped to the range given, and run time only: chang
 
 | Switch | Default | Range | What |
 |---|---|---|---|
-| `VICTORY_STALL_WATCH` | `1` | `0`/`1` | `0`: no watchdog thread (no window lines, no reports) |
+| `VICTORY_STALL_WATCH` | `1` | `0`/`1` | `0`: no watchdog thread (no `this second:` lines, no reports) |
 | `VICTORY_STALL_MS` | `100` | 20-10000 | a gap this long without a title present counts as a stall |
 | `VICTORY_STALL_REPORT_MS` | `250` | 50-60000 | stalls at least this long get a report |
-| `VICTORY_STALL_SAMPLE_MS` | `20` | 5-200 | sampling period during a stall |
+| `VICTORY_STALL_SAMPLE_MS` | `20` | 5-200 | sampling period during a stall (after 5 s of one, at least 200 ms) |
 | `VICTORY_STALL_IP` | `1` | `0`/`1` | `0`: never suspend a thread to read its instruction pointer (no code places, no "called from") |
 | `VICTORY_STALL_REPORTS` | `20` | 1-120 | reports per minute for stalls under 1 s (stalls of 1 s or more are always reported, at most 60 per minute) |
 | `VICTORY_CORE_PLAN` | `0` | `0`/`1` | `1`: core-aware counts for the DirectStorage and pipeline workers |
@@ -188,7 +199,7 @@ All are read once at start, clamped to the range given, and run time only: chang
 ## A/B for `VICTORY_CORE_PLAN`
 
 1. Build as above and start the new launcher. Choose the same preset and settings as the run you compare with. Paste the same Further switches, but remove any `VICTORY_DSTORAGE_WORKERS` and `VICTORY_PIPELINE_WORKERS`: an explicit count wins over the plan. Leave Log on "Full".
-2. Baseline: run without `VICTORY_CORE_PLAN` for at least 40 minutes (2,400 s, the end compared in step 4) along the same route. In the 0.10.6.1 log the freezes began after 27 minutes. Do not use a 0.10.6.1 log as the baseline: it has no window lines and no stall reports.
+2. Baseline: run without `VICTORY_CORE_PLAN` for at least 40 minutes (2,400 s, the end compared in step 4) along the same route. In the 0.10.6.1 log the freezes began after 27 minutes. Do not use a 0.10.6.1 log as the baseline: it has no `this second:` lines and no stall reports.
 3. Retest: add only `VICTORY_CORE_PLAN=1` and repeat the same route for the same time. The log names the counts the plan chose.
 4. Compare both runs over the same elapsed spans. The commands below compare 180-2400 s. If either run is shorter than 40 minutes, set both `--baseline-end` and `--candidate-end` to the shorter run's length in seconds: `compare_runs.py` stops at the end of a log, so unequal ends compare unequal spans.
 
@@ -201,7 +212,7 @@ All are read once at start, clamped to the range given, and run time only: chang
    Look at:
    - the windows with a frame of 500 ms or more, and of 1 s or more, per time bucket;
    - in the stall reports, the share of title-thread samples that were ready but not running, and the CPU time of our classes;
-   - the DirectStorage latency p99 and queue depth in the window lines;
+   - the DirectStorage latency p99 and queue depth in the `this second:` lines;
    - median FPS.
 5. Repeat each run at least once. Freezes cluster in time and memory grows over a session, so short runs and different routes are not comparable. Fewer ready samples with no more freezes is not a gain. If paging dominates the reports, the plan is not the lever: note it for 0.10.6.3.
 
@@ -209,15 +220,16 @@ All are read once at start, clamped to the range given, and run time only: chang
 
 - Rendering, submission and streaming behaviour and their defaults.
 - Memory budgets, including `VICTORY_VRAM_BUDGET_MB` and `VICTORY_PRIVATE_TARGET_MB`, and residency: MakeResident is called as before. Asynchronous residency, refresh tracking, readback coalescing and pipeline changes are left to 0.10.6.3 and later.
-- Thread priorities, and every pool size unless `VICTORY_CORE_PLAN=1` is set. Explicit worker switches keep their meaning, except that an explicit `VICTORY_DSTORAGE_WORKERS` is capped at 64.
+- Thread priorities, and every pool size unless `VICTORY_CORE_PLAN=1` is set. Explicit worker switches keep their meaning, with two exceptions. An explicit `VICTORY_DSTORAGE_WORKERS` is capped at 64. An explicit `VICTORY_PIPELINE_WORKERS` (or the plan) now also sets how many workers may make known-slow pipelines at once: a quarter of them, at least 1. In 0.10.6.1 that was a quarter of the default count whatever the switch said.
 - Shader translation and the translator's fingerprint (`Cargo.lock` is unchanged).
 - The launcher's switch set, presets and Further-switch handling, apart from validating the new keys.
-- The wording of existing log lines. The card's clock line gains clauses, but its numbers stay the same.
+- The wording of existing log lines, with two exceptions. The card's clock line gains clauses, but its numbers stay the same. The DirectStorage workers line keeps its start and fields and adds how the count was chosen.
 
 ## Validation and limitations
 
 - **Launcher.** The parser tests (`scripts\Test-FurtherSwitches.ps1`) cover every new switch at its bounds and out of range, and check that each is left out of the shader stamp. The launcher compiles with the .NET Framework C# compiler.
 - **Python.** The tests check the version strings, the launcher wiring and this note. They also run the log parser on synthetic lines.
 - **The 0.10.6.1 log.** `stall_report.py` was run on the real log and reproduced the counts above (230, 122 and 37 windows; longest frame 6,734.6 ms).
-- **What was not checked.** The game was not run with this build while this note was written. There is no GPU validation, no measured effect of the watchdog on frame times, and no FPS or stutter gain claimed. The report's exact wording is the code's; this note describes what it holds.
-- **The watchdog's own cost.** It costs a snapshot per second. During a stall it samples, and it briefly suspends up to a few title threads each sample unless `VICTORY_STALL_IP=0`. If a run looks worse with the watchdog, compare with `VICTORY_STALL_IP=0` and then `VICTORY_STALL_WATCH=0`.
+- **What was not checked.** The game was not run with this build while this note was written. There is no GPU validation, no measured effect of the watchdog on frame times, and no FPS or stutter gain claimed. 0.10.6.2 measures; it does not fix the freezes. The report's exact wording is the code's (`crates/victory-hle/src/stall.rs`); this note describes what it holds.
+- **The watchdog's own cost.** It costs a snapshot per second. During a stall it samples, and it briefly suspends up to a few title threads each sample unless `VICTORY_STALL_IP=0`. Its own time is at the end of each `this second:` line. If a run looks worse with the watchdog, compare with `VICTORY_STALL_IP=0` and then `VICTORY_STALL_WATCH=0`.
+- **What the watchdog can miss.** It looks every 10 ms. If it was held up itself (its line then says "the watchdog held up N ms"), a stall in that time may have been missed entirely. A stall it sees is measured from the stamp of the title's last present, so its length is right, but its samples begin only when it is seen.

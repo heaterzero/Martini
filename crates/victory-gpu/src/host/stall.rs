@@ -300,21 +300,19 @@ impl SplitClock {
         (totals, settled)
     }
 
-    /// [`SplitClock::look`] again while a change is half made (a few ns; a
-    /// thread taken off its core in between: up to `LOOKS` looks, then the
-    /// last, which [`split_of`] keeps within the idle stretch).
+    /// [`SplitClock::look`] again while a change is half made (a few ns),
+    /// spinning: up to `LOOKS` looks, then the last, which [`split_of`] keeps
+    /// within the idle stretch. Never a yield: both callers hold the card
+    /// clock's lock, and a writer taken off its core would not finish within
+    /// any number of yields anyway.
     fn totals(&self, now: u64) -> [u64; 2] {
         const LOOKS: u32 = 64;
         let mut seen = self.look(now);
-        for looked in 1..LOOKS {
+        for _ in 1..LOOKS {
             if seen.1 {
                 break;
             }
-            if looked < 16 {
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
-            }
+            std::hint::spin_loop();
             seen = self.look(now);
         }
         seen.0
