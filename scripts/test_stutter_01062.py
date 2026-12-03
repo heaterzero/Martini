@@ -142,6 +142,25 @@ class Stutter(unittest.TestCase):
         # Honest: it measures, it does not fix.
         self.assertIn('does not fix the freezes',n)
         self.assertIn('a quarter of',n)
+    def test_notes_warn_while_base_turns_shortcuts_on(self):
+        """While the launcher's Base list turns the 0.9.x shortcuts on, the notes must say so and the
+        baseline block must turn them off, with no switch given twice (the launcher refuses that)."""
+        l=(ROOT/'launcher/Launcher.cs').read_text(); n=(ROOT/'STUTTER-0.10.6.2.md').read_text(encoding='utf-8')
+        base=section(l,'static readonly string[] Base = {','};')
+        shortcuts=[k for k in ('VICTORY_WC_NO_BACK','VICTORY_TEXTURE_NO_WAIT','VICTORY_HELPER_PRIORITY') if '"'+k+'=1"' in base]
+        if not shortcuts: return
+        self.assertIn('### Before you run: the Further switches decide the shortcuts',n)
+        block=section(section(n,'### Before you run','## What the 0.10.6.1 log showed'),'```\n','```')
+        pairs=[x.split('=',1) for x in block.split()]
+        keys=[k for k,_ in pairs]
+        self.assertEqual(len(keys),len(set(keys)))
+        for k in shortcuts:
+            self.assertIn(k+'=1',n)
+            self.assertIn([k,'0'],pairs)
+        self.assertIn(['VICTORY_PRIVATE_TARGET_MB','24576'],pairs)
+        self.assertIn('## Recommended A/B order',n)
+        self.assertIn('Delete the line `VICTORY_PRIVATE_TARGET_MB=24576`',n)
+
     def test_readme_and_scripts(self):
         r=(ROOT/'README.md').read_text(encoding='utf-8')
         for k in ('VICTORY_STALL_WATCH','VICTORY_CORE_PLAN','VICTORY_LOG_QUEUE'):

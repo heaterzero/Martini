@@ -8,6 +8,50 @@ Source-only derivative of 0.10.6.1. This release puts diagnostics first: the nex
 
 The launcher writes a separate `launcher-0.10.6.2.ini`. On its first start it copies the game folder, Streamline folder, cache folder, profile and shortcut flag from `launcher-0.10.6.1.ini` (or an older ini). It does **not** copy the preset, the other settings or the Further switches, so a fresh ini starts in the Recovery preset. To compare with a 0.10.6.1 run, set the same preset and settings again and paste the same Further switches. The first line of the old log lists every switch the run had, after `switches:`. Back up caches and saves before comparative tests, and close the old launcher before opening this build. The first start of a new build runs the launcher's shader preparation again, as after every build. None of the new switches makes it run again.
 
+### Before you run: the Further switches decide the shortcuts
+
+The launcher's built-in switch list (`Base` in `launcher/Launcher.cs`), applied to every preset, still turns on three 0.9.x-era shortcuts: `VICTORY_WC_NO_BACK=1` (with `VICTORY_WC_NO_BACK_MIN_KB=1024`), `VICTORY_TEXTURE_NO_WAIT=1` and `VICTORY_HELPER_PRIORITY=1`. Only the Recovery preset forces them back to 0 (after the Further switches). Every 0.10.x run in the surviving logs had them at 0 only because the Further switches said so. A fresh `launcher-0.10.6.2.ini` set to the Foxhound preset **with empty Further switches therefore runs with the shortcuts on**, which is not the configuration the 0.10.6.1 log measured. Nor is it a safe one: with `VICTORY_WC_NO_BACK=1` the CPU can read stale results of shader writes into large copies (with no size floor, cutscenes went near black: `shadow.rs`, `wc_no_back_min`), and the only surviving log with it on (0.10.7, 36 s) ends with the title's own crash handler writing a minidump. That crash's cause was not established.
+
+For every run you compare with 0.10.6.1:
+
+- choose the **Foxhound** preset and the **same DLSS mode** on both sides of an A/B;
+- paste this block, the 0.10.6.1 run's Further switches, into Further switches;
+- change a test switch by **editing its line**, never by adding a second line for it: the launcher refuses a conflicting duplicate ("Conflicting duplicate ...");
+- change one thing per run, on the same save and route, for at least 30-40 minutes.
+
+```
+VICTORY_THIN=1
+VICTORY_ASYNC_SUBMIT=1
+VICTORY_THIN_THREADS=8
+VICTORY_THIN_QUANTUM=0
+VICTORY_THIN_SMART_YIELD=1
+VICTORY_HELPER_PRIORITY=0
+VICTORY_VRAM_BUDGET_MB=12288
+VICTORY_REUSE_BATCH_VECS=0
+VICTORY_REUSE_DESCRIPTOR_SCRATCH=0
+VICTORY_JOIN_RANGES_IN_PLACE=1
+VICTORY_RELAY_INDEX_RANGES=1
+VICTORY_DESCRIPTOR_CLIP_SYNC=1
+VICTORY_DESCRIPTOR_STACK_BITS=1
+VICTORY_DESCRIPTOR_ADAPT_JOBS=1
+VICTORY_REFRESH_INLINE_ONE=1
+VICTORY_SNAPSHOT_SORTED=1
+VICTORY_REFRESH_AHEAD_CHUNKS=1
+VICTORY_REFRESH_AHEAD_CHUNK_SIZE=32
+VICTORY_REFRESH_FRONT_CHUNK_SIZE=16
+VICTORY_AHEAD_KEEP=1024
+VICTORY_PRIVATE_TARGET_MB=24576
+VICTORY_WAIT_RESIDENT=1
+VICTORY_TEXTURE_NO_WAIT=0
+VICTORY_EXACT_NO_WAIT=0
+VICTORY_WC_NO_BACK=0
+VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES=8
+VICTORY_BATCH_BUFFER_TRANSFERS=0
+VICTORY_BINDING_DIAGNOSTICS=1
+```
+
+The first line of every log lists the switches the run really had, after `switches:`; check it after the first start.
+
 ## What the 0.10.6.1 log showed
 
 One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 5060 Ti 16 GB and Windows 10.0.26300. It ran 53 minutes and produced 2,946 one-second frame-time windows, with the Foxhound preset, Series S, DLSS Performance and `VICTORY_PRIVATE_TARGET_MB=24576`.
@@ -29,6 +73,31 @@ One session on a Ryzen 7 8700F (8 cores, 16 threads), 31.7 GiB of RAM, an RTX 50
   - About 53 lines a second, with about 60 lines at once at each one-second window. Those ~60 window lines were written synchronously to stderr by our submitting thread (`victory-submit`, which with the asynchronous line also presents), while it held the presenter lock. The title's own threads did not write them.
   - The launcher writes each line to the file with its own flush. If the pipe fills, the thread that is logging blocks while it holds the stderr lock, and every other thread that logs waits behind it.
   - This was not measured. Every line also carried ANSI colour codes, which made the `key=value` fields hard to parse.
+
+## Compared with 0.9.0 and 0.9.3
+
+The 0.9.0 and 0.9.3 sources were compared with 0.10.6.1, together with the saved `launcher-0.9.3.ini` and the eight logs that survive (0.9.9.3 to 0.10.6.1; the launcher keeps eight, so no 0.9.x log is left). Nothing shows that 0.9.3 was faster or smoother, and nothing in its code is worth bringing back.
+
+- **The same frame rate for about half the work.** The only measured 0.9.3 run (Dec 1, 17:38, analysed in `ARCHITECTURE-0.10.6.1.md`) had a median of 18.9 fps at about 30,600 translated calls per frame. 0.10.6.1 ran 19.2 fps in its first 25 minutes of play at about 43,700 calls per frame. Per unit of work 0.10.x costs the same or less. In every version the frame time follows the submitting thread's preparing.
+- **The code that builds a frame barely changed.** victory-hle (DirectStorage, xmem, kernel), victory-loader and victory-core are the same bytes in 0.9.3 and 0.10.6.1. The asynchronous line, MakeResident with `VICTORY_WAIT_RESIDENT` and the thread-priority code are unchanged as well.
+- **The 0.9.3 sessions were too short for the freezes.** They lasted about 6 and 10 minutes. In the first 25 minutes of play every version shows about one window with a frame of 500 ms or more every two minutes. In 0.10.6.1, 216 of its 230 such windows came after minute 25.
+- **The launcher's process priority makes no difference.** The renderer sets its own class to above normal (`victory-hle/src/runtime.rs`) whatever the launcher chose, so 0.9.3's "normal" and 0.10.6.1's "high" both ran above normal.
+- **What really differed in settings** (the 0.9.3 Foxhound setup against 0.10.6.1): `VICTORY_TEXTURE_NO_WAIT` 1 → 0, `VICTORY_WC_NO_BACK` 1 → 0, `VICTORY_HELPER_PRIORITY` 1 → 0, `VICTORY_EXACT_NO_WAIT` on (the renderer's default) → 0 (forced by the 0.10.x launcher), `VICTORY_PRIVATE_TARGET_MB` absent → 24576, `VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES` 30 (fixed) → 8, and DLSS off → Performance.
+- **What to leave alone.** `VICTORY_WC_NO_BACK=1` (stale shader results read by the CPU, see above), and 0.9.0's BAR windows and oldest-first DirectStorage scheduling, which the launcher has locked off since 0.9.1. Raising `VICTORY_HELPER_PRIORITY` to 1, `VICTORY_EXACT_NO_WAIT=1`, a retry count of 30 and the 0.9.3 reuse switches were looked at too: nothing in the logs shows that any of them helped.
+
+## Recommended A/B order
+
+Each step is one run against a 0.10.6.2 baseline made with the block above, on the same save and route, for at least 30-40 minutes (the freezes in the 0.10.6.1 log began after 27 minutes). Edit only the line named.
+
+1. **Baseline.** The block above, unchanged. This also gives the first stall reports.
+2. **Without the soft private target.** Delete the line `VICTORY_PRIVATE_TARGET_MB=24576` (the launcher adds no value of its own, so the target is then off), or set it to `32768`: private bytes peaked at about 29 GiB, so that value never turns on.
+   - *Why.* Since 0.10.4 (`RECOVERY-0.10.4.md`) the target also applies to idle pools. Once it turns on, about five minutes into play, it never turns off again. From then on scratch chunks are freed and made again during list recording instead of being kept, list-upload and exact-copy pools are capped or emptied, the 64 KiB ahead store stops refilling and texture prefetch is capped (`cache_pressure()` in `crates/victory-gpu/src/residency.rs` and its callers in `host.rs`, `shadow.rs`, `ahead.rs` and `draw.rs`). The one-time trim itself runs in the sweep on the submitting thread: it gave a 314 ms frame in the 0.10.6.1 log (lines 27655-27661).
+   - *What the logs show.* In the window right after it turned on, MakeResident calls rose from about 1,350 to about 2,200 a second in the 0.10.6.1 log, and from about 1,150 to about 1,900 in the 0.10.6.0 run of 14:44. Over 60 windows either side at the same work (about 45,000 calls per frame), the 0.10.6.1 frame median went from 44.9 to 49.8 ms and the windows with a frame of 100 ms or more from 14 to 31. Logs from before 0.10.4 show no such step, as expected, because the pools were not under the target then. This is a correlation in two logs; the scene may have changed at the same moment, which is why it needs this A/B.
+   - *Expected.* A lower median frame after minute five and fewer 100-500 ms hitches. It is **not** expected to end the late freezes: the 0.10.1 Recovery run had the target on for 41 minutes of play without them.
+   - *Cost.* About 0.65 GiB more kept in idle pools (what the trim released). Scratch stays capped at 128 MiB on PCs with 32 GiB or less, and the real system-pressure gate still applies. Watch available memory and the hard faults in the `this second:` lines.
+   - *Compare*, minutes 5-25 and over the whole run: the frame median against the preparing time at equal calls per frame, "list calls translated ... (all threads)", `resident_calls` per second from the `residency_window` lines, ahead misses, `spare_scratch_bytes`, private bytes and working set, and the windows with frames of 100 ms, 500 ms and 1 s or more.
+3. **Ordinary texture refreshes without the remap wait** (only after step 2 is measured). Change `VICTORY_TEXTURE_NO_WAIT=0` to `VICTORY_TEXTURE_NO_WAIT=1`. Ordinary refreshes then read through the kernel instead of waiting for title memory to hold still, or leave the texture for the next refresh. In the 0.10.6.1 log the wait it skips ("waiting for title memory to hold still" in the texture-refresh lines, summed over the refreshing threads) had a median of 3.0 ms per frame, a mean of 11.7 and a 90th percentile of 29.4: small most of the time, large in streaming spells. It sits mostly in the 100-500 ms hitches, not in the freezes. Risk, visual only: a texture can show a frame late, a staging buffer that was never filled is padded with zeros, and a texture changed through another view may be hashed only every 8th frame while remapping is heavy. Check the same camera path for black, late or missing textures, and compare "waiting for title memory to hold still" in the texture-refresh lines.
+4. **`VICTORY_CORE_PLAN=1`**, if the stall reports show title threads ready but not running: see the A/B below.
 
 ## What 0.10.6.2 adds
 
