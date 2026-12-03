@@ -493,7 +493,7 @@ Every `VICTORY_...` switch is described in a comment where the code reads it. Th
 | `VICTORY_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
 | `VICTORY_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
 | `VICTORY_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
-| `VICTORY_WC_NO_BACK`, `_MIN_KB` | `1`, `1024` | shader writes into big write-combined copies are not copied back |
+| `VICTORY_WC_NO_BACK`, `_MIN_KB` | `0`, `1024` (0.10.6.2 and older: `1`, `1024`) | `1`: shader writes into write-combined copies of at least `_MIN_KB` KiB are not copied back. Off in every preset since 0.10.6.2.1, as is `VICTORY_TEXTURE_NO_WAIT`; give `VICTORY_WC_NO_BACK=1` and `VICTORY_TEXTURE_NO_WAIT=1` as Further switches to run as 0.10.6.2 did (Recovery keeps both off) |
 | `VICTORY_AMBIENT`, `VICTORY_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |
 | `VICTORY_EARLY_DEPTH` | on | pixel programs keep the console's early depth test |
 | `VICTORY_LOOPS_WAVE` | `1` (in the code) | compute programs that depend on the GPU's waves keep each wave together through their loops (`2`: every compute program, `0`: off); fixes water tiles dropped on NVIDIA |

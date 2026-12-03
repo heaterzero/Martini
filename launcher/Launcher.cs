@@ -38,7 +38,11 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
 [assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.10.6.2")]
+// 0.10.6.2.1 has five parts, more than a Windows file version holds (four numbers of 0..65535): the release's
+// name is the product version (what Application.ProductVersion, the log's "# launcher" line and the file's
+// Details show); the file version packs "2.1" into its last number, so it differs from 0.10.6.2's.
+[assembly: AssemblyFileVersion("0.10.6.21")]
+[assembly: AssemblyInformationalVersion("0.10.6.2.1")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace Foxhound
@@ -132,7 +136,7 @@ namespace Foxhound
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
         public static readonly string LogDir = Path.Combine(Dir, "logs");
         readonly Dictionary<string, string> values = new Dictionary<string, string>();
-        static string File_ { get { return Path.Combine(Dir, "launcher-0.10.6.2.ini"); } }
+        static string File_ { get { return Path.Combine(Dir, "launcher-0.10.6.2.1.ini"); } }
 
         public static Store Load()
         {
@@ -140,7 +144,8 @@ namespace Foxhound
             try
             {
                 bool fresh = !File.Exists(File_);
-                string previous = Path.Combine(Dir, "launcher-0.10.6.1.ini");
+                string previous = Path.Combine(Dir, "launcher-0.10.6.2.ini");
+                if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.6.1.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.6.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.1.ini");
                 if (!File.Exists(previous)) previous = Path.Combine(Dir, "launcher-0.10.0.ini");
@@ -437,7 +442,9 @@ namespace Foxhound
         }, StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> IntegerKeys = new HashSet<string>(new string[] {
             "VICTORY_WINDOWS_BAR_MB", "VICTORY_VRAM_BUDGET_MB", "VICTORY_THIN_QUANTUM", "VICTORY_THIN_THREADS", "VICTORY_REFRESH_AHEAD_CHUNK_SIZE", "VICTORY_AHEAD_KEEP", "VICTORY_PRIVATE_TARGET_MB", "VICTORY_REFRESH_FRONT_CHUNK_SIZE", "VICTORY_TEXTURE_PARTIAL_RETRY_FRAMES", "VICTORY_FRAMEGEN",
-            "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_REPORTS", "VICTORY_LOG_QUEUE"
+            "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_REPORTS", "VICTORY_LOG_QUEUE",
+            // 0.10.6.2.1: how long a warning may wait for room in the log writer's queue.
+            "VICTORY_LOG_WARN_WAIT_MS"
         }, StringComparer.OrdinalIgnoreCase);
         static bool ValidValue(string key, string value)
         {
@@ -465,6 +472,8 @@ namespace Foxhound
                 if (key == "VICTORY_STALL_SAMPLE_MS") return n >= 5 && n <= 200;
                 if (key == "VICTORY_STALL_REPORTS") return n >= 1 && n <= 120;
                 if (key == "VICTORY_LOG_QUEUE") return n <= 1048576;
+                // 0.10.6.2.1: a warning waits at most this many ms (default 10); errors keep their 250 ms.
+                if (key == "VICTORY_LOG_WARN_WAIT_MS") return n <= 250;
             }
             return true;
         }
@@ -675,12 +684,16 @@ namespace Foxhound
         }
 
         // The switch set tested on an RTX 4070 SUPER (see scripts\play-foxhound.ps1 for what each is).
-        static readonly string[] Base = {
+        // Applied first, to every preset: the Further switches are applied after it and win, and Recovery's locks
+        // come last. 0.10.6.2.1: the two 0.9.x shortcuts are off here, written out so the log shows them
+        // (0.10.6.2 and older had VICTORY_WC_NO_BACK=1 and VICTORY_TEXTURE_NO_WAIT=1: give those as Further
+        // switches to compare; the 1 MiB floor below still applies to VICTORY_WC_NO_BACK=1).
+        public static readonly string[] Base = {
             "VICTORY_THIN=1", "VICTORY_JOIN_PARTS=8", "VICTORY_RELAY=2", "VICTORY_RELAY_COPY=1", "VICTORY_WIDE_BACK=1",
             "VICTORY_CARD_REHASH_RUNS=1", "VICTORY_JOIN_COPIES=1", "VICTORY_CARD_STEPS=2", "VICTORY_CARD_AWAKE=1",
             "VICTORY_CARD_BUFFERS_MIN_KB=64", "VICTORY_INDIRECT_WINDOW=1", "VICTORY_INDIRECT_BATCH=2", "VICTORY_UPLOAD_AHEAD=1",
-            "VICTORY_SHOW_AFTER=1", "VICTORY_MAP_THREADS=1", "VICTORY_WC_NO_BACK=1", "VICTORY_WC_NO_BACK_MIN_KB=1024",
-            "VICTORY_SOFT_VIEWS=copies", "VICTORY_TEXTURE_POOL=1", "VICTORY_RIPE_BLOCKS=0", "VICTORY_TEXTURE_NO_WAIT=1",
+            "VICTORY_SHOW_AFTER=1", "VICTORY_MAP_THREADS=1", "VICTORY_WC_NO_BACK=0", "VICTORY_WC_NO_BACK_MIN_KB=1024",
+            "VICTORY_SOFT_VIEWS=copies", "VICTORY_TEXTURE_POOL=1", "VICTORY_RIPE_BLOCKS=0", "VICTORY_TEXTURE_NO_WAIT=0",
             "VICTORY_TEXTURE_CATCHUP=0", "VICTORY_TEXTURE_STAGE_MS=16", "VICTORY_LEVELS_ON_DEMAND=0", "VICTORY_PRELUDE_UPLOADS=1",
             "VICTORY_SHOW_NEW_LATER=1", "VICTORY_POOL_SMALL=0", "VICTORY_TABLED_REREAD=1", "VICTORY_QUEUE_HOST_TEXTURES=0",
             // A frame's texture passes within 8 ms together; helpers woken at each submission's start (PR #13).
@@ -716,6 +729,8 @@ namespace Foxhound
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR",
             // 0.10.6.2: the stall watchdog, the core-aware worker plan and the log writer's queue (run time only).
             "VICTORY_STALL_WATCH", "VICTORY_STALL_MS", "VICTORY_STALL_REPORT_MS", "VICTORY_STALL_SAMPLE_MS", "VICTORY_STALL_IP", "VICTORY_STALL_REPORTS", "VICTORY_CORE_PLAN", "VICTORY_LOG_QUEUE",
+            // 0.10.6.2.1: the log writer's wait for warnings (run time only).
+            "VICTORY_LOG_WARN_WAIT_MS",
         };
 
         public static bool SeriesS(Store s) { return s.Get("runtime_preset", "recovery") == "recovery" || s.Get("resolution", "1440") == "1080"; }
@@ -768,6 +783,14 @@ namespace Foxhound
         }
 
         public static Dictionary<string, string> Environment_(Store s, Card card, LightingTest lightingTest = LightingTest.Saved)
+        {
+            if (!File.Exists(ControlSet.FilePath)) new ControlSet().Save();
+            return Assemble(s, card, lightingTest);
+        }
+
+        // The run's switches, in the order they are applied: Base, the settings, the presets' values, the Further
+        // switches, the lighting test, then the safety and Recovery locks. Writes no file (the launcher's tests call it).
+        public static Dictionary<string, string> Assemble(Store s, Card card, LightingTest lightingTest = LightingTest.Saved)
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string kv in Base) { int eq = kv.IndexOf('='); env[kv.Substring(0, eq)] = kv.Substring(eq + 1); }
@@ -823,7 +846,6 @@ namespace Foxhound
                 if (!env.ContainsKey("VICTORY_VRAM_BUDGET_MB") && card.Gb > 4) env["VICTORY_VRAM_BUDGET_MB"] = ((int)((card.Gb - 2.5) * 1024)).ToString();
             }
             env["VICTORY_LAUNCHER_KEYS"] = "1";
-            if (!File.Exists(ControlSet.FilePath)) new ControlSet().Save();
             env["VICTORY_CONTROLS_FILE"] = ControlSet.FilePath;
             if (CacheDir(s).Length > 0) env["VICTORY_CACHE_DIR"] = CacheDir(s);
             string fps = s.Get("fps", "title");
@@ -2632,7 +2654,7 @@ namespace Foxhound
         [STAThread]
         static int Main(string[] args)
         {
-            StartupLog.Write("Combined recovery preview launcher 0.10.6.2 entered Main (CLR " + Environment.Version + ").");
+            StartupLog.Write("Combined recovery preview launcher 0.10.6.2.1 entered Main (CLR " + Environment.Version + ").");
             if (args.Length == 1 && args[0] == "--check-launcher")
             {
                 string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);

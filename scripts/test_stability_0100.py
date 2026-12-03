@@ -54,10 +54,10 @@ class Stability(unittest.TestCase):
         l=(ROOT/'launcher/Launcher.cs').read_text(); b=(ROOT/'Build-Unified.ps1').read_text()
         for k in ('BATCH_BUFFER_TRANSFERS','ROOT_INDEX_REMAP','AMBIENT_PARALLEL','AMBIENT_FILTER_GREEN','AMBIENT_ESTIMATE_ONLY','EXACT_NO_WAIT'):
             self.assertIn('env["VICTORY_'+k+'"] = "0";',l)
-        self.assertIn('launcher-0.10.6.2.ini',l); self.assertIn('AssemblyFileVersion("0.10.6.2")',l)
+        self.assertIn('launcher-0.10.6.2.1.ini',l); self.assertIn('AssemblyInformationalVersion("0.10.6.2.1")',l)
         self.assertLess(b.index('Range tests failed'),b.index('cargo build'))
         self.assertLess(b.index('Launcher parser tests failed'),b.index('cargo build'))
-        self.assertIn("if ($version -ne '0.10.6.2')",b)
+        self.assertIn("if ($version -ne '0.10.6.2.1')",b)
         switches=(ROOT/'Stability-Switches.txt').read_text().splitlines()
         keys=[x.split('=',1)[0] for x in switches if x.strip()]
         self.assertEqual(len(keys),len(set(keys)))
