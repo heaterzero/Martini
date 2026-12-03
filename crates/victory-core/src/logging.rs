@@ -11,10 +11,12 @@
 //! launcher reads stderr through a pipe, so while the pipe was full every
 //! thread that logged waited in the write, the presenting thread with its
 //! burst of lines each second among them. The queue is bounded
-//! (`VICTORY_LOG_QUEUE`): when it is full an info line is dropped, a warning
-//! or an error first waits up to 250 ms for room, and the writer says how
-//! many it dropped. Colours only when stderr is a terminal (the launcher's
-//! log files had escape codes on every line).
+//! (`VICTORY_LOG_QUEUE`): when it is full an info line is dropped at once, a
+//! warning first waits up to `VICTORY_LOG_WARN_WAIT_MS` (10 ms since
+//! 0.10.6.2.1; 250 ms in 0.10.6.2) for room, an error up to 250 ms, and the
+//! writer says how many it dropped, of each severity. Colours only when
+//! stderr is a terminal (the launcher's log files had escape codes on every
+//! line).
 //!
 //! What ends the process calls [`flush`] (or [`finish`]) first: queued lines
 //! die with the process, or with the writer thread when the loader ends
@@ -46,8 +48,13 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
 const QUEUE_LINES: usize = 16_384;
 /// The most lines `VICTORY_LOG_QUEUE` may ask for.
 const MOST_QUEUE_LINES: usize = 1_048_576;
-/// How long a warning or an error waits for room in a full queue.
+/// How long an error waits for room in a full queue (and a warning in
+/// 0.10.6.2, as with `VICTORY_LOG_WARN_WAIT_MS=250`).
 const URGENT_WAIT: Duration = Duration::from_millis(250);
+/// How long a warning waits for room when `VICTORY_LOG_WARN_WAIT_MS` does
+/// not say, and the most it may ask for (an error's wait).
+const WARN_WAIT_MS: u64 = 10;
+const MOST_WARN_WAIT_MS: u64 = 250;
 /// The most lines one write takes from the queue, and the most bytes
 /// (unless its first line alone is longer).
 const BATCH_LINES: usize = 256;
@@ -72,15 +79,20 @@ pub fn init(default_level: &str) {
     let mut made = false;
     let log = LOG.get_or_init(|| {
         made = true;
-        Log::new(queue_lines(), URGENT_WAIT)
+        Log::with_waits(queue_lines(), warn_wait(), URGENT_WAIT)
     });
     if made && log.capacity > 0 {
         start_writer(log);
     }
-    // Warnings and errors may wait for room; the rest never waits.
-    let lines = Lines { urgent: true }
-        .with_filter(|meta| *meta.level() <= LevelFilter::WARN)
-        .or_else(Lines { urgent: false });
+    // Errors and warnings may wait for room, each as long as its own wait;
+    // the rest never waits.
+    let lines = Lines { severity: Severity::Error }
+        .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Error)
+        .or_else(
+            Lines { severity: Severity::Warn }
+                .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Warn)
+                .or_else(Lines { severity: Severity::Info }),
+        );
     let colours = ansi(
         io::stderr().is_terminal(),
         std::env::var_os("NO_COLOR").as_deref(),
@@ -106,7 +118,15 @@ pub struct LogStats {
     /// Bytes written to stderr.
     pub bytes: u64,
     /// Lines dropped: the queue was full, or stderr could not be written.
+    /// The sum of the three below.
     pub dropped: u64,
+    /// Of `dropped` (0.10.6.2.1): info lines and below (debug, trace),
+    /// dropped at once when the queue is full.
+    pub dropped_info: u64,
+    /// Of `dropped`: warnings, dropped after `VICTORY_LOG_WARN_WAIT_MS`.
+    pub dropped_warn: u64,
+    /// Of `dropped`: errors, dropped after 250 ms.
+    pub dropped_error: u64,
     /// The longest single write to stderr, µs: how long the reader of
     /// stderr (the launcher's pipe) held the writer back.
     pub longest_write_us: u64,
@@ -136,7 +156,8 @@ pub fn finish(timeout: Duration) -> bool {
 }
 
 /// What the writer did since the last call: lines and bytes written,
-/// lines dropped, the longest write and the queue's peak.
+/// lines dropped (in all and by severity), the longest write and the
+/// queue's peak.
 pub fn stats() -> LogStats {
     LOG.get().map(Log::stats).unwrap_or_default()
 }
@@ -144,8 +165,9 @@ pub fn stats() -> LogStats {
 /// `VICTORY_LOG_QUEUE=<lines>` (0..1048576, default 16384), 0.10.6.2: how
 /// many log lines may wait for the writer thread, which writes them to
 /// stderr, so a thread that logs never waits for the reader of stderr (the
-/// launcher's pipe). A full queue drops an info line at once, a warning or
-/// an error after 250 ms, and the writer says how many it dropped. 16384
+/// launcher's pipe). A full queue drops an info line at once, a warning
+/// after `VICTORY_LOG_WARN_WAIT_MS` (10 ms), an error after 250 ms, and the
+/// writer says how many it dropped. 16384
 /// lines are minutes of a run's logging (about 53 lines a second, 60 at
 /// once each second, in the 2026-12-02 log). A write that fails drops its
 /// lines (counted, the next are written); once stderr is a closed pipe
@@ -162,6 +184,63 @@ fn queue_lines_from(value: Option<&str>) -> usize {
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(QUEUE_LINES)
         .min(MOST_QUEUE_LINES)
+}
+
+/// `VICTORY_LOG_WARN_WAIT_MS=<ms>` (0..250, default 10), 0.10.6.2.1: how
+/// long a warning waits for room in a full log queue before it is dropped
+/// (and counted as a dropped warning). An error still waits up to 250 ms;
+/// info lines and below never wait. In 0.10.6.2 a warning waited as long as
+/// an error, so a burst of warnings could hold the thread that logged them
+/// (the presenting thread among them) a quarter of a second each: 250
+/// restores that, 0 drops a warning at once as an info line is. Not a number:
+/// the default; above 250: 250. Nothing waits for room without a queue
+/// (`VICTORY_LOG_QUEUE=0`).
+fn warn_wait() -> Duration {
+    static MS: OnceLock<u64> = OnceLock::new();
+    Duration::from_millis(
+        *MS.get_or_init(|| warn_wait_ms_from(std::env::var("VICTORY_LOG_WARN_WAIT_MS").ok().as_deref())),
+    )
+}
+
+fn warn_wait_ms_from(value: Option<&str>) -> u64 {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(WARN_WAIT_MS)
+        .min(MOST_WARN_WAIT_MS)
+}
+
+/// How a line is treated when the queue is full, by its level (0.10.6.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Severity {
+    /// Info, debug and trace: dropped at once.
+    Info = 0,
+    /// Waits up to `VICTORY_LOG_WARN_WAIT_MS` for room.
+    Warn = 1,
+    /// Waits up to 250 ms for room.
+    Error = 2,
+}
+
+/// Lines by [`Severity`] (its value is the index).
+type Counts = [u64; 3];
+
+impl Severity {
+    /// The severity of an event at `level`.
+    fn of(level: LevelFilter) -> Severity {
+        if level == LevelFilter::ERROR {
+            Severity::Error
+        } else if level == LevelFilter::WARN {
+            Severity::Warn
+        } else {
+            Severity::Info
+        }
+    }
+
+    /// One line of this severity.
+    fn one(self) -> Counts {
+        let mut counts = [0; 3];
+        counts[self as usize] = 1;
+        counts
+    }
 }
 
 /// Colours (ANSI escape codes) only for a terminal, and not with `NO_COLOR`
@@ -185,8 +264,9 @@ fn start_writer(log: &'static Log) {
 struct Log {
     /// Lines that may wait (`VICTORY_LOG_QUEUE`); 0: none.
     capacity: usize,
-    /// How long a warning or an error waits for room.
-    urgent_wait: Duration,
+    /// How long a line of each [`Severity`] waits for room: none for info
+    /// lines, `VICTORY_LOG_WARN_WAIT_MS` for warnings, 250 ms for errors.
+    waits: [Duration; 3],
     /// Lines go through the queue. Otherwise the thread that logs a line
     /// writes it: `VICTORY_LOG_QUEUE=0`, no writer thread, or after [`finish`].
     queued: AtomicBool,
@@ -214,32 +294,45 @@ struct Log {
     // Since `stats` last asked (see `LogStats`):
     lines: AtomicU64,
     bytes: AtomicU64,
-    dropped: AtomicU64,
+    /// Lines dropped by [`Severity`].
+    dropped: [AtomicU64; 3],
     longest_write_us: AtomicU64,
     queue_peak: AtomicU64,
 }
 
 struct State {
-    lines: VecDeque<Vec<u8>>,
+    /// Each line with its severity: a write that fails drops it as such.
+    lines: VecDeque<(Severity, Vec<u8>)>,
     /// Lines the writer took and has not written yet: they still take room.
     taken: usize,
-    /// Lines dropped that the writer has not reported yet.
-    unreported: u64,
+    /// Lines dropped that the writer has not reported yet, by severity.
+    unreported: Counts,
     /// Tests only: the writer returns once it has nothing left to do.
     closing: bool,
 }
 
+/// The writer's line about drops is a warning: a failed write of it drops
+/// one warning.
+const REPORT_LINE: Counts = [0, 1, 0];
+
+fn total(counts: &Counts) -> u64 {
+    counts.iter().sum()
+}
+
 impl Log {
-    fn new(capacity: usize, urgent_wait: Duration) -> Self {
+    /// A log with room for `capacity` lines (0: none, lines are written by
+    /// the thread that logs them), where a warning waits up to `warn_wait`
+    /// for room and an error up to `error_wait`; an info line never waits.
+    fn with_waits(capacity: usize, warn_wait: Duration, error_wait: Duration) -> Self {
         Self {
             capacity,
-            urgent_wait,
+            waits: [Duration::ZERO, warn_wait, error_wait],
             queued: AtomicBool::new(false),
             broken: AtomicBool::new(false),
             state: Mutex::new(State {
                 lines: VecDeque::new(),
                 taken: 0,
-                unreported: 0,
+                unreported: [0; 3],
                 closing: false,
             }),
             arrived: Condvar::new(),
@@ -252,7 +345,7 @@ impl Log {
             depth: AtomicU64::new(0),
             lines: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
-            dropped: AtomicU64::new(0),
+            dropped: [const { AtomicU64::new(0) }; 3],
             longest_write_us: AtomicU64::new(0),
             queue_peak: AtomicU64::new(0),
         }
@@ -262,14 +355,14 @@ impl Log {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One event's line: queued, or written to `direct` now when lines are
-    /// not queued.
-    fn send(&self, line: Vec<u8>, urgent: bool, direct: &mut dyn Write) {
+    /// One event's line of `severity`: queued, or written to `direct` now
+    /// when lines are not queued.
+    fn send_as(&self, line: Vec<u8>, severity: Severity, direct: &mut dyn Write) {
         if line.is_empty() {
             return;
         }
         if self.broken.load(Ordering::Relaxed) {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.count_dropped(severity.one());
             return;
         }
         // Counted before the look at `queued`, which [`Log::finish`] clears
@@ -277,32 +370,35 @@ impl Log {
         // queue ended, or finish sees it on its way.
         self.in_flight.fetch_add(1, Ordering::SeqCst);
         if self.queued.load(Ordering::SeqCst) {
-            self.push(line, urgent);
+            self.push(line, severity);
             self.in_flight.fetch_sub(1, Ordering::Release);
         } else {
             self.in_flight.fetch_sub(1, Ordering::Release);
-            self.write_out(direct, &line, 1);
+            self.write_out(direct, &line, severity.one());
         }
     }
 
-    /// Queues `line`; drops it (and counts it) while the queue is full, an
-    /// `urgent` one after waiting up to `urgent_wait` for room.
-    fn push(&self, line: Vec<u8>, urgent: bool) {
+    /// Queues `line`; drops it (and counts it by `severity`) while the queue
+    /// is full, after waiting up to its severity's wait for room (an info
+    /// line at once).
+    fn push(&self, line: Vec<u8>, severity: Severity) {
+        let wait = self.waits[severity as usize];
         let mut state = self.lock();
         let mut until = None;
         while state.lines.len() + state.taken >= self.capacity {
             let now = Instant::now();
-            let until = *until.get_or_insert(now + self.urgent_wait);
-            if !urgent || now >= until || self.broken.load(Ordering::Relaxed) {
+            let until = *until.get_or_insert(now + wait);
+            if now >= until || self.broken.load(Ordering::Relaxed) {
                 // Counted under the lock: the writer, busy with a full
                 // queue, finds it when it next looks. The first of a run of
                 // drops owes the line about them, which flush waits for.
-                state.unreported += 1;
-                if state.unreported == 1 {
+                let first = total(&state.unreported) == 0;
+                state.unreported[severity as usize] += 1;
+                if first {
                     self.reports_owed.fetch_add(1, Ordering::Release);
                 }
                 drop(state);
-                self.dropped.fetch_add(1, Ordering::Relaxed);
+                self.count_dropped(severity.one());
                 self.queue_peak
                     .fetch_max(self.capacity as u64, Ordering::Relaxed);
                 return;
@@ -313,7 +409,7 @@ impl Log {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
-        state.lines.push_back(line);
+        state.lines.push_back((severity, line));
         let depth = (state.lines.len() + state.taken) as u64;
         self.depth.store(depth, Ordering::Relaxed);
         self.pushed.fetch_add(1, Ordering::Release);
@@ -332,14 +428,14 @@ impl Log {
         loop {
             let (n, missed) = {
                 let mut state = self.lock();
-                while state.lines.is_empty() && state.unreported == 0 {
+                while state.lines.is_empty() && total(&state.unreported) == 0 {
                     if state.closing {
                         return;
                     }
                     state = self.arrived.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
                 let (mut n, mut bytes) = (0, 0);
-                for line in state.lines.iter().take(BATCH_LINES) {
+                for (_, line) in state.lines.iter().take(BATCH_LINES) {
                     if n > 0 && bytes + line.len() > BATCH_BYTES {
                         break;
                     }
@@ -352,14 +448,16 @@ impl Log {
             };
             if n > 0 {
                 batch.clear();
-                for line in took.drain(..) {
+                let mut counts = [0; 3];
+                for (severity, line) in took.drain(..) {
+                    counts[severity as usize] += 1;
                     batch.extend_from_slice(&line);
                 }
-                self.write_out(out, &batch, n as u64);
+                self.write_out(out, &batch, counts);
             }
-            if missed > 0 {
+            if total(&missed) > 0 {
                 if !self.broken.load(Ordering::Relaxed) {
-                    self.write_out(out, dropped_line(missed, self.capacity).as_bytes(), 1);
+                    self.write_out(out, dropped_line(missed, self.capacity).as_bytes(), REPORT_LINE);
                 }
                 self.reports_done.fetch_add(1, Ordering::Release);
             }
@@ -375,13 +473,13 @@ impl Log {
         }
     }
 
-    /// Writes `bytes` (`lines` lines) to `out` and counts them. A failed
-    /// write counts them as dropped; one that finds the pipe closed
-    /// (`BrokenPipe`: whoever read stderr is gone) ends all writing, and
-    /// from then on every line is only counted as dropped.
-    fn write_out(&self, out: &mut dyn Write, bytes: &[u8], lines: u64) {
+    /// Writes `bytes` (`lines` lines, by severity) to `out` and counts
+    /// them. A failed write counts them as dropped; one that finds the pipe
+    /// closed (`BrokenPipe`: whoever read stderr is gone) ends all writing,
+    /// and from then on every line is only counted as dropped.
+    fn write_out(&self, out: &mut dyn Write, bytes: &[u8], lines: Counts) {
         if self.broken.load(Ordering::Relaxed) {
-            self.dropped.fetch_add(lines, Ordering::Relaxed);
+            self.count_dropped(lines);
             return;
         }
         let start = Instant::now();
@@ -389,7 +487,7 @@ impl Log {
         let took = start.elapsed().as_micros() as u64;
         match wrote {
             Ok(()) => {
-                self.lines.fetch_add(lines, Ordering::Relaxed);
+                self.lines.fetch_add(total(&lines), Ordering::Relaxed);
                 self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 self.longest_write_us.fetch_max(took, Ordering::Relaxed);
             }
@@ -397,7 +495,16 @@ impl Log {
                 if e.kind() == io::ErrorKind::BrokenPipe {
                     self.broken.store(true, Ordering::Relaxed);
                 }
-                self.dropped.fetch_add(lines, Ordering::Relaxed);
+                self.count_dropped(lines);
+            }
+        }
+    }
+
+    /// Counts `lines` as dropped, by severity.
+    fn count_dropped(&self, lines: Counts) {
+        for (dropped, n) in self.dropped.iter().zip(lines) {
+            if n > 0 {
+                dropped.fetch_add(n, Ordering::Relaxed);
             }
         }
     }
@@ -428,10 +535,14 @@ impl Log {
     }
 
     fn stats(&self) -> LogStats {
+        let [info, warn, error] = self.dropped.each_ref().map(|d| d.swap(0, Ordering::Relaxed));
         LogStats {
             lines: self.lines.swap(0, Ordering::Relaxed),
             bytes: self.bytes.swap(0, Ordering::Relaxed),
-            dropped: self.dropped.swap(0, Ordering::Relaxed),
+            dropped: info + warn + error,
+            dropped_info: info,
+            dropped_warn: warn,
+            dropped_error: error,
             longest_write_us: self.longest_write_us.swap(0, Ordering::Relaxed),
             queue_peak: self
                 .queue_peak
@@ -466,24 +577,29 @@ fn wait_until(timeout: Duration, done: impl Fn() -> bool) -> bool {
     done()
 }
 
-/// The writer's line about lines it never got, formatted as the fmt layer
-/// formats a warning without colours, so that log readers take it as one.
-fn dropped_line(missed: u64, capacity: usize) -> String {
+/// The writer's line about lines it never got (`missed`, by severity),
+/// formatted as the fmt layer formats a warning without colours, so that log
+/// readers take it as one. Its words up to the closing parenthesis are
+/// 0.10.6.2's; the split by severity follows (0.10.6.2.1).
+fn dropped_line(missed: Counts, capacity: usize) -> String {
     use tracing_subscriber::fmt::format::Writer;
     use tracing_subscriber::fmt::time::{FormatTime, SystemTime};
     let mut stamp = String::new();
     if SystemTime.format_time(&mut Writer::new(&mut stamp)).is_err() {
         stamp = "<unknown time>".into();
     }
+    let [info, warn, error] = missed;
     format!(
-        "{stamp}  WARN victory_core::logging: log: {missed} lines dropped because the writer \
-         could not keep up (VICTORY_LOG_QUEUE={capacity})\n"
+        "{stamp}  WARN victory_core::logging: log: {} lines dropped because the writer \
+         could not keep up (VICTORY_LOG_QUEUE={capacity}): {info} info or lower, {warn} warnings, {error} errors\n",
+        total(&missed)
     )
 }
 
-/// Makes a [`Line`] for each event; `urgent` ones for warnings and errors.
+/// Makes a [`Line`] for each event, of the severity of the events it is
+/// given (see [`init`]).
 struct Lines {
-    urgent: bool,
+    severity: Severity,
 }
 
 impl<'a> MakeWriter<'a> for Lines {
@@ -491,7 +607,7 @@ impl<'a> MakeWriter<'a> for Lines {
 
     fn make_writer(&'a self) -> Line {
         Line {
-            urgent: self.urgent,
+            severity: self.severity,
             line: Vec::new(),
         }
     }
@@ -500,7 +616,7 @@ impl<'a> MakeWriter<'a> for Lines {
 /// One event's line. The fmt layer writes the whole line, then drops its
 /// writer: queued lines are sent then.
 struct Line {
-    urgent: bool,
+    severity: Severity,
     line: Vec<u8>,
 }
 
@@ -509,7 +625,7 @@ impl Write for Line {
         match LOG.get() {
             Some(log) if log.queued.load(Ordering::Acquire) => self.line.extend_from_slice(buf),
             // As in 0.10.6.1: written now, by the thread that logs it.
-            Some(log) if self.line.is_empty() => log.write_out(&mut io::stderr(), buf, 1),
+            Some(log) if self.line.is_empty() => log.write_out(&mut io::stderr(), buf, self.severity.one()),
             Some(_) => self.line.extend_from_slice(buf),
             None => {
                 let _ = io::stderr().write_all(buf);
@@ -526,7 +642,7 @@ impl Write for Line {
 impl Drop for Line {
     fn drop(&mut self) {
         if let Some(log) = LOG.get() {
-            log.send(std::mem::take(&mut self.line), self.urgent, &mut io::stderr());
+            log.send_as(std::mem::take(&mut self.line), self.severity, &mut io::stderr());
         }
     }
 }
@@ -535,6 +651,21 @@ impl Drop for Line {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// The forms the 0.10.6.2 tests below were written for, where warnings
+    /// and errors waited alike ("urgent").
+    impl Log {
+        fn new(capacity: usize, urgent_wait: Duration) -> Self {
+            Log::with_waits(capacity, urgent_wait, urgent_wait)
+        }
+
+        /// `urgent`: a warning (with [`Log::new`], one that waits as an
+        /// error does); otherwise an info line.
+        fn send(&self, line: Vec<u8>, urgent: bool, direct: &mut dyn Write) {
+            let severity = if urgent { Severity::Warn } else { Severity::Info };
+            self.send_as(line, severity, direct);
+        }
+    }
 
     /// What the writer wrote.
     #[derive(Clone, Default)]
@@ -669,7 +800,7 @@ mod tests {
         assert_eq!(
             said,
             "victory_core::logging: log: 3 lines dropped because the writer could not keep up \
-             (VICTORY_LOG_QUEUE=2)\n"
+             (VICTORY_LOG_QUEUE=2): 3 info or lower, 0 warnings, 0 errors\n"
         );
         let stats = log.stats();
         assert_eq!(stats.lines, 3, "two lines and the report");
@@ -749,7 +880,8 @@ mod tests {
         let text = sink.text();
         assert!(text.starts_with(&lines(0..1)), "{text}");
         assert!(
-            text.ends_with("log: 1 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=1)
+            text.ends_with("log: 1 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=1): \
+                            1 info or lower, 0 warnings, 0 errors
 "),
             "{text}"
         );
@@ -925,5 +1057,198 @@ mod tests {
         assert_eq!(queue_lines_from(Some("lots")), QUEUE_LINES);
         assert_eq!(queue_lines_from(Some("-1")), QUEUE_LINES);
         assert_eq!(queue_lines_from(Some("99999999")), MOST_QUEUE_LINES);
+    }
+
+    // --- 0.10.6.2.1: each severity its own wait, drops counted by severity ---
+
+    /// A queued log as [`init`] makes it (a warning waits `warn_wait`, an
+    /// error 250 ms), of `capacity` lines.
+    fn queued_as_made(capacity: usize, warn_wait: Duration, error_wait: Duration) -> Arc<Log> {
+        let log = Arc::new(Log::with_waits(capacity, warn_wait, error_wait));
+        log.queued.store(true, Ordering::Release);
+        log
+    }
+
+    /// A log as [`init`] makes it whose queue of one line is full and whose
+    /// writer never comes.
+    fn full(warn_wait: Duration) -> Arc<Log> {
+        let log = queued_as_made(1, warn_wait, URGENT_WAIT);
+        log.send_as(line(0), Severity::Info, &mut io::sink());
+        log
+    }
+
+    /// How long sending a line of `severity` to `log` took.
+    fn time_to_send(log: &Log, severity: Severity) -> Duration {
+        let start = Instant::now();
+        log.send_as(line(1), severity, &mut io::sink());
+        start.elapsed()
+    }
+
+    fn dropped(stats: &LogStats) -> (u64, u64, u64, u64) {
+        (stats.dropped, stats.dropped_info, stats.dropped_warn, stats.dropped_error)
+    }
+
+    #[test]
+    fn levels_have_their_severities() {
+        assert_eq!(Severity::of(LevelFilter::ERROR), Severity::Error);
+        assert_eq!(Severity::of(LevelFilter::WARN), Severity::Warn);
+        for level in [LevelFilter::INFO, LevelFilter::DEBUG, LevelFilter::TRACE] {
+            assert_eq!(Severity::of(level), Severity::Info, "{level}");
+        }
+        assert_eq!(Severity::Info.one(), [1, 0, 0]);
+        assert_eq!(Severity::Warn.one(), [0, 1, 0]);
+        assert_eq!(Severity::Error.one(), [0, 0, 1]);
+        assert_eq!(REPORT_LINE, Severity::Warn.one(), "the line about drops is a warning");
+    }
+
+    /// A warning in a full queue waits about 10 ms, then is dropped; the
+    /// bounds are generous (a coarse timer, a busy machine), the upper one
+    /// still well under an error's 250 ms.
+    #[test]
+    fn a_warning_waits_its_own_short_wait_then_is_dropped() {
+        let log = full(Duration::from_millis(WARN_WAIT_MS));
+        assert_eq!(log.waits, [Duration::ZERO, Duration::from_millis(10), URGENT_WAIT]);
+        let waited = time_to_send(&log, Severity::Warn);
+        assert!(waited >= Duration::from_millis(10), "{waited:?}");
+        assert!(waited < Duration::from_millis(200), "{waited:?}");
+        assert_eq!(dropped(&log.stats()), (1, 0, 1, 0));
+        // An info line still does not wait.
+        let waited = time_to_send(&log, Severity::Info);
+        assert!(waited < Duration::from_millis(100), "{waited:?}");
+        assert_eq!(dropped(&log.stats()), (1, 1, 0, 0));
+        // VICTORY_LOG_WARN_WAIT_MS=0: a warning is dropped at once too.
+        let log = full(Duration::ZERO);
+        let waited = time_to_send(&log, Severity::Warn);
+        assert!(waited < Duration::from_millis(100), "{waited:?}");
+        assert_eq!(dropped(&log.stats()), (1, 0, 1, 0));
+    }
+
+    #[test]
+    fn an_error_still_waits_up_to_a_quarter_second_then_is_dropped() {
+        let log = full(Duration::from_millis(WARN_WAIT_MS));
+        let waited = time_to_send(&log, Severity::Error);
+        assert!(waited >= URGENT_WAIT, "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        assert_eq!(dropped(&log.stats()), (1, 0, 0, 1));
+    }
+
+    #[test]
+    fn an_error_gets_the_room_the_writer_makes() {
+        let log = queued_as_made(1, Duration::ZERO, Duration::from_secs(30));
+        log.send_as(line(0), Severity::Info, &mut io::sink());
+        let sink = Sink::default();
+        let late = Arc::clone(&log);
+        let mut out = sink.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            late.serve(&mut out);
+        });
+        log.send_as(line(1), Severity::Error, &mut io::sink());
+        assert!(log.flush(Duration::from_secs(10)));
+        stop(&log, writer);
+        assert_eq!(sink.text(), lines(0..2));
+        assert_eq!(dropped(&log.stats()), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn the_warning_wait_is_read_and_clamped_and_250_is_0_10_6_2s() {
+        assert_eq!(warn_wait_ms_from(None), 10);
+        assert_eq!(warn_wait_ms_from(Some("0")), 0);
+        assert_eq!(warn_wait_ms_from(Some(" 25 ")), 25);
+        assert_eq!(warn_wait_ms_from(Some("250")), 250);
+        assert_eq!(warn_wait_ms_from(Some("251")), MOST_WARN_WAIT_MS);
+        assert_eq!(warn_wait_ms_from(Some("99999999999")), MOST_WARN_WAIT_MS);
+        for junk in ["soon", "-1", "", "1.5"] {
+            assert_eq!(warn_wait_ms_from(Some(junk)), WARN_WAIT_MS, "{junk:?}");
+        }
+        // As made by default: info 0, warnings 10 ms, errors 250 ms.
+        let made = |value| Log::with_waits(1, Duration::from_millis(warn_wait_ms_from(value)), URGENT_WAIT);
+        assert_eq!(made(None).waits, [Duration::ZERO, Duration::from_millis(10), Duration::from_millis(250)]);
+        // 250: the waits of 0.10.6.2, where warnings and errors waited alike.
+        assert_eq!(made(Some("250")).waits, Log::new(1, URGENT_WAIT).waits);
+        let log = full(Duration::from_millis(warn_wait_ms_from(Some("250"))));
+        let waited = time_to_send(&log, Severity::Warn);
+        assert!(waited >= URGENT_WAIT, "{waited:?}");
+        assert_eq!(dropped(&log.stats()), (1, 0, 1, 0));
+    }
+
+    #[test]
+    fn drops_are_counted_by_severity_and_the_writer_says_how_many_of_each() {
+        let log = queued_as_made(1, Duration::ZERO, Duration::from_millis(1));
+        log.send_as(line(0), Severity::Info, &mut io::sink());
+        let severities = [Severity::Info, Severity::Info, Severity::Info, Severity::Warn, Severity::Warn, Severity::Error];
+        for (i, severity) in severities.into_iter().enumerate() {
+            log.send_as(line(i + 1), severity, &mut io::sink());
+        }
+        let stats = log.stats();
+        assert_eq!(dropped(&stats), (6, 3, 2, 1));
+        assert_eq!(stats.dropped, stats.dropped_info + stats.dropped_warn + stats.dropped_error);
+        let sink = Sink::default();
+        let writer = serve(&log, sink.clone());
+        assert!(log.flush(Duration::from_secs(10)));
+        stop(&log, writer);
+        let text = sink.text();
+        let report = text.strip_prefix(lines(0..1).as_str()).expect(&text);
+        let (stamp, said) = report.split_once("  WARN ").expect(report);
+        assert!(stamp.ends_with('Z') && stamp.contains('T'), "{stamp}");
+        assert_eq!(
+            said,
+            "victory_core::logging: log: 6 lines dropped because the writer could not keep up \
+             (VICTORY_LOG_QUEUE=1): 3 info or lower, 2 warnings, 1 errors\n"
+        );
+        let stats = log.stats();
+        assert_eq!(stats.lines, 2, "the line and the report");
+        assert_eq!(dropped(&stats), (0, 0, 0, 0), "each window starts again");
+    }
+
+    /// 0.10.6.2's words, up to the closing parenthesis, then the split.
+    #[test]
+    fn the_line_about_drops_keeps_its_words_and_adds_the_split() {
+        let text = dropped_line([5, 0, 2], 16_384);
+        let (_, said) = text.split_once("  WARN ").expect(&text);
+        let old = "victory_core::logging: log: 7 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=16384)";
+        assert_eq!(said, format!("{old}: 5 info or lower, 0 warnings, 2 errors\n"));
+        assert_eq!(text.matches('\n').count(), 1);
+    }
+
+    /// A write that fails drops a batch of mixed lines, each as what it was.
+    #[test]
+    fn a_failed_write_drops_its_lines_by_severity() {
+        let log = queued(8, URGENT_WAIT);
+        log.send_as(line(0), Severity::Info, &mut io::sink());
+        log.send_as(line(1), Severity::Warn, &mut io::sink());
+        log.send_as(line(2), Severity::Error, &mut io::sink());
+        let sink = Sink::default();
+        let writer = serve(&log, Failing(sink.clone(), 1));
+        assert!(log.flush(Duration::from_secs(10)));
+        log.send_as(line(3), Severity::Error, &mut io::sink());
+        assert!(log.flush(Duration::from_secs(10)));
+        stop(&log, writer);
+        assert_eq!(sink.text(), lines(3..4));
+        let stats = log.stats();
+        assert_eq!(stats.lines, 1);
+        assert_eq!(dropped(&stats), (3, 1, 1, 1));
+    }
+
+    /// `VICTORY_LOG_QUEUE=0`: every line, of any severity, is written at
+    /// once by the thread that logs it, as in 0.10.6.1; what a closed pipe
+    /// drops is counted by severity.
+    #[test]
+    fn without_a_queue_every_severity_is_written_at_once() {
+        let log = Log::with_waits(0, Duration::from_millis(WARN_WAIT_MS), URGENT_WAIT);
+        let mut sink = Sink::default();
+        for (i, severity) in [Severity::Info, Severity::Warn, Severity::Error].into_iter().enumerate() {
+            log.send_as(line(i), severity, &mut sink);
+            assert_eq!(sink.text(), lines(0..i + 1), "written before send returned");
+        }
+        assert!(log.flush(Duration::ZERO));
+        let stats = log.stats();
+        assert_eq!((stats.lines, stats.queue_peak), (3, 0));
+        assert_eq!(dropped(&stats), (0, 0, 0, 0));
+        log.send_as(line(3), Severity::Error, &mut Closed);
+        log.send_as(line(4), Severity::Warn, &mut sink);
+        log.send_as(line(5), Severity::Info, &mut sink);
+        assert_eq!(sink.text(), lines(0..3));
+        assert_eq!(dropped(&log.stats()), (3, 1, 1, 1));
     }
 }
