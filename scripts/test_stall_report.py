@@ -104,17 +104,20 @@ REAL_SECOND = ('this second: 1234 hard faults, 56000 page faults; CPU ms the tit
                'DirectStorage 120 done, 85.0 MiB, queue wait p50/p99/max 0.2/3.1/5.0 ms, latency 1.0/9.0/12.0 ms, 3 waiting, '
                '2 running, 2 waits for room (1.5 ms); log 53 lines, 18.0 KiB, 0 dropped, longest write 0.3 ms, queue peak '
                '60; the frame meter 1.2 ms (longest 0.9); stalls ended 2: 1 under 250 ms, 1 under 1 s, 0 of 1 s or more, 1 '
-               'not reported; the watchdog 0.8 ms')
+               'not reported; threads suspended 150 times, 4.6 ms in all (longest 95 us, average 30 us); the watchdog 0.8 ms')
 # The same line written during a stall, by a watchdog that was itself held up.
 REAL_SECOND_IN_STALL = ('this second: 7 hard faults, 300 page faults; CPU ms the title 20, ours 400, driver and system 5; 9 '
                         'threads ready but not running (2 of the title); card memory not read in a stall; DirectStorage 0 '
                         'done, 0.0 MiB, queue wait p50/p99/max 0.0/0.0/0.0 ms, latency 0.0/0.0/0.0 ms, 12 waiting, 4 '
                         'running, 0 waits for room (0.0 ms); log 3 lines, 1.2 KiB, 0 dropped, longest write 0.1 ms, queue '
                         'peak 3; the frame meter 0.0 ms (longest 0.0); stalls ended 0: 0 under 250 ms, 0 under 1 s, 0 of 1 '
-                        's or more, 0 not reported; the watchdog 31.5 ms; the watchdog held up 350 ms')
+                        's or more, 0 not reported; threads suspended 85 times, 3.9 ms in all (longest 402 us, average 45 '
+                        'us), failed at SuspendThread 0, GetThreadContext 1, ReadProcessMemory 2, ResumeThread 0; the '
+                        'watchdog 31.5 ms; the watchdog held up 350 ms')
 REAL_REPORT = [
     'stall: 3134 ms without a title present, 150 samples every 20 ms; the process had 1234 hard faults and 56000 '
-    'page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s)',
+    'page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s); '
+    'threads suspended 100 times, 3.4 ms in all (longest 120 us, average 34 us)',
     'stall: share of thread samples running/ready/paging/waiting on objects/sleeping/locks/other, CPU ms: the '
     'title (12 threads) 10/10/80/0/0/0/0% 400 ms; ours (80 threads) 0/0/0/40/10/50/0% 420 ms (victory-list 300, dstorage 80, '
     'victory-submit 40); thread pool (1 threads) 0/0/0/100/0/0/0% 0 ms',
@@ -331,6 +334,101 @@ class RealWording(unittest.TestCase):
                                             REAL_WORKERS + words + ' workers=8 priority=-1')))
             self.assertEqual(len(log.pools), 1, words)
             self.assertEqual(log.marks, [])
+
+    def test_the_0_10_6_2_1_fixtures_are_the_code_s_wording(self):
+        tests = rust_text('crates/victory-hle/src/stall/tests.rs')
+        self.assertIn(REAL_UNRESUMED, tests)
+        stall = rust_text('crates/victory-hle/src/stall.rs')
+        for piece in ('"threads suspended {} times, {:.1} ms in all (longest {} us, average {} us)"',
+                      '", failed at SuspendThread {}, GetThreadContext {}, ReadProcessMemory {}, ResumeThread {}"',
+                      '"; no thread suspended (VICTORY_STALL_IP=0)"'):
+            self.assertIn(piece, stall)
+        # The writer's line about drops: 0.10.6.2's words, then the split; the fixture, with its numbers
+        # taken out, reads as the format with its fields taken out.
+        logging = rust_text('crates/victory-core/src/logging.rs')
+        format = re.search(r'WARN victory_core::logging: (log: [^"]*?)\\n"', logging)[1]
+        self.assertTrue(format.startswith('log: {} lines dropped because the writer could not keep up '
+                                          '(VICTORY_LOG_QUEUE={capacity})'), format)
+        self.assertEqual(re.sub(r'\{[^}]*\}', '#', format), re.sub(r'\d+', '#', REAL_DROPPED))
+
+
+# 0.10.6.2.1: the writer's line about drops with their split by severity, as crates/victory-core/src/logging.rs
+# writes it; the line a second with VICTORY_STALL_IP=0; the watchdog's warning after a ResumeThread that failed
+# (crates/victory-hle/src/stall/tests.rs holds the same words).
+REAL_DROPPED = ('log: 9 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=16384): 6 info or lower, '
+                '2 warnings, 1 errors')
+REAL_SECOND_IP_OFF = REAL_SECOND.replace('threads suspended 150 times, 4.6 ms in all (longest 95 us, average 30 us)',
+                                         'no thread suspended (VICTORY_STALL_IP=0)')
+REAL_UNRESUMED = ('the stall watchdog suspended threads 2 times and resumed them 1 times: a ResumeThread failed, and a '
+                  'thread may still be suspended (VICTORY_STALL_IP=0: none suspended)')
+
+
+class DiagnosticRefinement(unittest.TestCase):
+    """0.10.6.2.1: log lines dropped by severity, and the watchdog's thread suspensions."""
+
+    LOG = ''.join([
+        plain('10:00:00.500000', 'victory_gpu::frame_times', window(33.8)),
+        plain('10:00:01.000000', 'victory_hle::stall', REAL_SECOND),
+        plain('10:00:02.000000', 'victory_hle::stall', REAL_SECOND_IN_STALL),
+        plain('10:00:02.100000', 'victory_core::logging', REAL_DROPPED, 'WARN'),
+        plain('10:00:02.200000', 'victory_hle::stall', REAL_UNRESUMED, 'WARN'),
+        # The 0.10.6.2 words, without a time and without the split.
+        'log: 3 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=16384)\n',
+        plain('10:00:03.000000', 'victory_hle::stall', REAL_SECOND_IP_OFF),
+    ] + [plain(f'10:00:04.20{3 + i}000', 'victory_hle::stall', text) for i, text in enumerate(REAL_REPORT)])
+
+    def test_the_clause_is_parsed(self):
+        self.assertEqual(sr.suspensions(REAL_SECOND),
+                         {'count': 150, 'ms': 4.6, 'longest_us': 95, 'average_us': 30, 'failed': (0, 0, 0, 0)})
+        self.assertEqual(sr.suspensions(REAL_SECOND_IN_STALL),
+                         {'count': 85, 'ms': 3.9, 'longest_us': 402, 'average_us': 45, 'failed': (0, 1, 2, 0)})
+        self.assertEqual(sr.suspensions(REAL_REPORT[0])['count'], 100)
+        self.assertIsNone(sr.suspensions(REAL_SECOND_IP_OFF))
+        self.assertIn(sr.NOT_SUSPENDED, REAL_SECOND_IP_OFF)
+        self.assertIsNone(sr.suspensions('this second: 1234 hard faults, 56000 page faults; the title 900 ms CPU'))
+        # The clause changes nothing else the reader takes from the line.
+        for line in (REAL_SECOND, REAL_SECOND_IN_STALL, REAL_SECOND_IP_OFF, REAL_UNRESUMED):
+            self.assertIsNone(sr.STARTED.search(line), line)
+            self.assertIsNone(sr.DROPPED.match(line), line)
+        self.assertEqual([sr.hard_faults(x) for x in (REAL_SECOND, REAL_SECOND_IN_STALL, REAL_UNRESUMED)], [1234, 7, None])
+
+    def test_drops_by_severity_are_parsed(self):
+        self.assertEqual(sr.drop_split(REAL_DROPPED), (6, 2, 1))
+        self.assertTrue(sr.DROPPED.match(REAL_DROPPED))
+        self.assertIsNone(sr.drop_split('log: 12 lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=16384)'))
+
+    def test_the_lines_land_and_are_summed(self):
+        log = sr.scan(io.StringIO(self.LOG))
+        self.assertEqual([d[1] for d in log.dropped], [9, 3])
+        self.assertEqual([s['count'] for _, s in log.suspended], [150, 85])
+        self.assertEqual(log.ip_off, 1)
+        self.assertEqual([s['count'] for _, s in log.stall_suspended], [100])
+        self.assertEqual([m for _, m in log.unresumed], [REAL_UNRESUMED])
+        self.assertEqual(log.pools, [])
+        self.assertEqual([sr.hard_faults(m[2]) for m in log.marks], [1234, 7, None, 1234])
+        self.assertEqual([len(r) for r in sr.reports(log)], [5])
+        totals = sr.suspension_totals([s for _, s in log.suspended])
+        self.assertEqual((totals['lines'], totals['count'], totals['longest_us'], totals['failed']), (2, 235, 402, (0, 1, 2, 0)))
+        self.assertAlmostEqual(totals['ms'], 8.5)
+        self.assertIsNone(sr.suspension_totals([]))
+        text = '\n'.join(sr.render(log, 500.0, 180.0, 40, True, 'refined.log'))
+        self.assertIn('log lines dropped because the writer could not keep up: 12 in 2 lines (6 info or lower, 2 warnings, '
+                      '1 errors; 1 lines without the split, as 0.10.6.2 wrote them)', text)
+        self.assertIn('threads the watchdog suspended (lines a second): 235 times in 2 lines, 8.5 ms in all, the longest '
+                      '402 us, on average 36 us; failed at SuspendThread 0, GetThreadContext 1, ReadProcessMemory 2, '
+                      'ResumeThread 0', text)
+        self.assertIn('lines a second with no thread suspended (VICTORY_STALL_IP=0): 1', text)
+        self.assertIn('threads suspended in the reported stalls: 100 times in 1 reports, 3.4 ms in all, the longest 120 us', text)
+        self.assertIn('warnings that a thread may still be suspended (a ResumeThread failed): 1', text)
+        self.assertIn(REAL_UNRESUMED, text)
+        self.assertIn('== stall reports: 1 (5 lines) ==', text)
+
+    def test_older_logs_say_nothing_of_suspensions(self):
+        for fixture in (NEW_LOG.replace('\r\n', '\n'), OLD_LOG):
+            text = '\n'.join(sr.render(sr.scan(io.StringIO(fixture)), 500.0, 180.0, 40, False, 'older.log'))
+            self.assertIn('threads the watchdog suspended: not said in this log (0.10.6.2 and older do not say)', text)
+            self.assertNotIn('info or lower', text)
+            self.assertNotIn('may still be suspended', text)
 
 
 class Command(unittest.TestCase):

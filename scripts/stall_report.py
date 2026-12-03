@@ -6,6 +6,12 @@ beside the memory figures; the launcher's memory lines; the 0.10.6.2 lines (thre
 core plan, dropped log lines, the per-window lines and the stall watchdog's lines near the long
 frames shown); and every "stall:" report the watchdog wrote.
 
+0.10.6.2.1 adds, and this reads: the split of dropped log lines by severity ("...: X info or lower,
+Y warnings, Z errors"), and how often and how long the watchdog suspended threads to read where they
+were ("threads suspended N times, T ms in all (longest L us, average A us)", in the line a second
+and a report's first line; "no thread suspended (VICTORY_STALL_IP=0)" with the switch off), with any
+warning that a thread may have stayed suspended.
+
 ANSI colour codes are stripped (0.10.6.1 wrote them into every line). t is seconds since the first
 frame-time window. Windows are one-second summaries, not single frames. The log is only read.
 """
@@ -43,6 +49,15 @@ CLOCK = {
 PRESENTS = re.compile(r'presents per window: the title (\d+), shown (\d+)')
 METER = re.compile(r'the frame meter took ([\d.]+) ms \(longest ([\d.]+)\)')
 DROPPED = re.compile(r'log: (\d+) lines? dropped')  # matched at the start of a message or raw line
+# 0.10.6.2.1: the drops by severity after the queue's size.
+DROP_SPLIT = re.compile(r'\(VICTORY_LOG_QUEUE=\d+\): (\d+) info or lower, (\d+) warnings?, (\d+) errors?')
+# 0.10.6.2.1: the watchdog's thread suspensions, in the line a second and a report's first line.
+SUSPENDED = re.compile(r'threads suspended (\d+) times?, ([\d.]+) ms in all \(longest (\d+) us, average (\d+) us\)'
+                       r'(?:, failed at SuspendThread (\d+), GetThreadContext (\d+), ReadProcessMemory (\d+), '
+                       r'ResumeThread (\d+))?')
+NOT_SUSPENDED = 'no thread suspended (VICTORY_STALL_IP=0)'
+UNRESUMED = re.compile(r'suspended threads (\d+) times and resumed them (\d+) times')
+STEPS = ('SuspendThread', 'GetThreadContext', 'ReadProcessMemory', 'ResumeThread')
 HARD = re.compile(r'(\d+) hard faults?\b|\bhard[ _]faults?\W{0,3}(\d+)')
 PRIVATE = re.compile(r'\bprivate_bytes=(\d+)')
 WORKING = re.compile(r'\bworking_set_bytes=(\d+)')
@@ -121,6 +136,34 @@ def hard_faults(message):
     return int(m[1] or m[2])
 
 
+def drop_split(message):
+    """(info or lower, warnings, errors) of a 0.10.6.2.1 line about dropped log lines; None before."""
+    m = DROP_SPLIT.search(message)
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def suspensions(message):
+    """The watchdog's thread suspensions in a line (0.10.6.2.1): count, ms in all, the longest and the
+    average in us, and the failures by step (SuspendThread, GetThreadContext, ReadProcessMemory,
+    ResumeThread); None if the line does not say."""
+    m = SUSPENDED.search(message)
+    if not m:
+        return None
+    failed = tuple(int(m[i]) for i in range(5, 9)) if m[5] is not None else (0, 0, 0, 0)
+    return {'count': int(m[1]), 'ms': float(m[2]), 'longest_us': int(m[3]), 'average_us': int(m[4]), 'failed': failed}
+
+
+def suspension_totals(found):
+    """The sum of suspension clauses: lines, count, ms, the longest, the average (us) and failures by step."""
+    if not found:
+        return None
+    count = sum(s['count'] for s in found)
+    ms = sum(s['ms'] for s in found)
+    return {'lines': len(found), 'count': count, 'ms': ms, 'longest_us': max(s['longest_us'] for s in found),
+            'average_us': ms * 1000 / count if count else 0.0,
+            'failed': tuple(sum(s['failed'][i] for s in found) for i in range(len(STEPS)))}
+
+
 class Log:
     def __init__(self):
         self.header = None
@@ -136,6 +179,11 @@ class Log:
         self.dropped = []    # (when, lines, message)
         self.stalls = []     # (when, message)
         self.new = 0         # lines only 0.10.6.2 writes
+        # 0.10.6.2.1: the watchdog's thread suspensions.
+        self.suspended = []        # (when, suspensions()) from the lines a second
+        self.ip_off = 0            # lines a second with no thread suspended (VICTORY_STALL_IP=0)
+        self.stall_suspended = []  # (when, suspensions()) from the reports' first lines
+        self.unresumed = []        # (when, message): warnings that a thread may still be suspended
 
     @property
     def origin(self):
@@ -195,6 +243,9 @@ def scan(lines):
         if message.startswith('stall:'):
             log.stalls.append((when, message))
             log.new += 1
+            s = suspensions(message)
+            if s:
+                log.stall_suspended.append((when, s))
             continue
         if 'memory inventory' in message:
             p, ws, pr = PRIVATE.search(message), WORKING.search(message), PRESSURE.search(message)
@@ -212,6 +263,14 @@ def scan(lines):
         if target.startswith(NEW_TARGETS) or 'presents per window:' in message:
             log.marks.append((when, target, message))
             log.new += 1
+            if message.startswith('this second:'):
+                s = suspensions(message)
+                if s:
+                    log.suspended.append((when, s))
+                elif NOT_SUSPENDED in message:
+                    log.ip_off += 1
+            if UNRESUMED.search(message):
+                log.unresumed.append((when, message))
             pm, mm = PRESENTS.search(message), METER.search(message)
             if pm or mm:
                 w = recent(log, when)
@@ -304,6 +363,30 @@ def buckets(log, threshold_ms, bucket_s):
     return [(index, rows[index]) for index in sorted(rows)]
 
 
+def suspension_summary(log):
+    """Lines on the watchdog's thread suspensions (0.10.6.2.1): from the lines a second, the reports and
+    its warnings that a thread may still be suspended."""
+    out = []
+    t = suspension_totals([s for _, s in log.suspended])
+    if t:
+        text = (f'threads the watchdog suspended (lines a second): {t["count"]} times in {t["lines"]} lines, '
+                f'{t["ms"]:.1f} ms in all, the longest {t["longest_us"]} us, on average {t["average_us"]:.0f} us')
+        if any(t['failed']):
+            text += '; failed at ' + ', '.join(f'{step} {n}' for step, n in zip(STEPS, t['failed']))
+        out.append(text)
+    if log.ip_off:
+        out.append(f'lines a second with no thread suspended (VICTORY_STALL_IP=0): {log.ip_off}')
+    if not t and not log.ip_off:
+        out.append('threads the watchdog suspended: not said in this log (0.10.6.2 and older do not say)')
+    r = suspension_totals([s for _, s in log.stall_suspended])
+    if r:
+        out.append(f'threads suspended in the reported stalls: {r["count"]} times in {r["lines"]} reports, '
+                   f'{r["ms"]:.1f} ms in all, the longest {r["longest_us"]} us')
+    if log.unresumed:
+        out.append(f'warnings that a thread may still be suspended (a ResumeThread failed): {len(log.unresumed)}')
+    return out
+
+
 def render(log, threshold_ms=500.0, bucket_s=180.0, limit=40, all_window_lines=False, name='log'):
     out = []
     say = out.append
@@ -386,8 +469,20 @@ def render(log, threshold_ms=500.0, bucket_s=180.0, limit=40, all_window_lines=F
     for when, target, message in log.pools[:limit or None]:
         say(f'  {clock_of(when)}  {target}: {message}')
     total = sum(n for _, n, _ in log.dropped)
-    say(f'log lines dropped because the writer could not keep up: {total} in {len(log.dropped)} lines')
+    splits = [drop_split(message) for _, _, message in log.dropped]
+    known = [s for s in splits if s]
+    split = ''
+    if known:
+        info, warn, error = (sum(s[i] for s in known) for i in range(3))
+        unsplit = len(splits) - len(known)
+        split = (f' ({info} info or lower, {warn} warnings, {error} errors'
+                 + (f'; {unsplit} lines without the split, as 0.10.6.2 wrote them' if unsplit else '') + ')')
+    say(f'log lines dropped because the writer could not keep up: {total} in {len(log.dropped)} lines{split}')
     for when, _, message in log.dropped[:limit or None]:
+        say(f'  {clock_of(when)}  t={log.t(when):.0f}  {message}')
+    for text in suspension_summary(log):
+        say(text)
+    for when, message in log.unresumed[:limit or None]:
         say(f'  {clock_of(when)}  t={log.t(when):.0f}  {message}')
     say(f'per-window and watchdog lines: {len(log.marks)}'
         + ('' if all_window_lines else ', those near the long frames shown above (--all-window-lines: all)'))

@@ -492,6 +492,8 @@ fn synthetic() -> Box<Stall> {
     stall.storage_waiting = 12;
     stall.storage_running = 4;
     stall.storage_oldest_us = 300_000;
+    // Its 100 code reads suspended a thread 100 times (0.10.6.2.1).
+    stall.suspensions = Suspensions { count: 100, total_ns: 3_400_000, longest_ns: 120_000, ..Suspensions::NONE };
     stall
 }
 
@@ -519,7 +521,8 @@ fn a_report_is_at_most_eight_lines_of_what_the_stall_held() {
     assert_eq!(
         lines[0],
         "stall: 3134 ms without a title present, 150 samples every 20 ms; the process had 1234 hard faults and 56000 \
-         page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s)"
+         page faults meanwhile; 2 stalls not reported since the last report (VICTORY_STALL_REPORTS=20 a minute under 1 s); \
+         threads suspended 100 times, 3.4 ms in all (longest 120 us, average 34 us)"
     );
     assert_eq!(
         lines[1],
@@ -641,11 +644,13 @@ fn the_line_a_second_reads_as_the_log_reader_expects() {
             lane_full_wait_us: 1500,
         },
         depth: (3, 2),
-        log: LogStats { lines: 53, bytes: 18 * 1024, dropped: 0, longest_write_us: 300, queue_peak: 60 },
+        log: LogStats { lines: 53, bytes: 18 * 1024, dropped: 0, longest_write_us: 300, queue_peak: 60, ..LogStats::default() },
         meter: (1200, 900),
         stalls: [1, 1, 0],
         unreported: 1,
         watchdog_us: 800,
+        ip: true,
+        suspensions: Suspensions { count: 150, total_ns: 4_620_000, longest_ns: 95_000, ..Suspensions::NONE },
         ..Second::default()
     };
     let line = second_line(&second);
@@ -656,7 +661,7 @@ fn the_line_a_second_reads_as_the_log_reader_expects() {
          DirectStorage 120 done, 85.0 MiB, queue wait p50/p99/max 0.2/3.1/5.0 ms, latency 1.0/9.0/12.0 ms, 3 waiting, \
          2 running, 2 waits for room (1.5 ms); log 53 lines, 18.0 KiB, 0 dropped, longest write 0.3 ms, queue peak \
          60; the frame meter 1.2 ms (longest 0.9); stalls ended 2: 1 under 250 ms, 1 under 1 s, 0 of 1 s or more, 1 \
-         not reported; the watchdog 0.8 ms"
+         not reported; threads suspended 150 times, 4.6 ms in all (longest 95 us, average 30 us); the watchdog 0.8 ms"
     );
     // What scripts/stall_report.py keys on: "N hard faults" in a line of
     // victory_hle::stall that is not a report, not a pool start, not the
@@ -681,6 +686,13 @@ fn the_line_a_second_reads_as_the_log_reader_expects() {
 }
 
 // --- live: this process ------------------------------------------------------------------
+
+/// [`read_thread`] in the form the 0.10.6.2 tests below were written for:
+/// the instruction pointer and the words of stack read; `None` if the thread
+/// was not tried, could not be suspended or its context not read.
+fn sample_thread(tid: u32, created: u64, stack: &mut [u64; STACK_WORDS]) -> Option<(u64, usize)> {
+    read_thread(tid, created, stack).and_then(|one| one.ip())
+}
 
 /// The threads of this process in a snapshot taken now.
 fn own_rows(snapshot: &mut Snapshot) -> Vec<ThreadRow> {
@@ -934,4 +946,446 @@ fn the_watchdog_runs_through_a_stall_in_this_process() {
     assert_eq!(lines.len(), 3, "{lines:#?}");
     assert!(lines[0].starts_with("stall: 400 ms without a title present, 5 samples every 20 ms"), "{}", lines[0]);
     assert!(lines[1].contains(" ours ("), "{}", lines[1]);
+}
+
+// --- suspensions: the resume guarantee, the calls made, the timing (0.10.6.2.1) ---------------
+
+/// A call a suspension made, as the double saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Call {
+    Clock,
+    Suspend,
+    Context,
+    /// `ReadProcessMemory` of this many bytes.
+    Read(usize),
+    Resume,
+}
+
+/// The step a [`Double`] fails at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fail {
+    Nothing,
+    Suspend,
+    Context,
+    /// The read of the whole 64 words; the second, to the page's end, works.
+    WholeStack,
+    /// Both reads of the stack.
+    Stack,
+    Resume,
+    /// `GetThreadContext` panics (a bug of ours while the thread is suspended).
+    PanicInContext,
+}
+
+/// The double's stack pointer: 0xf40 into its page, 192 bytes before its end.
+const RSP: u64 = 0x7ff0_0000_1f40;
+const RIP: u64 = 0x1_4000_1234;
+
+/// A thread that is not one. Every call is recorded in order, into a fixed
+/// array (the double allocates nothing either); its clock moves on by what
+/// each call costs (suspend 2 us, context 20 us, a read 5 us, resume 3 us);
+/// the step asked for fails.
+struct Double {
+    fail: Fail,
+    calls: [Option<Call>; 12],
+    made: usize,
+    now_ns: u64,
+}
+
+impl Double {
+    fn new(fail: Fail) -> Double {
+        Double { fail, calls: [None; 12], made: 0, now_ns: 1_000_000 }
+    }
+
+    fn record(&mut self, call: Call, cost_ns: u64) {
+        self.calls[self.made] = Some(call);
+        self.made += 1;
+        self.now_ns += cost_ns;
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        self.calls[..self.made].iter().flatten().copied().collect()
+    }
+}
+
+impl Suspendable for Double {
+    fn suspend(&mut self) -> bool {
+        self.record(Call::Suspend, 2_000);
+        self.fail != Fail::Suspend
+    }
+
+    fn context(&mut self) -> Option<(u64, u64)> {
+        self.record(Call::Context, 20_000);
+        assert!(self.fail != Fail::PanicInContext, "a fault while the thread is suspended");
+        (self.fail != Fail::Context).then_some((RIP, RSP))
+    }
+
+    fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize) {
+        assert_eq!(at, RSP);
+        let first = !self.calls().iter().any(|c| matches!(c, Call::Read(_)));
+        self.record(Call::Read(len), 5_000);
+        if self.fail == Fail::Stack || (self.fail == Fail::WholeStack && first) {
+            return (false, 0);
+        }
+        let len = len.min(size_of_val(into));
+        for (i, word) in into[..len / 8].iter_mut().enumerate() {
+            *word = 0xab00 + i as u64;
+        }
+        (true, len)
+    }
+
+    fn resume(&mut self) -> bool {
+        self.record(Call::Resume, 3_000);
+        self.fail != Fail::Resume
+    }
+
+    fn clock(&mut self) -> u64 {
+        self.record(Call::Clock, 0);
+        self.now_ns
+    }
+}
+
+const EVERY_FAILURE: [Fail; 6] = [Fail::Nothing, Fail::Suspend, Fail::Context, Fail::WholeStack, Fail::Stack, Fail::Resume];
+
+/// A successful SuspendThread is followed by exactly one ResumeThread on
+/// every path, a failed one by none; each failure is counted at its step,
+/// and only a failed ResumeThread puts suspends and resumes out of balance.
+#[test]
+fn a_suspended_thread_is_resumed_exactly_once_whatever_fails() {
+    use Call::*;
+    let whole = size_of::<[u64; STACK_WORDS]>();
+    let to_page_end = 4096 - (RSP as usize & 4095);
+    assert_eq!((whole, to_page_end), (512, 192));
+    let mut seen = Suspensions::default();
+    let mut balance = Balance::default();
+    for fail in EVERY_FAILURE {
+        let mut double = Double::new(fail);
+        let mut stack = [0u64; STACK_WORDS];
+        let one = suspend_and_read(&mut double, &mut stack);
+        let calls = double.calls();
+        let want: &[Call] = match fail {
+            Fail::Suspend => &[Clock, Suspend],
+            Fail::Context => &[Clock, Suspend, Context, Resume, Clock],
+            Fail::WholeStack | Fail::Stack => &[Clock, Suspend, Context, Read(whole), Read(to_page_end), Resume, Clock],
+            _ => &[Clock, Suspend, Context, Read(whole), Resume, Clock],
+        };
+        assert_eq!(calls, want, "{fail:?}");
+        let resumes = calls.iter().filter(|&&c| c == Resume).count();
+        assert_eq!(resumes, usize::from(one.suspended), "{fail:?}: one ResumeThread per successful SuspendThread");
+        assert_eq!(one.suspended, fail != Fail::Suspend, "{fail:?}");
+        let expected = match fail {
+            Fail::Nothing => Suspension {
+                suspended: true,
+                rip: Some(RIP),
+                bytes: 512,
+                stack_failed: false,
+                resumed: true,
+                took_ns: 30_000,
+            },
+            Fail::Suspend => Suspension::default(),
+            Fail::Context => {
+                Suspension { suspended: true, rip: None, bytes: 0, stack_failed: false, resumed: true, took_ns: 25_000 }
+            }
+            Fail::WholeStack => Suspension {
+                suspended: true,
+                rip: Some(RIP),
+                bytes: 192,
+                stack_failed: false,
+                resumed: true,
+                took_ns: 35_000,
+            },
+            Fail::Stack => {
+                Suspension { suspended: true, rip: Some(RIP), bytes: 0, stack_failed: true, resumed: true, took_ns: 35_000 }
+            }
+            _ => Suspension {
+                suspended: true,
+                rip: Some(RIP),
+                bytes: 512,
+                stack_failed: false,
+                resumed: false,
+                took_ns: 30_000,
+            },
+        };
+        assert_eq!(one, expected, "{fail:?}");
+        seen.note(&one);
+        balance.note(&one);
+    }
+    // What the report of a stall and the line a second add up.
+    assert_eq!(
+        seen,
+        Suspensions {
+            count: 5,
+            total_ns: 30_000 + 25_000 + 35_000 + 35_000 + 30_000,
+            longest_ns: 35_000,
+            failed_suspend: 1,
+            failed_context: 1,
+            failed_stack: 1,
+            failed_resume: 1,
+        }
+    );
+    assert_eq!((seen.average_ns(), seen.failures()), (31_000, 4));
+    assert_eq!((balance.suspended, balance.resumed), (5, 4), "only the failed ResumeThread is missing");
+    // What the samples keep: the pointer and the words read, if the context was read.
+    assert_eq!(
+        Suspension { rip: Some(RIP), bytes: 192, ..Suspension::default() }.ip(),
+        Some((RIP, 24))
+    );
+    assert_eq!(Suspension { rip: Some(RIP), stack_failed: true, ..Suspension::default() }.ip(), Some((RIP, 0)));
+    assert_eq!(Suspension { suspended: true, ..Suspension::default() }.ip(), None);
+}
+
+/// No allocator can count what this test binary allocates while a thread is
+/// suspended: victory-gpu, a dependency, installs the process's
+/// `#[global_allocator]` (its heap, or copystat's counting allocator with
+/// `diagnostics`), and a second one would not link. So the double stands in
+/// for the thread and records every call, in order: between SuspendThread
+/// and ResumeThread there is nothing but GetThreadContext and
+/// ReadProcessMemory into the stack buffer made before, and the clock is
+/// read only immediately before SuspendThread and after ResumeThread.
+#[test]
+fn while_a_thread_is_suspended_only_its_context_and_stack_are_read() {
+    for fail in EVERY_FAILURE {
+        let mut double = Double::new(fail);
+        let mut stack = [0u64; STACK_WORDS];
+        suspend_and_read(&mut double, &mut stack);
+        let calls = double.calls();
+        let Some(from) = calls.iter().position(|&c| c == Call::Suspend) else { panic!("{fail:?}: {calls:?}") };
+        assert_eq!(calls[..from], [Call::Clock], "{fail:?}: the clock immediately before SuspendThread");
+        let Some(to) = calls.iter().position(|&c| c == Call::Resume) else {
+            assert_eq!(fail, Fail::Suspend, "{calls:?}");
+            assert_eq!(calls.len(), from + 1, "{fail:?}: nothing after a failed SuspendThread");
+            continue;
+        };
+        for call in &calls[from + 1..to] {
+            assert!(matches!(call, Call::Context | Call::Read(_)), "{fail:?}: {call:?} while suspended in {calls:?}");
+        }
+        assert!(
+            calls[from + 1..to].iter().all(|c| !matches!(c, Call::Read(n) if *n > size_of_val(&stack))),
+            "{fail:?}: reads stay in the buffer"
+        );
+        assert_eq!(calls[to + 1..], [Call::Clock], "{fail:?}: the clock immediately after ResumeThread");
+    }
+}
+
+/// A region that returns early while the thread is suspended, as `?` does.
+fn give_up_early<S: Suspendable>(calls: &mut S) -> Option<u64> {
+    let mut held = Suspended::begin(calls)?;
+    let (rip, _) = held.calls().context()?;
+    Some(rip)
+}
+
+#[test]
+fn the_guard_resumes_once_when_ended_dropped_returned_from_or_unwound() {
+    use Call::*;
+    // Ended, then dropped: one ResumeThread.
+    let mut double = Double::new(Fail::Nothing);
+    let held = Suspended::begin(&mut double).expect("suspended");
+    assert!(held.end());
+    assert_eq!(double.calls(), [Suspend, Resume]);
+    // Dropped without being ended.
+    let mut double = Double::new(Fail::Nothing);
+    drop(Suspended::begin(&mut double).expect("suspended"));
+    assert_eq!(double.calls(), [Suspend, Resume]);
+    // An early return while suspended.
+    let mut double = Double::new(Fail::Context);
+    assert_eq!(give_up_early(&mut double), None);
+    assert_eq!(double.calls(), [Suspend, Context, Resume]);
+    let mut double = Double::new(Fail::Nothing);
+    assert_eq!(give_up_early(&mut double), Some(RIP));
+    assert_eq!(double.calls(), [Suspend, Context, Resume]);
+    // A failed SuspendThread: nothing to resume.
+    let mut double = Double::new(Fail::Suspend);
+    assert!(Suspended::begin(&mut double).is_none());
+    assert_eq!(double.calls(), [Suspend]);
+    // A panic while suspended: resumed as it unwinds.
+    let mut double = Double::new(Fail::PanicInContext);
+    let mut stack = [0u64; STACK_WORDS];
+    let caught =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| suspend_and_read(&mut double, &mut stack)));
+    assert!(caught.is_err());
+    assert_eq!(double.calls(), [Clock, Suspend, Context, Resume]);
+}
+
+#[test]
+fn a_failed_resume_is_warned_of_once_for_each_difference_at_most_once_a_minute() {
+    const S: u64 = 1_000_000;
+    let ok = Suspension { suspended: true, resumed: true, ..Suspension::default() };
+    let not_resumed = Suspension { suspended: true, resumed: false, ..Suspension::default() };
+    let not_suspended = Suspension::default();
+    let mut balance = Balance::default();
+    balance.note(&ok);
+    balance.note(&not_suspended);
+    assert_eq!(balance.warning(10 * S), None, "in balance");
+    balance.note(&not_resumed);
+    assert_eq!(
+        balance.warning(11 * S).as_deref(),
+        Some(
+            "the stall watchdog suspended threads 2 times and resumed them 1 times: a ResumeThread failed, and a \
+             thread may still be suspended (VICTORY_STALL_IP=0: none suspended)"
+        )
+    );
+    assert_eq!(balance.warning(12 * S), None, "once for this difference");
+    balance.note(&ok);
+    assert_eq!(balance.warning(13 * S), None, "the same difference");
+    balance.note(&not_resumed);
+    assert_eq!(balance.warning(70 * S), None, "a new difference, within the minute");
+    let later = balance.warning(71 * S + 1).expect("a minute after the last");
+    assert!(later.contains("suspended threads 4 times and resumed them 2 times"), "{later}");
+    assert_eq!((balance.suspended, balance.resumed), (4, 2), "the counting goes on");
+    // Words the log reader takes for other lines are not among these.
+    for word in ["stall:", "threads started:", "hard fault", "VICTORY_CORE_PLAN", "core plan", "the frame meter took"] {
+        assert!(!later.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn the_line_a_second_says_how_long_threads_were_suspended() {
+    let suspensions = Suspensions {
+        count: 40,
+        total_ns: 2_345_678,
+        longest_ns: 151_999,
+        failed_suspend: 1,
+        failed_context: 0,
+        failed_stack: 2,
+        failed_resume: 0,
+    };
+    let on = second_line(&Second { ip: true, suspensions, watchdog_us: 3200, ..Second::default() });
+    assert!(
+        on.ends_with(
+            "0 not reported; threads suspended 40 times, 2.3 ms in all (longest 151 us, average 58 us), failed at \
+             SuspendThread 1, GetThreadContext 0, ReadProcessMemory 2, ResumeThread 0; the watchdog 3.2 ms"
+        ),
+        "{on}"
+    );
+    // Sampling on and nothing suspended: zeros, no failures.
+    let zeros = second_line(&Second { ip: true, ..Second::default() });
+    assert!(
+        zeros.ends_with(
+            "0 not reported; threads suspended 0 times, 0.0 ms in all (longest 0 us, average 0 us); the watchdog 0.0 ms"
+        ),
+        "{zeros}"
+    );
+    // Off: no thread is ever suspended.
+    let off = second_line(&Second { ip: false, suspensions, ..Second::default() });
+    assert!(off.ends_with("0 not reported; no thread suspended (VICTORY_STALL_IP=0); the watchdog 0.0 ms"), "{off}");
+    assert!(!off.contains("threads suspended"));
+    // A watchdog held up, snapshots lost: as before, after the suspensions.
+    let held = second_line(&Second { ip: true, lost: 2, held_up_us: 350_400, ..Second::default() });
+    assert!(held.ends_with("(longest 0 us, average 0 us); the watchdog 0.0 ms (2 snapshots lost); the watchdog held up 350 ms"));
+    for line in [&on, &zeros, &off, &held] {
+        assert!(line.starts_with("this second: 0 hard faults, 0 page faults; "), "{line}");
+        for word in ["stall:", "threads started:", "VICTORY_CORE_PLAN", "core plan", "memory inventory", "the frame meter took"] {
+            assert!(!line.contains(word), "{word}");
+        }
+    }
+}
+
+#[test]
+fn a_reports_first_line_says_how_long_threads_were_suspended_in_the_stall() {
+    let mut stall = synthetic();
+    stall.suspensions.failed_context = 3;
+    stall.suspensions.failed_resume = 1;
+    let s = switches_of(&[]);
+    let groups = groups();
+    let naming = Naming { thread: &naming_thread, place: &naming_place, groups: &groups };
+    let lines = report_lines(&stall, 3_134_400, 0, &s, &naming);
+    assert!(
+        lines[0].ends_with(
+            "(VICTORY_STALL_REPORTS=20 a minute under 1 s); threads suspended 100 times, 3.4 ms in all (longest 120 us, \
+             average 34 us), failed at SuspendThread 0, GetThreadContext 3, ReadProcessMemory 0, ResumeThread 1"
+        ),
+        "{}",
+        lines[0]
+    );
+    // Lost samples come after it, as before.
+    stall.lost = 2;
+    let lines = report_lines(&stall, 3_134_400, 0, &s, &naming);
+    assert!(lines[0].ends_with("ResumeThread 1; 2 samples lost (the snapshot buffer was too small)"), "{}", lines[0]);
+    // Off: no thread was suspended, and the line says no code places instead.
+    let off = Switches { ip: false, ..s };
+    let lines = report_lines(&stall, 3_134_400, 0, &off, &naming);
+    assert!(!lines[0].contains("suspended"), "{}", lines[0]);
+    assert!(lines[0].ends_with("; no code places (VICTORY_STALL_IP=0)"), "{}", lines[0]);
+    // A stall starts with none.
+    let mut fresh = Box::new(Stall::EMPTY);
+    fresh.suspensions.count = 9;
+    fresh.begin(1, 2, HostContext::default());
+    assert_eq!(fresh.suspensions, Suspensions::default());
+}
+
+/// The real thread calls, on a thread of this process that spins: each
+/// suspension is timed, the thread is resumed every time and runs on.
+#[test]
+fn a_real_suspension_is_timed_and_the_thread_runs_on() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let spins = Arc::new(AtomicU64::new(0));
+    let (told, tid) = channel();
+    let helper = {
+        let (stop, spins) = (stop.clone(), spins.clone());
+        std::thread::spawn(move || {
+            told.send(this_thread()).unwrap();
+            while !stop.load(Relaxed) {
+                spins.fetch_add(1, Relaxed);
+                std::hint::spin_loop();
+            }
+        })
+    };
+    let tid = tid.recv().unwrap();
+    let mut seen = Suspensions::default();
+    let mut balance = Balance::default();
+    let mut stack = [0u64; STACK_WORDS];
+    for _ in 0..20 {
+        let one = read_thread(tid, 0, &mut stack).expect("the thread is tried");
+        seen.note(&one);
+        balance.note(&one);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(seen.count >= 1, "{seen:?}");
+    assert!(seen.total_ns > 0, "{seen:?}");
+    assert!(seen.longest_ns >= seen.average_ns() && seen.longest_ns <= seen.total_ns, "{seen:?}");
+    assert!(seen.longest_ns < 1_000_000_000, "suspended for a moment, not a second: {seen:?}");
+    assert_eq!((seen.failed_context, seen.failed_resume), (0, 0), "{seen:?}");
+    assert_eq!(balance.suspended, u64::from(seen.count));
+    assert_eq!(balance.resumed, balance.suspended, "every suspension resumed");
+    assert_eq!(balance.warning(victory_gpu::now_us()), None);
+    let clause = suspensions_clause(&seen);
+    assert!(clause.starts_with(&format!("threads suspended {} times, ", seen.count)), "{clause}");
+    // Resumed: it counts on.
+    let before = spins.load(Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while spins.load(Relaxed) < before + 1000 {
+        assert!(Instant::now() < deadline, "the thread runs on after it was suspended");
+        std::thread::yield_now();
+    }
+    stop.store(true, Relaxed);
+    helper.join().unwrap();
+}
+
+/// The watchdog's window carries the second's suspensions to the line a
+/// second, with the switch, and starts again.
+#[test]
+fn the_line_a_second_takes_the_windows_suspensions() {
+    let s = switches_of(&[]);
+    let mut watch = Watch::new(s);
+    let one = Suspension { suspended: true, rip: Some(1), bytes: 512, resumed: true, took_ns: 42_000, ..Suspension::default() };
+    watch.window.suspensions.note(&one);
+    watch.window.suspensions.note(&Suspension::default());
+    let second = watch.take_second(victory_gpu::now_us());
+    assert!(second.ip);
+    assert_eq!(
+        second.suspensions,
+        Suspensions { count: 1, total_ns: 42_000, longest_ns: 42_000, failed_suspend: 1, ..Suspensions::NONE }
+    );
+    let line = second_line(&second);
+    assert!(
+        line.contains(
+            "; threads suspended 1 times, 0.0 ms in all (longest 42 us, average 42 us), failed at SuspendThread 1, \
+             GetThreadContext 0, ReadProcessMemory 0, ResumeThread 0; the watchdog "
+        ),
+        "{line}"
+    );
+    assert_eq!(watch.window.suspensions, Suspensions::default(), "the next second starts again");
+    let off = switches_of(&[("VICTORY_STALL_IP", "0")]);
+    let mut watch = Watch::new(off);
+    let second = watch.take_second(victory_gpu::now_us());
+    assert!(second_line(&second).contains("; no thread suspended (VICTORY_STALL_IP=0); the watchdog "));
 }
