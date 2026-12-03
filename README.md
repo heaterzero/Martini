@@ -87,6 +87,40 @@ copy's folder or .exe>` (see *Run*).
 
 ## Where it stands
 
+### Foxhound Unified — project-owner testing
+
+These are the project owner's historical measurements, separate from the inherited upstream benchmarks below.
+
+**Test PC:** AMD Ryzen 7 8700F (8 cores, 16 threads), NVIDIA GeForce RTX 5060 Ti 16 GB, 32 GB DDR5 RAM (31.7 GiB reported), Windows (OS version 10.0.26300).
+
+**December 2, 2026 — v0.10.6.1:** one approximately 53-minute session using the Foxhound preset, Series S profile, DLSS Performance, frame generation off, a configured 12 GiB VRAM budget and a 24 GiB soft private-memory target. Shader and pipeline preparation completed before the session.
+
+| Metric | Result |
+|---|---:|
+| Median of one-second frame-time medians | 46.5 ms (~21.5 FPS equivalent) |
+| Median of five-second frame-time reporting windows | 53.5 ms (~18.7 FPS equivalent, including hitches) |
+| Submission worker time per frame (p50 / p90) | 42.2 / 58.6 ms |
+| Windows containing frames of at least 500 ms / 1 s / 2 s | 230 / 122 / 37 |
+| Windows containing frames of at least 500 ms after minute 25 | 216 of 230 |
+| Longest loading stall | 6.7 s |
+| Process private bytes | 26–29 GiB |
+| Working set during late-session decline | ~19 → 13 GiB |
+| MakeResident calls per second (approximate) | 1,709 |
+| Longest reported MakeResident wait | 514.6 ms |
+| Actual GPU execution time per frame | Not measured |
+
+These are window-level summaries, not individual-frame percentiles or mean FPS across the entire session. Freeze thresholds overlap and count reporting windows, not distinct freezes. Private bytes measure committed private memory rather than physical RAM usage. GPU queue occupancy does not establish actual GPU execution time.
+
+**Earlier owner tests:** v0.9.3 (December 1, 2026) recorded a reported median of 18.9 FPS at roughly 30,600 translated calls per frame with DLSS off. The first 25 minutes of the v0.10.6.1 session recorded a reported 19.2 FPS at roughly 43,700 translated calls per frame with DLSS Performance. The settings and workloads differ, and the earlier sessions were too short to evaluate late-session freezes. No controlled speedup is claimed.
+
+**Current objectives:** stable real 30 FPS at native resolution without frame generation, lower CPU/GPU overhead and memory consumption, and preservation of original graphics and physics. These goals have not yet been demonstrated. The v0.10.6.2.1 diagnostic notes report no game or GPU runtime validation during development of that build. A controlled native-resolution baseline and repeated long-duration A/B tests are still required.
+
+Sources: [ROADMAP.md](ROADMAP.md), [STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md), [ARCHITECTURE-0.10.6.1.md](ARCHITECTURE-0.10.6.1.md), and [DIAGNOSTIC-0.10.6.2.1.md](DIAGNOSTIC-0.10.6.2.1.md). The December 2 session is identified in the roadmap as `foxhound-20261202-161448`. Raw logs and personal paths are excluded.
+
+### Inherited upstream Foxhound benchmarks
+
+The historical measurements below describe the upstream developer's hardware and builds, not the owner's RTX 5060 Ti test system. They are retained for context and attribution.
+
 Tested on one PC: Windows 11, Ryzen 7 7800X3D, 32 GB RAM, **RTX 4070 SUPER 12 GB**, NVMe SSD; the Xbox Series
 build **the supported build** of the title, Series X profile, 2560x1440 output, DLSS Quality, no Frame Generation. The
 numbers are one scripted run through the launcher from the menu through the first boat ride and 20 minutes of
