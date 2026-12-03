@@ -815,6 +815,8 @@ fn float_compares_with_nan_on_the_device() {
     .collect();
     // RDNA2's sixteen f32 compares by VOPC opcode, as Rust's IEEE compares give them (a NaN
     // compares false; the `n..` forms are the negations, so true with a NaN).
+    // Clippy's rewrites (`a != b`, `partial_cmp`) would change what a NaN gives here.
+    #[allow(clippy::nonminimal_bool, clippy::neg_cmp_op_on_partial_ord, clippy::double_comparisons)]
     let want = |op: u16, a: f32, b: f32| -> bool {
         let nan = a.is_nan() || b.is_nan();
         match op {
