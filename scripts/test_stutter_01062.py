@@ -1,22 +1,37 @@
-"""Models and source wiring for 0.10.6.2 (launcher, version, notes); not execution of the renderer."""
+"""Models and source wiring for 0.10.6.2 and 0.10.6.2.1 (launcher, version, notes); not execution of the renderer."""
 import re, unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 # switch: (default, lowest, highest) as in the contract and STUTTER-0.10.6.2.md; booleans are 0..1.
 SWITCHES={'VICTORY_STALL_WATCH':('1',0,1),'VICTORY_STALL_MS':('100',20,10000),'VICTORY_STALL_REPORT_MS':('250',50,60000),
           'VICTORY_STALL_SAMPLE_MS':('20',5,200),'VICTORY_STALL_IP':('1',0,1),'VICTORY_STALL_REPORTS':('20',1,120),
-          'VICTORY_CORE_PLAN':('0',0,1),'VICTORY_LOG_QUEUE':('16384',0,1048576)}
+          'VICTORY_CORE_PLAN':('0',0,1),'VICTORY_LOG_QUEUE':('16384',0,1048576),
+          # 0.10.6.2.1 (DIAGNOSTIC-0.10.6.2.1.md): how long a warning waits for room in a full log queue.
+          'VICTORY_LOG_WARN_WAIT_MS':('10',0,250)}
 BOOLEAN={'VICTORY_STALL_WATCH','VICTORY_STALL_IP','VICTORY_CORE_PLAN'}
+# Switches 0.10.6.2.1 added: in DIAGNOSTIC-0.10.6.2.1.md's table, not in STUTTER-0.10.6.2.md's.
+NEW_IN_2_1={'VICTORY_LOG_WARN_WAIT_MS'}
 # Where each switch is read (once, at its doc comment).
 READ_IN={'crates/victory-hle/src/stall.rs':[k for k in SWITCHES if k.startswith('VICTORY_STALL_')],
          'crates/victory-gpu/src/cores.rs':['VICTORY_CORE_PLAN'],
-         'crates/victory-core/src/logging.rs':['VICTORY_LOG_QUEUE']}
+         'crates/victory-core/src/logging.rs':['VICTORY_LOG_QUEUE','VICTORY_LOG_WARN_WAIT_MS']}
 
 def plan(physical):
     return max(4,min(16,physical)), max(2,min(8,physical//2))
 
 def section(text,start,end):
     return text.split(start,1)[1].split(end,1)[0]
+
+def rows_of(notes):
+    """The switch table's rows of a note: switch -> (default, range)."""
+    return {m[0]:(m[1],m[2]) for m in re.findall(r'^\| `(VICTORY_\w+)` \| `(\d+)` \| ([^|]+?) \|',notes,re.M)}
+
+def fill(fmt,letters):
+    """A Rust format string with each of its fields replaced, in order, by the letters given."""
+    it=iter(letters)
+    out=re.sub(r'\{[^}]*\}',lambda m:next(it),fmt)
+    assert next(it,None) is None, fmt
+    return out
 
 def code_of(path):
     """A Rust source without its comment lines, string continuations joined."""
@@ -112,7 +127,7 @@ class Stutter(unittest.TestCase):
         integers=section(l,'static readonly HashSet<string> IntegerKeys','static bool ValidValue')
         stamp=section(l,'public static readonly string[] NotOfShaders = {','};')
         tests=(ROOT/'tests/FurtherSwitchTests.cs').read_text()
-        ranges={k:(int(lo or 0),int(hi)) for k,lo,hi in re.findall(r'if \(key == "(VICTORY_STALL_\w+|VICTORY_LOG_QUEUE)"\) return (?:n >= (\d+) && )?n <= (\d+);',l)}
+        ranges={k:(int(lo or 0),int(hi)) for k,lo,hi in re.findall(r'if \(key == "(VICTORY_STALL_\w+|VICTORY_LOG_QUEUE|VICTORY_LOG_WARN_WAIT_MS)"\) return (?:n >= (\d+) && )?n <= (\d+);',l)}
         for k,(default,lo,hi) in SWITCHES.items():
             self.assertIn('"'+k+'"',stamp)
             self.assertIn(k,tests)
@@ -149,9 +164,10 @@ class Stutter(unittest.TestCase):
             s,w=plan(p); self.assertTrue(4<=s<=16 and 2<=w<=8 and w<=s)
     def test_notes(self):
         n=(ROOT/'STUTTER-0.10.6.2.md').read_text(encoding='utf-8')
-        rows={m[0]:(m[1],m[2]) for m in re.findall(r'^\| `(VICTORY_\w+)` \| `(\d+)` \| ([^|]+?) \|',n,re.M)}
-        self.assertEqual(set(rows),set(SWITCHES))
+        rows=rows_of(n)
+        self.assertEqual(set(rows),set(SWITCHES)-NEW_IN_2_1)
         for k,(default,lo,hi) in SWITCHES.items():
+            if k in NEW_IN_2_1: continue
             self.assertEqual(rows[k][0],default)
             self.assertEqual(rows[k][1],'`0`/`1`' if k in BOOLEAN else f'{lo}-{hi}')
         for phrase in ('by elimination','launcher-0.10.6.2.ini','Recovery preset','Further switches','scripts/stall_report.py',
@@ -228,11 +244,92 @@ class Stutter(unittest.TestCase):
         self.assertIn('## Recommended A/B order',n)
         self.assertIn('Delete the line `VICTORY_PRIVATE_TARGET_MB=24576`',n)
 
+    def test_diagnostic_notes(self):
+        """DIAGNOSTIC-0.10.6.2.1.md: the switch row, the A/B recipes, the version facts and the limitations."""
+        n=(ROOT/'DIAGNOSTIC-0.10.6.2.1.md').read_text(encoding='utf-8')
+        self.assertEqual([x for x in n.splitlines() if x.startswith('# ')],['# Foxhound Unified 0.10.6.2.1 \u2014 diagnostic refinement candidate'])
+        rows=rows_of(n)
+        self.assertEqual(set(rows),NEW_IN_2_1)
+        for k in NEW_IN_2_1:
+            default,lo,hi=SWITCHES[k]
+            self.assertEqual(rows[k],(default,f'{lo}-{hi}'))
+        for heading in ('## CHANGELOG (since 0.10.6.2)','## New log wording','## Switches','## A/B against 0.10.6.2',
+                        '## A/B against 0.10.6.1','## Version facts','## What is not changed','## LIMITATIONS'):
+            self.assertIn('\n'+heading+'\n',n)
+        def block(start,end):
+            return section(section(n,start,end),'```\n','```').split()
+        self.assertEqual(block('## A/B against 0.10.6.2\n','## A/B against 0.10.6.1'),
+                         ['VICTORY_WC_NO_BACK=1','VICTORY_TEXTURE_NO_WAIT=1','VICTORY_LOG_WARN_WAIT_MS=250'])
+        self.assertEqual(block('## A/B against 0.10.6.1\n','## Version facts'),['VICTORY_LOG_QUEUE=0','VICTORY_STALL_WATCH=0'])
+        for phrase in ('launcher-0.10.6.2.1.ini','launcher-0.10.6.2.ini','one after another','Product version 0.10.6.2.1',
+                       'file version 0.10.6.21','numeric product fields read 0.10.6.2','0.10.6.30 or 0.10.7.x',
+                       'unified-0.10.6.2.1-diagnostic','No allocation-counting test','No `ResumeThread` retry',
+                       'Panics while a thread is suspended','The game was not run','Timing tests have wide bounds',
+                       '`scripts/play-foxhound.ps1`','`Play-VIctory.cmd`','VICTORY_WC_NO_BACK_MIN_KB=1024'):
+            self.assertIn(phrase,n)
+        # Every file the changelog names exists.
+        changelog=section(n,'## CHANGELOG (since 0.10.6.2)','## New log wording')
+        for name in set(re.findall(r'`((?:crates|apps|launcher|scripts|tests)/[\w./-]+|[\w.-]+\.(?:md|cmd|ps1))`',changelog)):
+            self.assertTrue((ROOT/name).exists(),name)
+        for name in ('crates/victory-core/src/logging.rs','crates/victory-hle/src/stall.rs','launcher/Launcher.cs',
+                     'scripts/stall_report.py','scripts/play-foxhound.ps1','Play-VIctory.cmd','ROADMAP.md',
+                     'STUTTER-0.10.6.2.md','README.md','crates/victory-loader/src/log_writer_tests.rs'):
+            self.assertIn('`'+name+'`',changelog)
+    def test_diagnostic_notes_quote_the_code(self):
+        """The new log lines as DIAGNOSTIC-0.10.6.2.1.md quotes them are the code's format strings, fields lettered."""
+        n=(ROOT/'DIAGNOSTIC-0.10.6.2.1.md').read_text(encoding='utf-8')
+        logging=code_of('crates/victory-core/src/logging.rs')
+        drops=re.search(r'WARN victory_core::logging: (log: [^"]*?)\\n"',logging)[1]
+        self.assertIn('"'+fill(drops,'NCXYZ')+'"',n)
+        stall=code_of('crates/victory-hle/src/stall.rs')
+        clause=re.search(r'"(threads suspended [^"]*)"',stall)[1]
+        self.assertIn('"'+fill(clause,'NTLA')+'"',n)
+        failed=re.search(r'"(, failed at SuspendThread [^"]*)"',stall)[1]
+        self.assertIn('"'+fill(failed,'abcd')+'"',n)
+        warning=re.search(r'"(the stall watchdog suspended threads [^"]*)"',stall)[1]
+        self.assertIn('"'+fill(warning,'SR')+'"',n)
+        off=re.search(r'"; (no thread suspended [^"]*)"',stall)[1]
+        self.assertIn('"'+off+'"',n)
+        dropped=re.search(r'"; log \{\} lines, \{:\.1\} KiB, (\{\} dropped)"',stall)[1]
+        split=re.search(r'"( \(\{\} info or lower, [^"]*)"',stall)[1]
+        self.assertIn('"'+fill(dropped+split,'NXYZ')+'"',n)
+        # The example line is the one the watchdog's unit test expects.
+        example='9 dropped (6 info or lower, 2 warnings, 1 errors), longest write 250.0 ms, queue peak 16384; the frame meter'
+        self.assertIn(example,n)
+        self.assertIn(example,code_of('crates/victory-hle/src/stall/tests.rs'))
+        self.assertIn('"foxhound renderer 0.10.6.2.1"',n)
+        self.assertIn('println!("foxhound renderer 0.10.6.2.1");',(ROOT/'apps/victory/src/run.rs').read_text())
+        self.assertIn('"# launcher 0.10.6.2.1; card: ..."',n)
+        self.assertIn('"Combined recovery preview launcher 0.10.6.2.1 entered Main"',n)
+        self.assertIn('launcher 0.10.6.2.1 entered Main',(ROOT/'launcher/Launcher.cs').read_text())
+    def test_the_0_10_6_2_notes_say_0_10_6_2_1_turns_the_shortcuts_off(self):
+        n=(ROOT/'STUTTER-0.10.6.2.md').read_text(encoding='utf-8')
+        before=section(n,'### Before you run: the Further switches decide the shortcuts','## What the 0.10.6.1 log showed')
+        note=before.strip().split('\n\n',1)[0]
+        self.assertTrue(note.startswith('> **0.10.6.2.1:**'),note)
+        for words in ('`VICTORY_WC_NO_BACK=0`','`VICTORY_TEXTURE_NO_WAIT=0`','kept as history','DIAGNOSTIC-0.10.6.2.1.md'):
+            self.assertIn(words,note)
+        self.assertIn('still turns on three 0.9.x-era shortcuts',before)   # the 0.10.6.2 text stays
+        roadmap=(ROOT/'ROADMAP.md').read_text(encoding='utf-8')
+        self.assertIn('### 0.10.6.2.1 \u2014 Diagnostic refinement (implementation done; exit runs pending)',roadmap)
+    def test_start_scripts_turn_the_shortcuts_off_as_the_launcher_does(self):
+        ps=(ROOT/'scripts/play-foxhound.ps1').read_text(encoding='utf-8-sig')
+        settings=section(ps,'$settings = @{','\n}')
+        values=dict(re.findall(r"(VICTORY_\w+) = '([^']*)'",settings))
+        self.assertEqual((values['VICTORY_WC_NO_BACK'],values['VICTORY_TEXTURE_NO_WAIT'],values['VICTORY_WC_NO_BACK_MIN_KB']),('0','0','1024'))
+        # -More is applied after the defaults: a manual 1 still wins.
+        self.assertLess(ps.index('$settings = @{'),ps.index('foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }'))
+        cmd=(ROOT/'Play-VIctory.cmd').read_text()
+        for k,v in (('VICTORY_TEXTURE_NO_WAIT','0'),('VICTORY_WC_NO_BACK','0'),('VICTORY_WC_NO_BACK_MIN_KB','1024')):
+            self.assertIn(f'if not defined {k} set "{k}={v}"',cmd)
+        self.assertNotIn('NO_WAIT=1"',cmd); self.assertNotIn('NO_BACK=1"',cmd)
     def test_readme_and_scripts(self):
         r=(ROOT/'README.md').read_text(encoding='utf-8')
-        for k in ('VICTORY_STALL_WATCH','VICTORY_CORE_PLAN','VICTORY_LOG_QUEUE'):
+        for k in ('VICTORY_STALL_WATCH','VICTORY_CORE_PLAN','VICTORY_LOG_QUEUE','VICTORY_LOG_WARN_WAIT_MS'):
             self.assertIn('| `'+k+'`',r)
         self.assertIn('[STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md)',r)
+        self.assertIn('[DIAGNOSTIC-0.10.6.2.1.md](DIAGNOSTIC-0.10.6.2.1.md)',r)
+        self.assertIn('- [ROADMAP.md](ROADMAP.md): the official Foxhound Unified development roadmap.',r)
         s=(ROOT/'scripts/stall_report.py').read_text()
         self.assertIn("ANSI = re.compile(r'\\x1b\\[[0-?]*[ -/]*[@-~]')",s)
         self.assertTrue((ROOT/'scripts/test_stall_report.py').exists())

@@ -10,6 +10,8 @@ The launcher writes a separate `launcher-0.10.6.2.ini`. On its first start it co
 
 ### Before you run: the Further switches decide the shortcuts
 
+> **0.10.6.2.1:** from 0.10.6.2.1 on, `Base` writes `VICTORY_WC_NO_BACK=0` and `VICTORY_TEXTURE_NO_WAIT=0`, so both shortcuts are off by default in every preset (a Further switch of 1 still wins outside Recovery). The text below describes 0.10.6.2 and is kept as history; see `DIAGNOSTIC-0.10.6.2.1.md`.
+
 The launcher's built-in switch list (`Base` in `launcher/Launcher.cs`), applied to every preset, still turns on three 0.9.x-era shortcuts: `VICTORY_WC_NO_BACK=1` (with `VICTORY_WC_NO_BACK_MIN_KB=1024`), `VICTORY_TEXTURE_NO_WAIT=1` and `VICTORY_HELPER_PRIORITY=1`. Only the Recovery preset forces them back to 0 (after the Further switches). Every 0.10.x run in the surviving logs had them at 0 only because the Further switches said so. A fresh `launcher-0.10.6.2.ini` set to the Foxhound preset **with empty Further switches therefore runs with the shortcuts on**, which is not the configuration the 0.10.6.1 log measured. Nor is it a safe one: with `VICTORY_WC_NO_BACK=1` the CPU can read stale results of shader writes into large copies (with no size floor, cutscenes went near black: `shadow.rs`, `wc_no_back_min`), and the only surviving log with it on (0.10.7, 36 s) ends with the title's own crash handler writing a minidump. That crash's cause was not established.
 
 For every run you compare with 0.10.6.1:

@@ -41,12 +41,15 @@ $settings = @{
     VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
     VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
-    # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
-    VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+    # Shader writes into big write-combined copies are copied back, as in the launcher since 0.10.6.2.1 (0.10.6.2
+    # and older: '1', left on the card, -5 ms a frame, but the CPU could read stale results). For 0.10.6.2's setup:
+    # -More @{VICTORY_WC_NO_BACK='1'; VICTORY_TEXTURE_NO_WAIT='1'} (the 1 MiB floor below then applies)
+    VICTORY_WC_NO_BACK = '0'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
     # The title's page-mapping copies kept without Windows views (no cutscene freezes at scene cuts)
     VICTORY_SOFT_VIEWS = 'copies'
-    # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp)
-    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+    # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp); ordinary
+    # refreshes wait for title memory to hold still (VICTORY_TEXTURE_NO_WAIT=0, as in the launcher since 0.10.6.2.1)
+    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '0'; VICTORY_TEXTURE_CATCHUP = '0'
     VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
     VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
     VICTORY_QUEUE_HOST_TEXTURES = '0'

@@ -493,7 +493,7 @@ Every `VICTORY_...` switch is described in a comment where the code reads it. Th
 | `VICTORY_FRAMEGEN` | off (`-FrameGen`) | DLSS Frame Generation, with the picture before the HUD tagged |
 | `VICTORY_NATIVE_1440P` | on | Series X renders and outputs 2560x1440 (image patched) |
 | `VICTORY_SOFT_VIEWS` | `copies` | the title's tiled-heap page mappings kept without Windows views: no freezes at scene cuts |
-| `VICTORY_WC_NO_BACK`, `_MIN_KB` | `0`, `1024` (0.10.6.2 and older: `1`, `1024`) | `1`: shader writes into write-combined copies of at least `_MIN_KB` KiB are not copied back. Off in every preset since 0.10.6.2.1, as is `VICTORY_TEXTURE_NO_WAIT`; give `VICTORY_WC_NO_BACK=1` and `VICTORY_TEXTURE_NO_WAIT=1` as Further switches to run as 0.10.6.2 did (Recovery keeps both off) |
+| `VICTORY_WC_NO_BACK`, `_MIN_KB` | `0`, `1024` (0.10.6.2 and older: `1`, `1024`) | `1`: shader writes into write-combined copies of at least `_MIN_KB` KiB are not copied back. Off in every preset since 0.10.6.2.1, as is `VICTORY_TEXTURE_NO_WAIT`; give `VICTORY_WC_NO_BACK=1` and `VICTORY_TEXTURE_NO_WAIT=1` as Further switches (or with `-More` to `scripts/play-foxhound.ps1`, which sets both to `0` as well) to run as 0.10.6.2 did (Recovery keeps both off) |
 | `VICTORY_AMBIENT`, `VICTORY_AMBIENT_SPECULAR` | `0.8`, `1` | estimates of indirect light and of reflections (no ray tracing) |
 | `VICTORY_EARLY_DEPTH` | on | pixel programs keep the console's early depth test |
 | `VICTORY_LOOPS_WAVE` | `1` (in the code) | compute programs that depend on the GPU's waves keep each wave together through their loops (`2`: every compute program, `0`: off); fixes water tiles dropped on NVIDIA |
@@ -542,12 +542,15 @@ Every `VICTORY_...` switch is described in a comment where the code reads it. Th
 | `VICTORY_STALL_WATCH`, `VICTORY_STALL_MS`, `VICTORY_STALL_REPORT_MS` | on, `100`, `250` (in the code) | a thread of its own notices when the title has not presented for 100 ms and, for stalls of 250 ms or more, writes a short report beginning `stall:` of what the title's threads were doing; once a second it logs hard faults, CPU time by kind of thread and DirectStorage numbers ([STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md); `VICTORY_STALL_WATCH=0`: no such thread) |
 | `VICTORY_CORE_PLAN` | off | `1`: the DirectStorage and pipeline worker counts follow the PC's physical cores (on an 8-core, 16-thread PC with 32 GB or less: 8 and 4 instead of 16 and 8); an explicit `VICTORY_DSTORAGE_WORKERS` or `VICTORY_PIPELINE_WORKERS` still wins |
 | `VICTORY_LOG_QUEUE` | `16384` (in the code) | log lines that may wait for the thread that writes the log; when it is full, information lines are dropped and counted instead of holding up the game (`0`: written at once, as before) |
+| `VICTORY_LOG_WARN_WAIT_MS` | `10` (in the code) | how long a warning waits for room in a full log queue before it is dropped and counted (`250`: as 0.10.6.2; `0`: dropped at once, as information lines are); errors keep 250 ms ([DIAGNOSTIC-0.10.6.2.1.md](DIAGNOSTIC-0.10.6.2.1.md)) |
 
 ## How it works, and the findings
 
 - [docs/architecture.md](docs/architecture.md): the layer's parts.
 - [docs/findings.md](docs/findings.md): measurements behind the choices.
+- [ROADMAP.md](ROADMAP.md): the official Foxhound Unified development roadmap.
 - [STUTTER-0.10.6.2.md](STUTTER-0.10.6.2.md): reading a freeze: the stall watchdog's reports, its switches, and `scripts/stall_report.py`.
+- [DIAGNOSTIC-0.10.6.2.1.md](DIAGNOSTIC-0.10.6.2.1.md): what 0.10.6.2.1 changed, its new log lines, and A/B runs against 0.10.6.2 and 0.10.6.1.
 - [docs/dlss.md](docs/dlss.md): DLSS and Frame Generation.
 - [docs/fork-ray-tracing.md](docs/fork-ray-tracing.md): the title's ray tracing and the light estimate.
 - [docs/replay.md](docs/replay.md): recording a frame and replaying it.

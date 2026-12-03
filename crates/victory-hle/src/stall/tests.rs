@@ -981,9 +981,10 @@ const RSP: u64 = 0x7ff0_0000_1f40;
 const RIP: u64 = 0x1_4000_1234;
 
 /// A thread that is not one. Every call is recorded in order, into a fixed
-/// array (the double allocates nothing either); its clock moves on by what
-/// each call costs (suspend 2 us, context 20 us, a read 5 us, resume 3 us);
-/// the step asked for fails.
+/// array: its calls allocate nothing either (only [`Double::calls`], which
+/// the tests use after the suspension, makes a `Vec`). Its clock moves on by
+/// what each call costs (suspend 2 us, context 20 us, a read 5 us, resume
+/// 3 us); the step asked for fails.
 struct Double {
     fail: Fail,
     calls: [Option<Call>; 12],
@@ -1002,17 +1003,13 @@ impl Double {
         self.now_ns += cost_ns;
     }
 
+    /// The calls made so far, in order (for the tests, after the suspension).
     fn calls(&self) -> Vec<Call> {
         self.calls[..self.made].iter().flatten().copied().collect()
     }
 }
 
-impl Suspendable for Double {
-    fn suspend(&mut self) -> bool {
-        self.record(Call::Suspend, 2_000);
-        self.fail != Fail::Suspend
-    }
-
+impl Region for Double {
     fn context(&mut self) -> Option<(u64, u64)> {
         self.record(Call::Context, 20_000);
         assert!(self.fail != Fail::PanicInContext, "a fault while the thread is suspended");
@@ -1021,7 +1018,8 @@ impl Suspendable for Double {
 
     fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize) {
         assert_eq!(at, RSP);
-        let first = !self.calls().iter().any(|c| matches!(c, Call::Read(_)));
+        // Looked up in the fixed array: no `Vec` while the thread is suspended.
+        let first = !self.calls[..self.made].iter().flatten().any(|c| matches!(c, Call::Read(_)));
         self.record(Call::Read(len), 5_000);
         if self.fail == Fail::Stack || (self.fail == Fail::WholeStack && first) {
             return (false, 0);
@@ -1031,6 +1029,13 @@ impl Suspendable for Double {
             *word = 0xab00 + i as u64;
         }
         (true, len)
+    }
+}
+
+impl Suspendable for Double {
+    fn suspend(&mut self) -> bool {
+        self.record(Call::Suspend, 2_000);
+        self.fail != Fail::Suspend
     }
 
     fn resume(&mut self) -> bool {
@@ -1167,9 +1172,10 @@ fn while_a_thread_is_suspended_only_its_context_and_stack_are_read() {
 }
 
 /// A region that returns early while the thread is suspended, as `?` does.
+/// (Through the guard only the thread's context and stack can be reached.)
 fn give_up_early<S: Suspendable>(calls: &mut S) -> Option<u64> {
     let mut held = Suspended::begin(calls)?;
-    let (rip, _) = held.calls().context()?;
+    let (rip, _) = held.context()?;
     Some(rip)
 }
 
@@ -1388,4 +1394,126 @@ fn the_line_a_second_takes_the_windows_suspensions() {
     let mut watch = Watch::new(off);
     let second = watch.take_second(victory_gpu::now_us());
     assert!(second_line(&second).contains("; no thread suspended (VICTORY_STALL_IP=0); the watchdog "));
+}
+
+/// What the watchdog does with each suspension it tried ([`tally`], called
+/// from `observe` after the thread was resumed): the same result goes to the
+/// second's tally, the stall's and the balance; each failure is counted at
+/// its step; only the failed ResumeThread makes the balance warn.
+#[test]
+fn one_suspension_is_tallied_for_the_second_the_stall_and_the_balance() {
+    const S: u64 = 1_000_000;
+    let mut window = Window::default();
+    let mut stall = Box::new(Stall::EMPTY);
+    let mut balance = Balance::default();
+    for (i, fail) in EVERY_FAILURE.into_iter().enumerate() {
+        let mut double = Double::new(fail);
+        let mut stack = [0u64; STACK_WORDS];
+        let one = suspend_and_read(&mut double, &mut stack);
+        let before = window.suspensions;
+        tally(&one, &mut window, &mut stall, &mut balance);
+        let mut alone = before;
+        alone.note(&one);
+        assert_eq!(window.suspensions, alone, "{fail:?}: the second's tally takes this result");
+        assert_eq!(stall.suspensions, window.suspensions, "{fail:?}: the stall's takes the same");
+        let warned = balance.warning(10 * S + i as u64);
+        if fail == Fail::Resume {
+            let warned = warned.expect("a failed ResumeThread is warned of");
+            assert!(warned.contains("suspended threads 5 times and resumed them 4 times"), "{warned}");
+        } else {
+            assert_eq!(warned, None, "{fail:?}: suspends and resumes in balance");
+        }
+    }
+    let all = Suspensions {
+        count: 5,
+        total_ns: 30_000 + 25_000 + 35_000 + 35_000 + 30_000,
+        longest_ns: 35_000,
+        failed_suspend: 1,
+        failed_context: 1,
+        failed_stack: 1,
+        failed_resume: 1,
+    };
+    assert_eq!((window.suspensions, stall.suspensions), (all, all));
+    assert_eq!((balance.suspended, balance.resumed), (5, 4));
+    // What the line a second and the report's first line then say.
+    let clause = "threads suspended 5 times, 0.2 ms in all (longest 35 us, average 31 us), failed at SuspendThread 1, \
+                  GetThreadContext 1, ReadProcessMemory 1, ResumeThread 1";
+    assert_eq!(suspensions_clause(&window.suspensions), clause);
+    assert!(second_line(&Second { ip: true, suspensions: window.suspensions, ..Second::default() }).contains(clause));
+    // A thread not tried (not opened, or not the thread seen) is not tallied:
+    // `read_thread` gives no result for it.
+    let mut fresh = Window::default();
+    let mut fresh_stall = Box::new(Stall::EMPTY);
+    let mut fresh_balance = Balance::default();
+    tally(&Suspension::default(), &mut fresh, &mut fresh_stall, &mut fresh_balance);
+    assert_eq!(fresh.suspensions, Suspensions { failed_suspend: 1, ..Suspensions::NONE });
+    assert_eq!((fresh_balance.suspended, fresh_balance.resumed), (0, 0), "a failed SuspendThread owes no resume");
+    assert_eq!(fresh_balance.warning(S), None);
+}
+
+/// The line a second splits the log lines dropped by severity when any were
+/// (0.10.6.2.1); with none it reads as in 0.10.6.2.
+#[test]
+fn the_line_a_second_splits_the_log_lines_dropped_by_severity() {
+    let second = Second {
+        hard_faults: 1234,
+        page_faults: 56_000,
+        cpu: [9_000_000, 4_200_000, 300_000, 100_000, 100_000, 100_000],
+        ready: 3,
+        ready_title: 1,
+        video: Video::Read([14 << 30, 9 << 30, 16 << 30, 1 << 29]),
+        storage: StorageWindow {
+            completed: 120,
+            bytes: 85 << 20,
+            queue_wait_us: [200, 3100, 5000],
+            latency_us: [1000, 9000, 12_000],
+            lane_full_waits: 2,
+            lane_full_wait_us: 1500,
+        },
+        depth: (3, 2),
+        log: LogStats {
+            lines: 53,
+            bytes: 18 * 1024,
+            dropped: 9,
+            dropped_info: 6,
+            dropped_warn: 2,
+            dropped_error: 1,
+            longest_write_us: 250_000,
+            queue_peak: 16_384,
+        },
+        meter: (1200, 900),
+        stalls: [1, 1, 0],
+        unreported: 1,
+        watchdog_us: 800,
+        ip: true,
+        suspensions: Suspensions { count: 150, total_ns: 4_620_000, longest_ns: 95_000, ..Suspensions::NONE },
+        ..Second::default()
+    };
+    assert_eq!(
+        second_line(&second),
+        "this second: 1234 hard faults, 56000 page faults; CPU ms the title 900, ours 420, driver and system 60; 3 \
+         threads ready but not running (1 of the title); card memory 9.0 of 14.0 GiB, shared 0.5 of 16.0 GiB; \
+         DirectStorage 120 done, 85.0 MiB, queue wait p50/p99/max 0.2/3.1/5.0 ms, latency 1.0/9.0/12.0 ms, 3 waiting, \
+         2 running, 2 waits for room (1.5 ms); log 53 lines, 18.0 KiB, 9 dropped (6 info or lower, 2 warnings, 1 \
+         errors), longest write 250.0 ms, queue peak 16384; the frame meter 1.2 ms (longest 0.9); stalls ended 2: 1 \
+         under 250 ms, 1 under 1 s, 0 of 1 s or more, 1 not reported; threads suspended 150 times, 4.6 ms in all \
+         (longest 95 us, average 30 us); the watchdog 0.8 ms"
+    );
+    // Only warnings dropped: the other two say 0.
+    let warnings = second_line(&Second {
+        log: LogStats { dropped: 4, dropped_warn: 4, ..LogStats::default() },
+        ..Second::default()
+    });
+    assert!(warnings.contains("; log 0 lines, 0.0 KiB, 4 dropped (0 info or lower, 4 warnings, 0 errors), longest write "), "{warnings}");
+    // None dropped: "0 dropped", no split, as 0.10.6.2 wrote it.
+    let none = second_line(&Second::default());
+    assert!(none.contains("; log 0 lines, 0.0 KiB, 0 dropped, longest write 0.0 ms, queue peak 0; the frame meter "), "{none}");
+    assert!(!none.contains("info or lower"));
+    // Words the log reader takes for other lines are not among these.
+    for line in [&warnings, &none] {
+        assert!(!line.starts_with("log:"));
+        for word in ["stall:", "threads started:", "VICTORY_CORE_PLAN", "core plan", "the frame meter took"] {
+            assert!(!line.contains(word), "{word}");
+        }
+    }
 }

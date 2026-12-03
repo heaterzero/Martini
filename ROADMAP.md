@@ -137,9 +137,11 @@ A frame has 33.3 ms. Both sides must fit, with margin.
 
 ## Releases
 
-### 0.10.6.2.1 — Diagnostic refinement (in progress)
+### 0.10.6.2.1 — Diagnostic refinement (implementation done; exit runs pending)
 
 Launcher shortcut defaults off, warning-wait and per-severity log drops, watchdog suspension accounting with guaranteed resume, version 0.10.6.2.1. No rendering change.
+
+**Status:** implementation done: builds and unit tests pass (`DIAGNOSTIC-0.10.6.2.1.md`). The benchmark runs below have not been made yet.
 
 **Exit:** builds and tests pass. Then benchmark runs:
 - A, A again, and A without the soft private target (`STUTTER-0.10.6.2.md`, "Recommended A/B order", step 2), in DLSS mode to match the 0.10.6.1 log;

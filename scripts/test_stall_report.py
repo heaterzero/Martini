@@ -345,6 +345,12 @@ class RealWording(unittest.TestCase):
             self.assertIn(piece, stall)
         # The writer's line about drops: 0.10.6.2's words, then the split; the fixture, with its numbers
         # taken out, reads as the format with its fields taken out.
+        # The line a second's drops by severity, when there were any.
+        self.assertIn(REAL_SECOND_DROPPING, tests)
+        for piece in ('"; log {} lines, {:.1} KiB, {} dropped"', '" ({} info or lower, {} warnings, {} errors)"',
+                      '", longest write {:.1} ms, queue peak {}; the frame meter {:.1} ms (longest {:.1}); stalls ended {}: '
+                      '{} under 250 ms, {} under 1 s, {} of 1 s or more, {} not reported"'):
+            self.assertIn(piece, stall)
         logging = rust_text('crates/victory-core/src/logging.rs')
         format = re.search(r'WARN victory_core::logging: (log: [^"]*?)\\n"', logging)[1]
         self.assertTrue(format.startswith('log: {} lines dropped because the writer could not keep up '
@@ -361,6 +367,13 @@ REAL_SECOND_IP_OFF = REAL_SECOND.replace('threads suspended 150 times, 4.6 ms in
                                          'no thread suspended (VICTORY_STALL_IP=0)')
 REAL_UNRESUMED = ('the stall watchdog suspended threads 2 times and resumed them 1 times: a ResumeThread failed, and a '
                   'thread may still be suspended (VICTORY_STALL_IP=0: none suspended)')
+# The line a second when log lines were dropped that second: the split by severity follows the count.
+REAL_SECOND_DROPPING = REAL_SECOND.replace(
+    'log 53 lines, 18.0 KiB, 0 dropped, longest write 0.3 ms, queue peak 60;',
+    'log 53 lines, 18.0 KiB, 9 dropped (6 info or lower, 2 warnings, 1 errors), longest write 250.0 ms, queue peak 16384;')
+# Short suspensions: each line's time in all rounds to 0.0 ms, its average does not.
+SHORT_SUSPENSIONS = REAL_SECOND.replace('threads suspended 150 times, 4.6 ms in all (longest 95 us, average 30 us)',
+                                        'threads suspended 2 times, 0.0 ms in all (longest 30 us, average 20 us)')
 
 
 class DiagnosticRefinement(unittest.TestCase):
@@ -414,14 +427,65 @@ class DiagnosticRefinement(unittest.TestCase):
         text = '\n'.join(sr.render(log, 500.0, 180.0, 40, True, 'refined.log'))
         self.assertIn('log lines dropped because the writer could not keep up: 12 in 2 lines (6 info or lower, 2 warnings, '
                       '1 errors; 1 lines without the split, as 0.10.6.2 wrote them)', text)
+        # The average weights each line's by its count: (150 * 30 + 85 * 45) / 235 = 35.4 us.
+        self.assertAlmostEqual(totals['average_us'], 8325 / 235)
         self.assertIn('threads the watchdog suspended (lines a second): 235 times in 2 lines, 8.5 ms in all, the longest '
-                      '402 us, on average 36 us; failed at SuspendThread 0, GetThreadContext 1, ReadProcessMemory 2, '
+                      '402 us, on average 35 us; failed at SuspendThread 0, GetThreadContext 1, ReadProcessMemory 2, '
                       'ResumeThread 0', text)
         self.assertIn('lines a second with no thread suspended (VICTORY_STALL_IP=0): 1', text)
         self.assertIn('threads suspended in the reported stalls: 100 times in 1 reports, 3.4 ms in all, the longest 120 us', text)
         self.assertIn('warnings that a thread may still be suspended (a ResumeThread failed): 1', text)
         self.assertIn(REAL_UNRESUMED, text)
         self.assertIn('== stall reports: 1 (5 lines) ==', text)
+
+    def test_short_suspensions_average_their_lines_averages(self):
+        """Lines of "0.0 ms in all": the average and the time in all come from the lines' averages and counts."""
+        log = sr.scan(io.StringIO(''.join(
+            plain(f'10:00:0{i}.500000', 'victory_hle::stall', SHORT_SUSPENSIONS) for i in range(5))))
+        self.assertEqual([s['ms'] for _, s in log.suspended], [0.0] * 5)
+        totals = sr.suspension_totals([s for _, s in log.suspended])
+        self.assertEqual((totals['lines'], totals['count'], totals['longest_us']), (5, 10, 30))
+        self.assertAlmostEqual(totals['average_us'], 20.0)
+        self.assertAlmostEqual(totals['ms'], 0.2)   # 10 suspensions of 20 us, not 0.0
+        text = '\n'.join(sr.suspension_summary(log))
+        self.assertIn('threads the watchdog suspended (lines a second): 10 times in 5 lines, 0.2 ms in all, the longest '
+                      '30 us, on average 20 us', text)
+        # Lines of different counts: each average weighs as much as its count.
+        mixed = [sr.suspensions(SHORT_SUSPENSIONS), sr.suspensions(REAL_SECOND)]
+        totals = sr.suspension_totals(mixed)
+        self.assertAlmostEqual(totals['average_us'], (2 * 20 + 150 * 30) / 152)
+        self.assertAlmostEqual(totals['ms'], 4.6)  # the lines' own sum is the larger here
+        zero = sr.suspension_totals([sr.suspensions(REAL_SECOND.replace(
+            'threads suspended 150 times, 4.6 ms in all (longest 95 us, average 30 us)',
+            'threads suspended 0 times, 0.0 ms in all (longest 0 us, average 0 us)'))])
+        self.assertEqual((zero['count'], zero['ms'], zero['average_us']), (0, 0.0, 0.0))
+
+    def test_drops_by_severity_in_the_line_a_second(self):
+        self.assertEqual(sr.second_drops(REAL_SECOND_DROPPING), (9, (6, 2, 1)))
+        self.assertEqual(sr.second_drops(REAL_SECOND), (0, None))
+        self.assertEqual(sr.second_drops(REAL_SECOND_IN_STALL), (0, None))
+        # 0.10.6.2 wrote only the count.
+        old = REAL_SECOND.replace('0 dropped, longest write', '7 dropped, longest write')
+        self.assertEqual(sr.second_drops(old), (7, None))
+        self.assertIsNone(sr.second_drops('this second: 5 hard faults, 900 page faults'))
+        # The clause changes nothing else the reader takes from the line.
+        self.assertIsNone(sr.DROPPED.match(REAL_SECOND_DROPPING))
+        self.assertIsNone(sr.drop_split(REAL_SECOND_DROPPING))
+        self.assertEqual(sr.suspensions(REAL_SECOND_DROPPING), sr.suspensions(REAL_SECOND))
+        self.assertEqual(sr.hard_faults(REAL_SECOND_DROPPING), 1234)
+        log = sr.scan(io.StringIO(''.join([
+            plain('10:00:01.000000', 'victory_hle::stall', REAL_SECOND),
+            plain('10:00:02.000000', 'victory_hle::stall', REAL_SECOND_DROPPING),
+            plain('10:00:03.000000', 'victory_hle::stall', old),
+        ])))
+        self.assertEqual([(n, s) for _, n, s in log.second_drops], [(9, (6, 2, 1)), (7, None)])
+        self.assertEqual(len(log.marks), 3)
+        self.assertEqual(log.dropped, [])  # not the writer's own line about drops
+        text = '\n'.join(sr.render(log, 500.0, 180.0, 40, False, 'drops.log'))
+        self.assertIn('log lines dropped by the lines a second: 16 in 2 seconds (6 info or lower, 2 warnings, 1 errors; '
+                      '1 seconds without the split, as 0.10.6.2 wrote them)', text)
+        quiet = '\n'.join(sr.render(sr.scan(io.StringIO(self.LOG)), 500.0, 180.0, 40, False, 'quiet.log'))
+        self.assertNotIn('log lines dropped by the lines a second', quiet)
 
     def test_older_logs_say_nothing_of_suspensions(self):
         for fixture in (NEW_LOG.replace('\r\n', '\n'), OLD_LOG):

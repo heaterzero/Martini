@@ -7,10 +7,12 @@ core plan, dropped log lines, the per-window lines and the stall watchdog's line
 frames shown); and every "stall:" report the watchdog wrote.
 
 0.10.6.2.1 adds, and this reads: the split of dropped log lines by severity ("...: X info or lower,
-Y warnings, Z errors"), and how often and how long the watchdog suspended threads to read where they
-were ("threads suspended N times, T ms in all (longest L us, average A us)", in the line a second
-and a report's first line; "no thread suspended (VICTORY_STALL_IP=0)" with the switch off), with any
-warning that a thread may have stayed suspended.
+Y warnings, Z errors" in the writer's line about drops; "N dropped (X info or lower, Y warnings,
+Z errors)" in the line a second when any were), and how often and how long the watchdog suspended
+threads to read where they were ("threads suspended N times, T ms in all (longest L us, average A us)",
+in the line a second and a report's first line; "no thread suspended (VICTORY_STALL_IP=0)" with the
+switch off), with any warning that a thread may have stayed suspended. Totals of suspension time weight
+each line's average by its count: a line's "ms in all" is rounded to 0.1 ms, its average is not.
 
 ANSI colour codes are stripped (0.10.6.1 wrote them into every line). t is seconds since the first
 frame-time window. Windows are one-second summaries, not single frames. The log is only read.
@@ -51,6 +53,10 @@ METER = re.compile(r'the frame meter took ([\d.]+) ms \(longest ([\d.]+)\)')
 DROPPED = re.compile(r'log: (\d+) lines? dropped')  # matched at the start of a message or raw line
 # 0.10.6.2.1: the drops by severity after the queue's size.
 DROP_SPLIT = re.compile(r'\(VICTORY_LOG_QUEUE=\d+\): (\d+) info or lower, (\d+) warnings?, (\d+) errors?')
+# The log writer's clause of the line a second: "N dropped", and since 0.10.6.2.1, when N is not 0, the
+# split by severity after it.
+SECOND_DROPS = re.compile(r'; log \d+ lines, [\d.]+ KiB, (\d+) dropped'
+                          r'(?: \((\d+) info or lower, (\d+) warnings?, (\d+) errors?\))?')
 # 0.10.6.2.1: the watchdog's thread suspensions, in the line a second and a report's first line.
 SUSPENDED = re.compile(r'threads suspended (\d+) times?, ([\d.]+) ms in all \(longest (\d+) us, average (\d+) us\)'
                        r'(?:, failed at SuspendThread (\d+), GetThreadContext (\d+), ReadProcessMemory (\d+), '
@@ -142,6 +148,15 @@ def drop_split(message):
     return (int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
+def second_drops(message):
+    """(dropped, (info or lower, warnings, errors) or None) of the log clause of a line a second; None if
+    the line has no such clause. The split is None when nothing was dropped or the line is 0.10.6.2's."""
+    m = SECOND_DROPS.search(message)
+    if not m:
+        return None
+    return int(m[1]), (tuple(int(m[i]) for i in range(2, 5)) if m[2] is not None else None)
+
+
 def suspensions(message):
     """The watchdog's thread suspensions in a line (0.10.6.2.1): count, ms in all, the longest and the
     average in us, and the failures by step (SuspendThread, GetThreadContext, ReadProcessMemory,
@@ -154,13 +169,17 @@ def suspensions(message):
 
 
 def suspension_totals(found):
-    """The sum of suspension clauses: lines, count, ms, the longest, the average (us) and failures by step."""
+    """The sum of suspension clauses: lines, count, ms, the longest, the average (us) and failures by step.
+    The average weights each line's average by its count (each is exact to 1 us, while a line's "ms in all"
+    is rounded to 0.1 ms: lines of short suspensions say 0.0 ms); the time in all is the larger of the sum
+    of the lines' ms and the sum of average times count."""
     if not found:
         return None
     count = sum(s['count'] for s in found)
-    ms = sum(s['ms'] for s in found)
-    return {'lines': len(found), 'count': count, 'ms': ms, 'longest_us': max(s['longest_us'] for s in found),
-            'average_us': ms * 1000 / count if count else 0.0,
+    weighted_us = sum(s['average_us'] * s['count'] for s in found)
+    return {'lines': len(found), 'count': count, 'ms': max(sum(s['ms'] for s in found), weighted_us / 1000),
+            'longest_us': max(s['longest_us'] for s in found),
+            'average_us': weighted_us / count if count else 0.0,
             'failed': tuple(sum(s['failed'][i] for s in found) for i in range(len(STEPS)))}
 
 
@@ -184,6 +203,7 @@ class Log:
         self.ip_off = 0            # lines a second with no thread suspended (VICTORY_STALL_IP=0)
         self.stall_suspended = []  # (when, suspensions()) from the reports' first lines
         self.unresumed = []        # (when, message): warnings that a thread may still be suspended
+        self.second_drops = []     # (when, dropped, split or None): lines a second that dropped log lines
 
     @property
     def origin(self):
@@ -269,6 +289,9 @@ def scan(lines):
                     log.suspended.append((when, s))
                 elif NOT_SUSPENDED in message:
                     log.ip_off += 1
+                d = second_drops(message)
+                if d and d[0]:
+                    log.second_drops.append((when, d[0], d[1]))
             if UNRESUMED.search(message):
                 log.unresumed.append((when, message))
             pm, mm = PRESENTS.search(message), METER.search(message)
@@ -361,6 +384,22 @@ def buckets(log, threshold_ms, bucket_s):
     for report in reports(log):
         row(report[0][0])['reports'] += 1
     return [(index, rows[index]) for index in sorted(rows)]
+
+
+def second_drop_summary(log):
+    """The log lines dropped as the lines a second count them (each second's own), with their split by
+    severity (0.10.6.2.1); None if no line a second dropped any."""
+    if not log.second_drops:
+        return None
+    total = sum(n for _, n, _ in log.second_drops)
+    known = [s for _, _, s in log.second_drops if s]
+    text = f'log lines dropped by the lines a second: {total} in {len(log.second_drops)} seconds'
+    if known:
+        info, warn, error = (sum(s[i] for s in known) for i in range(3))
+        unsplit = len(log.second_drops) - len(known)
+        text += (f' ({info} info or lower, {warn} warnings, {error} errors'
+                 + (f'; {unsplit} seconds without the split, as 0.10.6.2 wrote them' if unsplit else '') + ')')
+    return text
 
 
 def suspension_summary(log):
@@ -480,6 +519,9 @@ def render(log, threshold_ms=500.0, bucket_s=180.0, limit=40, all_window_lines=F
     say(f'log lines dropped because the writer could not keep up: {total} in {len(log.dropped)} lines{split}')
     for when, _, message in log.dropped[:limit or None]:
         say(f'  {clock_of(when)}  t={log.t(when):.0f}  {message}')
+    text = second_drop_summary(log)
+    if text:
+        say(text)
     for text in suspension_summary(log):
         say(text)
     for when, message in log.unresumed[:limit or None]:

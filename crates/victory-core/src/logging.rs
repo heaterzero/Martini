@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::fmt::writer::MakeWriterExt;
+use tracing_subscriber::fmt::writer::{EitherWriter, MakeWriterExt};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -79,20 +79,11 @@ pub fn init(default_level: &str) {
     let mut made = false;
     let log = LOG.get_or_init(|| {
         made = true;
-        Log::with_waits(queue_lines(), warn_wait(), URGENT_WAIT)
+        log_for(queue_lines(), warn_wait_ms())
     });
     if made && log.capacity > 0 {
         start_writer(log);
     }
-    // Errors and warnings may wait for room, each as long as its own wait;
-    // the rest never waits.
-    let lines = Lines { severity: Severity::Error }
-        .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Error)
-        .or_else(
-            Lines { severity: Severity::Warn }
-                .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Warn)
-                .or_else(Lines { severity: Severity::Info }),
-        );
     let colours = ansi(
         io::stderr().is_terminal(),
         std::env::var_os("NO_COLOR").as_deref(),
@@ -104,9 +95,85 @@ pub fn init(default_level: &str) {
             tracing_subscriber::fmt::layer()
                 .with_target(true)
                 .with_ansi(colours)
-                .with_writer(lines),
+                .with_writer(lines()),
         )
         .try_init();
+}
+
+/// The log [`init`] makes: room for `capacity` lines (`VICTORY_LOG_QUEUE`),
+/// a warning waits up to `warn_wait_ms` for room (`VICTORY_LOG_WARN_WAIT_MS`),
+/// an error up to 250 ms, an info line never (0.10.6.2.1).
+fn log_for(capacity: usize, warn_wait_ms: u64) -> Log {
+    Log::with_waits(capacity, Duration::from_millis(warn_wait_ms), URGENT_WAIT)
+}
+
+/// What [`lines`] makes for an event: the [`Line`] of the severity of its
+/// level, from the first link of the chain whose filter takes it.
+type Routed = EitherWriter<Line, EitherWriter<Line, Line>>;
+
+/// The writers [`init`] gives the fmt layer: an error's line is of
+/// [`Severity::Error`], a warning's of [`Severity::Warn`], the rest of
+/// [`Severity::Info`]; each waits for room as long as its severity's wait
+/// (an info line never).
+fn lines() -> impl for<'a> MakeWriter<'a, Writer = Routed> + Send + Sync + 'static {
+    Lines::of(Severity::Error)
+        .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Error)
+        .or_else(
+            Lines::of(Severity::Warn)
+                .with_filter(|meta| Severity::of(LevelFilter::from_level(*meta.level())) == Severity::Warn)
+                .or_else(Lines::of(Severity::Info)),
+        )
+}
+
+/// The severity of the line [`lines`] made.
+fn routed_severity(writer: Routed) -> Severity {
+    match writer {
+        EitherWriter::A(line) | EitherWriter::B(EitherWriter::A(line) | EitherWriter::B(line)) => line.severity,
+    }
+}
+
+/// Tests of [`init`]'s routing with real events, for a crate that can log
+/// them (this one does not depend on `tracing`; victory-loader's tests do):
+/// while it lives, events of this thread go through the very writers `init`
+/// gives the fmt layer ([`lines`]), and each line's severity is noted with
+/// the wait it gets in a log made as `init` makes it with
+/// `VICTORY_LOG_WARN_WAIT_MS` set to `warn_wait_ms` (`None`: not set).
+/// Nothing is written, and no line reaches the log writer.
+#[doc(hidden)]
+pub fn routing_probe(warn_wait_ms: Option<&str>) -> RoutingProbe {
+    let waits = log_for(0, warn_wait_ms_from(warn_wait_ms)).waits;
+    let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let noted = std::sync::Arc::clone(&seen);
+    let chain = lines();
+    // The fmt layer asks this filter about each event with its metadata: the
+    // filter asks the chain for the event's writer, notes it, and lets
+    // nothing through.
+    let writer = io::sink.with_filter(move |meta| {
+        let severity = routed_severity(chain.make_writer_for(meta));
+        noted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((severity.name(), waits[severity as usize]));
+        false
+    });
+    let subscriber = tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_writer(writer));
+    RoutingProbe { _scope: Box::new(subscriber.set_default()), seen }
+}
+
+/// See [`routing_probe`]: events of this thread go through it until it is
+/// dropped.
+#[doc(hidden)]
+pub struct RoutingProbe {
+    _scope: Box<dyn std::any::Any>,
+    seen: std::sync::Arc<Mutex<Vec<(&'static str, Duration)>>>,
+}
+
+impl RoutingProbe {
+    /// The severity (`"error"`, `"warn"`, `"info"`) and wait of each event's
+    /// line so far, in order.
+    pub fn seen(&self) -> Vec<(&'static str, Duration)> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 /// What the log writer did since the last call to [`stats`] (each value
@@ -195,11 +262,9 @@ fn queue_lines_from(value: Option<&str>) -> usize {
 /// restores that, 0 drops a warning at once as an info line is. Not a number:
 /// the default; above 250: 250. Nothing waits for room without a queue
 /// (`VICTORY_LOG_QUEUE=0`).
-fn warn_wait() -> Duration {
+fn warn_wait_ms() -> u64 {
     static MS: OnceLock<u64> = OnceLock::new();
-    Duration::from_millis(
-        *MS.get_or_init(|| warn_wait_ms_from(std::env::var("VICTORY_LOG_WARN_WAIT_MS").ok().as_deref())),
-    )
+    *MS.get_or_init(|| warn_wait_ms_from(std::env::var("VICTORY_LOG_WARN_WAIT_MS").ok().as_deref()))
 }
 
 fn warn_wait_ms_from(value: Option<&str>) -> u64 {
@@ -232,6 +297,15 @@ impl Severity {
             Severity::Warn
         } else {
             Severity::Info
+        }
+    }
+
+    /// Its name in [`RoutingProbe::seen`].
+    fn name(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warn => "warn",
+            Severity::Error => "error",
         }
     }
 
@@ -597,9 +671,15 @@ fn dropped_line(missed: Counts, capacity: usize) -> String {
 }
 
 /// Makes a [`Line`] for each event, of the severity of the events it is
-/// given (see [`init`]).
+/// given (see [`lines`]).
 struct Lines {
     severity: Severity,
+}
+
+impl Lines {
+    fn of(severity: Severity) -> Lines {
+        Lines { severity }
+    }
 }
 
 impl<'a> MakeWriter<'a> for Lines {
@@ -1228,6 +1308,46 @@ mod tests {
         let stats = log.stats();
         assert_eq!(stats.lines, 1);
         assert_eq!(dropped(&stats), (3, 1, 1, 1));
+    }
+
+    /// The log [`init`] makes from the switch's value: an info line never
+    /// waits, a warning `VICTORY_LOG_WARN_WAIT_MS` (10 ms when not set), an
+    /// error 250 ms; 250 gives 0.10.6.2's waits. (How each level reaches its
+    /// severity is tested with real events in victory-loader, through
+    /// [`routing_probe`]: this crate cannot make them.)
+    #[test]
+    fn the_log_init_makes_waits_by_the_switch() {
+        for value in [None, Some("0"), Some("25"), Some("250"), Some("999"), Some("soon")] {
+            let ms = warn_wait_ms_from(value);
+            let log = log_for(64, ms);
+            assert_eq!(log.waits, [Duration::ZERO, Duration::from_millis(ms), Duration::from_millis(250)], "{value:?}");
+            assert_eq!(log.capacity, 64);
+        }
+        assert_eq!(log_for(1, warn_wait_ms_from(None)).waits[1], Duration::from_millis(10));
+        assert_eq!(log_for(1, warn_wait_ms_from(Some("999"))).waits[1], Duration::from_millis(250));
+        assert_eq!(log_for(1, warn_wait_ms_from(Some("250"))).waits, Log::new(1, URGENT_WAIT).waits);
+        // As made, a warning in a full queue waits its own wait, not an error's.
+        let log = Arc::new(log_for(1, 0));
+        log.queued.store(true, Ordering::Release);
+        log.send_as(line(0), Severity::Info, &mut io::sink());
+        assert!(time_to_send(&log, Severity::Warn) < Duration::from_millis(100));
+        assert_eq!(dropped(&log.stats()), (1, 0, 1, 0));
+    }
+
+    /// Whichever link of the chain made the line, its severity is read off it.
+    #[test]
+    fn the_severity_of_a_routed_line_is_its_own() {
+        let line = |severity| Line { severity, line: Vec::new() };
+        for severity in [Severity::Info, Severity::Warn, Severity::Error] {
+            assert_eq!(routed_severity(EitherWriter::A(line(severity))), severity);
+            assert_eq!(routed_severity(EitherWriter::B(EitherWriter::A(line(severity)))), severity);
+            assert_eq!(routed_severity(EitherWriter::B(EitherWriter::B(line(severity)))), severity);
+        }
+        assert_eq!(
+            [Severity::Info, Severity::Warn, Severity::Error].map(Severity::name),
+            ["info", "warn", "error"]
+        );
+        assert_eq!(Lines::of(Severity::Warn).make_writer().severity, Severity::Warn);
     }
 
     /// `VICTORY_LOG_QUEUE=0`: every line, of any severity, is written at

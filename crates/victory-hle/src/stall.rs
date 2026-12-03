@@ -53,8 +53,11 @@
 //! and for how long ("no thread suspended (VICTORY_STALL_IP=0)" with the
 //! switch off), and so does a report's first line for its stall. A
 //! successful `SuspendThread` is followed by exactly one `ResumeThread` on
-//! every path ([`Suspended`] resumes when dropped); should a `ResumeThread`
-//! fail, a warning says so, at most once a minute.
+//! every path ([`Suspended`] resumes when dropped, and while it lives only
+//! the thread's context and stack can be reached: [`Region`]); should a
+//! `ResumeThread` fail, a warning says so, at most once a minute. The line a
+//! second also splits the log lines dropped by severity, when any were
+//! ("N dropped (X info or lower, Y warnings, Z errors)").
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -1005,19 +1008,28 @@ fn read_thread(tid: u32, created: u64, stack: &mut [u64; STACK_WORDS]) -> Option
 
 // --- suspensions ------------------------------------------------------------------
 
-/// The calls one suspension makes ([`suspend_and_read`]): the four Win32
-/// operations on a thread, and the clock that times them. [`Win32Thread`]
-/// makes them on a thread of this process; the tests put a double in its
-/// place, to fail any step and to see every call in order.
-trait Suspendable {
-    /// `SuspendThread`: whether the thread is now suspended.
-    fn suspend(&mut self) -> bool;
+/// What may be called while a thread is suspended, and nothing else: its
+/// context and its stack ([`while_suspended`] sees only this). The guard
+/// [`Suspended`] is the only `Region` a suspended thread offers, so
+/// `ResumeThread`, `SuspendThread` and the clock cannot be called in the
+/// region: that would not compile.
+trait Region {
     /// `GetThreadContext` (the control registers): the instruction and stack
     /// pointers, `None` if it failed.
     fn context(&mut self) -> Option<(u64, u64)>;
     /// `ReadProcessMemory` of `len` bytes (at most the buffer's) at `at` into
     /// `into`, made before: whether all of them were read, and the bytes read.
     fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize);
+}
+
+/// The calls one suspension makes ([`suspend_and_read`]): the four Win32
+/// operations on a thread, and the clock that times them. [`Win32Thread`]
+/// makes them on a thread of this process; the tests put a double in its
+/// place, to fail any step and to see every call in order. While the thread
+/// is suspended only its [`Region`] part is reachable, through [`Suspended`].
+trait Suspendable: Region {
+    /// `SuspendThread`: whether the thread is now suspended.
+    fn suspend(&mut self) -> bool;
     /// `ResumeThread`: whether it succeeded.
     fn resume(&mut self) -> bool;
     /// Nanoseconds on a monotonic clock, read without allocating or locking.
@@ -1049,15 +1061,7 @@ impl Win32Thread {
     }
 }
 
-impl Suspendable for Win32Thread {
-    fn suspend(&mut self) -> bool {
-        use windows_sys::Win32::System::Threading::SuspendThread;
-        // SAFETY: a thread of this process that is not this one, open to be
-        // suspended.
-        let previous = unsafe { SuspendThread(self.thread) };
-        previous != u32::MAX
-    }
-
+impl Region for Win32Thread {
     fn context(&mut self) -> Option<(u64, u64)> {
         use windows_sys::Win32::System::Diagnostics::Debug::GetThreadContext;
         // SAFETY: `context` is aligned and asks for the control registers
@@ -1076,6 +1080,16 @@ impl Suspendable for Win32Thread {
         } != 0;
         (whole, read)
     }
+}
+
+impl Suspendable for Win32Thread {
+    fn suspend(&mut self) -> bool {
+        use windows_sys::Win32::System::Threading::SuspendThread;
+        // SAFETY: a thread of this process that is not this one, open to be
+        // suspended.
+        let previous = unsafe { SuspendThread(self.thread) };
+        previous != u32::MAX
+    }
 
     fn resume(&mut self) -> bool {
         use windows_sys::Win32::System::Threading::ResumeThread;
@@ -1092,8 +1106,9 @@ impl Suspendable for Win32Thread {
 
 /// A thread [`Suspended::begin`] suspended. It is resumed exactly once: by
 /// [`Suspended::end`] or, on any other way out of the region (an early
-/// return, a panic), when this is dropped. While it lives the region reaches
-/// the thread only through [`Suspended::calls`].
+/// return, a panic), when this is dropped. While it lives it holds the only
+/// way to the thread, and offers only the thread's [`Region`]: its context
+/// and its stack.
 #[must_use]
 struct Suspended<'a, S: Suspendable> {
     calls: &'a mut S,
@@ -1107,18 +1122,13 @@ impl<'a, S: Suspendable> Suspended<'a, S> {
         if calls.suspend() { Some(Suspended { calls, resumed: None }) } else { None }
     }
 
-    /// The calls the region may make while the thread is suspended.
-    fn calls(&mut self) -> &mut S {
-        self.calls
-    }
-
     /// `ResumeThread`: whether it succeeded.
     fn end(mut self) -> bool {
-        self.resume()
+        self.resume_once()
     }
 
     /// `ResumeThread` the first time, its result after.
-    fn resume(&mut self) -> bool {
+    fn resume_once(&mut self) -> bool {
         match self.resumed {
             Some(resumed) => resumed,
             None => {
@@ -1130,9 +1140,20 @@ impl<'a, S: Suspendable> Suspended<'a, S> {
     }
 }
 
+/// The region's calls, passed on to the thread; the guard has no others.
+impl<S: Suspendable> Region for Suspended<'_, S> {
+    fn context(&mut self) -> Option<(u64, u64)> {
+        self.calls.context()
+    }
+
+    fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize) {
+        self.calls.read(at, into, len)
+    }
+}
+
 impl<S: Suspendable> Drop for Suspended<'_, S> {
     fn drop(&mut self) {
-        self.resume();
+        self.resume_once();
     }
 }
 
@@ -1186,8 +1207,9 @@ fn suspend_and_read<S: Suspendable>(calls: &mut S, stack: &mut [u64; STACK_WORDS
     let Some(mut held) = Suspended::begin(calls) else {
         return Suspension::default();
     };
-    // --- suspended: GetThreadContext and ReadProcessMemory only ---
-    let (rip, bytes, stack_failed) = while_suspended(held.calls(), stack);
+    // --- suspended: GetThreadContext and ReadProcessMemory only (the guard
+    // offers nothing else, and holds `calls` until it ends) ---
+    let (rip, bytes, stack_failed) = while_suspended(&mut held, stack);
     let resumed = held.end();
     // --- resumed: from here on anything may run ---
     let took_ns = calls.clock().saturating_sub(began);
@@ -1197,19 +1219,20 @@ fn suspend_and_read<S: Suspendable>(calls: &mut S, stack: &mut [u64; STACK_WORDS
 /// The region of [`suspend_and_read`] while the thread is suspended:
 /// `GetThreadContext`, then `ReadProcessMemory` of the stack (twice if the
 /// first could not read all of it). The instruction pointer (`None`: no
-/// context), the bytes of stack read, and whether not one could be.
-fn while_suspended<S: Suspendable>(calls: &mut S, stack: &mut [u64; STACK_WORDS]) -> (Option<u64>, usize, bool) {
-    let Some((rip, rsp)) = calls.context() else {
+/// context), the bytes of stack read, and whether not one could be. It is
+/// given only the thread's [`Region`].
+fn while_suspended<R: Region>(thread: &mut R, stack: &mut [u64; STACK_WORDS]) -> (Option<u64>, usize, bool) {
+    let Some((rip, rsp)) = thread.context() else {
         return (None, 0, false);
     };
     let bytes = size_of_val(stack);
-    let (whole, read) = calls.read(rsp, stack, bytes);
+    let (whole, read) = thread.read(rsp, stack, bytes);
     if whole {
         return (Some(rip), read, false);
     }
     // The stack ends within the words asked for: up to its page's end.
     let len = (4096 - (rsp as usize & 4095)).min(bytes);
-    let (_, read) = calls.read(rsp, stack, len);
+    let (_, read) = thread.read(rsp, stack, len);
     (Some(rip), read, read == 0)
 }
 
@@ -1334,6 +1357,16 @@ impl Balance {
             self.suspended, self.resumed
         ))
     }
+}
+
+/// What one suspension the watchdog tried adds up (0.10.6.2.1), after the
+/// thread was resumed: the same result goes to the second's tally (the line
+/// a second), the stall's (its report's first line) and the balance of
+/// suspends and resumes (the warning after a failed `ResumeThread`).
+fn tally(one: &Suspension, window: &mut Window, stall: &mut Stall, balance: &mut Balance) {
+    window.suspensions.note(one);
+    stall.suspensions.note(one);
+    balance.note(one);
 }
 
 /// The start of the function that holds `address`, from its unwind data
@@ -2182,13 +2215,19 @@ fn second_line(n: &Second) -> String {
         st.lane_full_waits,
         ms(st.lane_full_wait_us)
     );
+    let _ = write!(line, "; log {} lines, {:.1} KiB, {} dropped", n.log.lines, n.log.bytes as f64 / 1024.0, n.log.dropped);
+    // The drops by severity (0.10.6.2.1), only when there were any.
+    if n.log.dropped > 0 {
+        let _ = write!(
+            line,
+            " ({} info or lower, {} warnings, {} errors)",
+            n.log.dropped_info, n.log.dropped_warn, n.log.dropped_error
+        );
+    }
     let _ = write!(
         line,
-        "; log {} lines, {:.1} KiB, {} dropped, longest write {:.1} ms, queue peak {}; the frame meter {:.1} ms (longest \
-         {:.1}); stalls ended {}: {} under 250 ms, {} under 1 s, {} of 1 s or more, {} not reported",
-        n.log.lines,
-        n.log.bytes as f64 / 1024.0,
-        n.log.dropped,
+        ", longest write {:.1} ms, queue peak {}; the frame meter {:.1} ms (longest {:.1}); stalls ended {}: {} under 250 \
+         ms, {} under 1 s, {} of 1 s or more, {} not reported",
         ms(n.log.longest_write_us),
         n.log.queue_peak,
         ms(n.meter.0),
@@ -2594,9 +2633,7 @@ impl Watch {
                     // with no thread suspended.
                     let tried = read_thread(tid, created, stack);
                     if let Some(one) = &tried {
-                        window.suspensions.note(one);
-                        stall.suspensions.note(one);
-                        balance.note(one);
+                        tally(one, window, stall, balance);
                     }
                     let Some(role) = stall.role(tid) else { continue };
                     let Some((rip, words)) = tried.and_then(|one| one.ip()) else {
