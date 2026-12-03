@@ -1,0 +1,35 @@
+test_conflict (test_compatibility_098.Compatibility.test_conflict) ... ok
+test_joined (test_compatibility_098.Compatibility.test_joined) ... ok
+test_root_range (test_compatibility_098.Compatibility.test_root_range) ... ok
+test_take_and_fault_use_counter_order_across_threads (test_faultbook.FaultBookTest.test_take_and_fault_use_counter_order_across_threads) ... /tmp/auditfh/latest/scripts/faultbook.py:36: ResourceWarning: unclosed file <_io.BufferedReader name='/tmp/tmp5me3lm_g/capture.bin'>
+  data = open(path, "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_bitmap_boundaries (test_performance_095.PerformanceModels.test_bitmap_boundaries) ... ok
+test_dirty_masks_and_job_coverage (test_performance_095.PerformanceModels.test_dirty_masks_and_job_coverage) ... ok
+test_retired_send_buffer_eviction (test_performance_095.PerformanceModels.test_retired_send_buffer_eviction) ... ok
+test_snapshot_pool (test_performance_095.PerformanceModels.test_snapshot_pool) ... ok
+test_flagged_range (test_performance_096.Models.test_flagged_range) ... ok
+test_refresh_chunks (test_performance_096.Models.test_refresh_chunks) ... ok
+test_stable_landing_order (test_performance_096.Models.test_stable_landing_order) ... ok
+test_streamed_refresh_plan (test_performance_096.Models.test_streamed_refresh_plan) ... ok
+test_composed_fallback_is_not_approximate (test_rendering_099.Rendering.test_composed_fallback_is_not_approximate) ... ok
+test_counter_partition (test_rendering_099.Rendering.test_counter_partition) ... ok
+test_descriptor_span_limit (test_rendering_099.Rendering.test_descriptor_span_limit) ... ok
+test_positive_first_lane_condition (test_rendering_099.Rendering.test_positive_first_lane_condition) ... ok
+test_rt_explicit_disable (test_rendering_099.Rendering.test_rt_explicit_disable) ... ok
+test_water_switches_fingerprinted_and_validated (test_rendering_099.Rendering.test_water_switches_fingerprinted_and_validated) ... ok
+test_chunks (test_research_097.Research.test_chunks) ... ok
+test_partial_zero_hash (test_research_097.Research.test_partial_zero_hash) ... ok
+test_pools (test_research_097.Research.test_pools) ... ok
+test_private (test_research_097.Research.test_private) ... ok
+test_defaults_and_build_gate (test_stability_0100.Stability.test_defaults_and_build_gate) ... ok
+test_range_intersection (test_stability_0100.Stability.test_range_intersection) ... ok
+test_texture_transitions (test_stability_0100.Stability.test_texture_transitions) ... ok
+test_view_span (test_stability_0100.Stability.test_view_span) ... ok
+test_wiring (test_stability_0100.Stability.test_wiring) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 4.346s
+
+OK

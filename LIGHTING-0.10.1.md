@@ -1,0 +1,16 @@
+# Foxhound Unified 0.10.1 — lighting preview
+
+Based on 0.10.0, retains the buffer range, texture digest, and build checks. This is an experimental lighting-correctness release, not a validated fix for the black rectangular patches. The 22:18 local v0.10.0 log and subsequent shop screenshot motivated it; a newer retest was not available at packaging time.
+
+## Changes
+- Ambient stand-in validates descriptor heap ownership, direct vs dynamic slot ranges, alignment and actual list-owned snapshot allocation extent; matches SRV/UAV kind to the requested view. The speculative depth scan is disallowed for remapped tables, where an unreferenced entry may never have been copied. Refuses zero or unsuitable output dimensions; checks resolve depth format and matching dimensions. These are conservative guards; they may skip a fallback previously attempted. Direct depth heuristics are still not proof of correct binding.
+- HLSL bounds checks for depth and radiance accesses; reject nonfinite depth/radiance and invalid prior mean, avoid reading feedback shares unless enabled, sanitize packed radiance and volumetric caps. The diffuse resolve checks the actual view dimensions before writing. This does not correct all shader-view mip or state issues.
+- Optional `VICTORY_AMBIENT_FRESH_MEAN=1` removes temporal mean averaging and uses the resulting mean rather than potentially old probe positions to cap volumetric scattering. This is an approximation, not native light transport. Does not resolve queue ordering, shared history lifetimes, ray tracing, or missing title compute shader implementations. Default off.
+- Do not record fallback after zero-size direct dispatch. Additional sampled diagnostics when the fallback rejects a descriptor or radiance is not yet recorded. A CPU-side recorded flag is not proof of completed GPU work.
+- New launcher version and isolated configuration; only game/cache paths and profile migrate. Native range helper and launcher parser tests remain part of the Windows build.
+
+## A/B tests
+Start with `Stability-Switches.txt`, Foxhound, Series S, Use saved settings, normal water, full logging. Keep the same shop/camera and repeat with `Lighting-Switches.txt` (only estimate-only changes, fresh mean explicitly 0). If the artifacts remain, set `VICTORY_AMBIENT_FRESH_MEAN=1` separately. Allow shader preparation if requested. If the fallback no longer records, compare rejection diagnostics and restore the baseline. Optional diagnostic control: `VICTORY_AMBIENT=0`, `VICTORY_AMBIENT_SPECULAR=0` together disables the diffuse and miss estimates; it can substantially worsen lighting and is not a visual-quality preset. Do not enable other optimizations during comparisons.
+
+## Verification and limitations
+30 Python model/static checks passed across seven scripts (including 20,000 randomized descriptor pool cases, snapshot ownership and nonfinite-history models). No native Rust compiler, C# compiler or D3D12 shader compiler available here; the actual Windows build and runtime HLSL compilation must be tested. The Windows build gate executes native range and parser tests. No GPU capture or gameplay test performed for this release. Geometry, black squares, water and glass are not confirmed fixed. General Wave64 and ray tracing remain unresolved.

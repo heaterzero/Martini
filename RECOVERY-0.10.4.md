@@ -1,0 +1,23 @@
+# Foxhound Unified 0.10.4 — recovery preview
+
+Base: v0.10.3 correctness source archive. Evidence: the 43m 18s v0.10.1 Recovery log (20261201-225023-451-aa6cd9b7), previous screenshots and user reports. There is no matching v0.10.3 runtime capture. Do not infer v0.10.3 or v0.10.4 behavior from the older run.
+
+## Changes
+- Check logical guest backing for SRV/UAV ranges, not just rounded host buffer size. Creation and refresh use the same base lookup in default extent mode. Try an exact copy for an incomplete/misaligned span when representable, otherwise refuse incomplete backing; an existing complete backing still goes through host validation. Never round an unaligned guest address. Missing views may still read null; the 23 observed unaligned warning samples do not prove the cause of visible triangles. General descriptor virtualization remains unresolved.
+- CPU rectangle expansion uses checked reads, retries after remapping, and zeroes its scratch output when the full source cannot be read. Do not dereference guest pointers following failed reads. Index views with incomplete logical backing are omitted. These are correctness/containment changes, not reconstruction of missing geometry. The older strict direct-index guard and synchronous submission profiles remain available; indirect/skinned vertex correctness is not proven.
+- Apply the 24 GiB soft private target to idle scratch, exact backing ready pool, unused preallocated buffers, idle list uploads and speculative prefetch, preserving required foreground allocations. Target remains soft; dropping idle buffers may increase allocation work and prefetch throttling can delay textures. No forced live resource eviction.
+- Distinguish intentionally excluded reflection layers from missing bindings/readiness, and count radiance-recording skips by pass. Disabling specular disables its miss fallback. Constant diffuse without reflection/history need not record shared radiance. The optional history-independent profile uses flat diffuse plus absolute fog cap and no specular fallback, bypassing shared probe history for those fallback consumers. It can flatten lighting or change reflections; it is not a true GI replacement. The CPU recording flag still does NOT establish GPU fence completion; cross-queue history synchronization remains open.
+- Failed optional shader-threading transformations preserve the original translator error. Existing v0.10.3 guarded retry improvements are retained. No general Wave64 lowering or new unsafe wide-barrier policy; the 26 old compute failures are not confirmed recovered.
+- Renderer prints its own version at launch, independently of the launcher header. Launcher version and config namespace bumped. Keep matching binaries together.
+
+## Build
+Extract into a fresh directory and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build-Unified.ps1 -OpenOutput`. Native range and C# parser tests gate the build. Optional `-ShaderTests` runs translator and lighting PSO tests on the Windows adapter. Output `target\unified-0.10.4-recovery`; launcher file version `0.10.4.0`. In runtime log expect `foxhound renderer 0.10.4.0`. Keep the original installation backed up. No Windows or D3D12 compile/execution was performed in this environment.
+
+## Testing
+Foxhound preset, Series S, saved lighting settings, normal water, full logging, DLSS/FG off. Start with Rendering-Baseline-Switches.txt. Use each of these as a full replacement for Further switches, one launch each in the same scene:
+- Geometry-Isolation-Switches.txt (synchronous translation/submission); if needed Geometry-Strict-Isolation-Switches.txt adds direct index guard.
+- Flat-Diffuse-Switches.txt, Fog-Isolation-Switches.txt, Phone-Isolation-Switches.txt, Phone-History-Switches.txt individually.
+- History-Independent-Switches.txt combines the flat/fog/no-specular fallback tests. It is a composite isolation profile, not an A/B test of each switch.
+- Descriptor-Isolation-Switches.txt opts into existing root-index remapping. If geometry worsens, revert; no global full heap virtualization is implemented.
+
+The last log has 26 unique failed compute shaders (9 no Wave32 lowering, 7 divergent reductions, 6 divergent lane masks, 4 first-lane reads), 23 sampled exact backing warnings, all with unaligned guest addresses, and 30.01 GiB peak sampled private inventory. Miss fallback unsuccessful and successful counters both reach at least 32768; unsuccessful includes intentional layer policy exclusions. Native GPU testing is needed before claiming a visual fix or performance gain. Phone emissive/reflections and ray tracing remain unresolved. Ray tracing stays disabled by default.
