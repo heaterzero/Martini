@@ -26,19 +26,86 @@ def code_of(path):
 
 class Stutter(unittest.TestCase):
     def test_version(self):
+        """0.10.6.2.1 (Diagnostic Refinement) names the release; 0.10.6.2's and 0.10.6.1's settings stay apart."""
         l=(ROOT/'launcher/Launcher.cs').read_text(); b=(ROOT/'Build-Unified.ps1').read_text()
-        self.assertIn('println!("foxhound renderer 0.10.6.2");',(ROOT/'apps/victory/src/run.rs').read_text())
-        self.assertIn('[assembly: AssemblyFileVersion("0.10.6.2")]',l)
-        self.assertIn('"launcher-0.10.6.2.ini"',l)
-        self.assertIn('launcher 0.10.6.2 entered Main',l)
+        self.assertIn('println!("foxhound renderer 0.10.6.2.1");',(ROOT/'apps/victory/src/run.rs').read_text())
+        # The release's name is the product version: what Application.ProductVersion (the log's "# launcher"
+        # line) and the file's Details show.
+        self.assertIn('[assembly: AssemblyInformationalVersion("0.10.6.2.1")]',l)
+        self.assertIn('log.WriteLine("# launcher " + Application.ProductVersion + ',l)
+        # A Windows file version is four numbers of 0..65535: 0.10.6.21, newer than and different from 0.10.6.2.
+        file_version=re.findall(r'\[assembly: AssemblyFileVersion\("([^"]*)"\)\]',l)
+        self.assertEqual(file_version,['0.10.6.21'])
+        parts=file_version[0].split('.')
+        self.assertEqual(len(parts),4)
+        self.assertTrue(all(p.isdigit() and int(p)<=65535 for p in parts))
+        self.assertGreater(tuple(map(int,parts)),(0,10,6,2))
+        self.assertIn('static string File_ { get { return Path.Combine(Dir, "launcher-0.10.6.2.1.ini"); } }',l)
+        self.assertIn('launcher 0.10.6.2.1 entered Main',l)
         load=section(l,'public static Store Load()','if (!File.Exists(File_))')
-        chain=[load.index('"launcher-'+v+'.ini"') for v in ('0.10.6.1','0.10.6','0.10.1','0.10.0','0.9.9')]
+        chain=[load.index('"launcher-'+v+'.ini"') for v in ('0.10.6.2','0.10.6.1','0.10.6','0.10.1','0.10.0','0.9.9')]
         self.assertEqual(chain,sorted(chain))
+        self.assertNotIn('"launcher-0.10.6.2.1.ini"',load)
         self.assertNotIn('0.10.6.1")',l.replace('"launcher-0.10.6.1.ini"',''))
-        self.assertIn("'target\\unified-0.10.6.2-stutter'",b)
-        self.assertIn("if ($version -ne '0.10.6.2')",b)
+        self.assertNotIn('0.10.6.2")',l.replace('"launcher-0.10.6.2.ini"',''))
+        self.assertNotIn('launcher 0.10.6.2 entered',l)
+        self.assertIn("$dist = Join-Path $repo 'target\\unified-0.10.6.2.1-diagnostic'",b)
+        self.assertIn('$version = $info.ProductVersion',b)
+        self.assertIn("if ($version -ne '0.10.6.2.1')",b)
+        self.assertIn("if ($info.FileVersion -ne '0.10.6.21')",b)
+        self.assertNotIn('0.10.6.2-stutter',b)
+        self.assertNotIn("-ne '0.10.6.2')",b)
         self.assertNotIn('0.10.6.1',b)
         self.assertIn('launcher-0.10.6.1.ini',(ROOT/'ARCHITECTURE-0.10.6.1.md').read_text(encoding='utf-8'))  # history kept
+        self.assertIn('launcher-0.10.6.2.ini',(ROOT/'STUTTER-0.10.6.2.md').read_text(encoding='utf-8'))
+    def test_base_turns_the_shortcuts_off_and_further_switches_win(self):
+        """0.10.6.2.1: Base (every preset) writes VICTORY_WC_NO_BACK=0 and VICTORY_TEXTURE_NO_WAIT=0 out. The
+        Further switches come after Base and before Recovery's locks, so a manual 1 brings 0.10.6.2's behaviour
+        back (A/B) except under Recovery, which keeps both off."""
+        l=(ROOT/'launcher/Launcher.cs').read_text()
+        base=section(l,'public static readonly string[] Base = {','};')
+        items=re.findall(r'"(VICTORY_\w+)=([^"]*)"',base)
+        keys=[k for k,_ in items]
+        self.assertEqual(len(keys),len(set(keys)))
+        values=dict(items)
+        self.assertEqual(values['VICTORY_WC_NO_BACK'],'0')
+        self.assertEqual(values['VICTORY_TEXTURE_NO_WAIT'],'0')
+        self.assertEqual(values['VICTORY_WC_NO_BACK_MIN_KB'],'1024')  # a manual WC_NO_BACK=1 keeps its 1 MiB floor
+        self.assertEqual(values['VICTORY_HELPER_PRIORITY'],'1')       # left as it was
+        launch=section(l,'public static Dictionary<string, string> Environment_(','public static Dictionary<string, string> Assemble(')
+        self.assertIn('return Assemble(s, card, lightingTest);',launch)
+        body=section(l,'public static Dictionary<string, string> Assemble(','public static bool IsGameFile(')
+        base_at=body.index('foreach (string kv in Base)')
+        manual_at=body.index('foreach (KeyValuePair<string, string> p in ManualSwitches(s)) env[p.Key] = p.Value;')
+        recovery_at=body.index('if (preset == "recovery")')
+        self.assertLess(base_at,manual_at); self.assertLess(manual_at,recovery_at)
+        shortcuts=('VICTORY_WC_NO_BACK','VICTORY_TEXTURE_NO_WAIT','VICTORY_WC_NO_BACK_MIN_KB')
+        for k in shortcuts:   # no preset sets them between Base and the Further switches
+            self.assertNotIn('env["'+k+'"]',body[base_at:manual_at])
+        locks=section(body[recovery_at:],'{','}')
+        self.assertIn('env["VICTORY_TEXTURE_NO_WAIT"] = "0";',locks)
+        self.assertIn('env["VICTORY_WC_NO_BACK"] = "0";',locks)
+        after=body[manual_at:]
+        for k in shortcuts:   # after the Further switches only Recovery's locks touch them
+            self.assertEqual(after.count('env["'+k+'"]'),locks.count('env["'+k+'"]'),k)
+        self.assertNotIn('File.',body); self.assertNotIn('Save()',body)   # no file written or read in its body
+        tests=(ROOT/'tests/FurtherSwitchTests.cs').read_text()
+        self.assertIn('Settings.Assemble(s, noCard)',tests)
+        self.assertIn('s.Set("extra", "WC_NO_BACK=1\\nVICTORY_TEXTURE_NO_WAIT=1");',tests)
+    def test_warning_wait_switch_in_the_launcher(self):
+        """0.10.6.2.1: VICTORY_LOG_WARN_WAIT_MS (default 10 in the code; 0..250 ms; errors keep 250 ms) is checked
+        by the launcher, left out of the shader stamp, and not set by the launcher."""
+        l=(ROOT/'launcher/Launcher.cs').read_text()
+        booleans=section(l,'static readonly HashSet<string> BooleanKeys','static readonly HashSet<string> IntegerKeys')
+        integers=section(l,'static readonly HashSet<string> IntegerKeys','static bool ValidValue')
+        stamp=section(l,'public static readonly string[] NotOfShaders = {','};')
+        self.assertIn('"VICTORY_LOG_WARN_WAIT_MS"',integers); self.assertNotIn('"VICTORY_LOG_WARN_WAIT_MS"',booleans)
+        self.assertIn('"VICTORY_LOG_WARN_WAIT_MS"',stamp)
+        self.assertEqual(re.findall(r'if \(key == "VICTORY_LOG_WARN_WAIT_MS"\) return (?:n >= (\d+) && )?n <= (\d+);',l),[('','250')])
+        self.assertNotIn('env["VICTORY_LOG_WARN_WAIT_MS"]',l)
+        tests=(ROOT/'tests/FurtherSwitchTests.cs').read_text()
+        for case in ('"VICTORY_LOG_WARN_WAIT_MS=0"','"LOG_WARN_WAIT_MS=250"','"VICTORY_LOG_WARN_WAIT_MS=251"','"VICTORY_LOG_WARN_WAIT_MS=-1"'):
+            self.assertIn(case,tests)
     def test_launcher_switches(self):
         l=(ROOT/'launcher/Launcher.cs').read_text()
         booleans=section(l,'static readonly HashSet<string> BooleanKeys','static readonly HashSet<string> IntegerKeys')

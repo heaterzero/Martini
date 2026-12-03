@@ -2,7 +2,7 @@
 param([switch]$OpenOutput, [switch]$Diagnostics, [switch]$ShaderTests, [switch]$ArchitectureTests, [ValidateSet('x86-64','x86-64-v3')][string]$CpuTarget = 'x86-64-v3')
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
-$dist = Join-Path $repo 'target\unified-0.10.6.2-stutter'
+$dist = Join-Path $repo 'target\unified-0.10.6.2.1-diagnostic'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rustup/cargo is required.' }
 if (!(Test-Path $csc)) { throw 'The .NET Framework x64 C# compiler is required.' }
@@ -63,10 +63,14 @@ try {
         if ($item.Length -le 0) { throw "Empty build output: $path" }
         Get-FileHash -LiteralPath $path -Algorithm SHA256 | Format-List Algorithm, Hash, Path
     }
-    $version = (Get-Item -LiteralPath $launcher -ErrorAction Stop).VersionInfo.FileVersion
-    if ($version -ne '0.10.6.2') { throw "Unexpected launcher file version: $version" }
+    # 0.10.6.2.1 is the product version (AssemblyInformationalVersion; the log's "# launcher" line). A Windows file
+    # version holds four numbers, so the file version is 0.10.6.21 (see Launcher.cs).
+    $info = (Get-Item -LiteralPath $launcher -ErrorAction Stop).VersionInfo
+    $version = $info.ProductVersion
+    if ($version -ne '0.10.6.2.1') { throw "Unexpected launcher product version: $version" }
+    if ($info.FileVersion -ne '0.10.6.21') { throw "Unexpected launcher file version: $($info.FileVersion)" }
     if (!(Test-Path -LiteralPath $renderer -PathType Leaf)) { throw 'Renderer output disappeared; inspect security history.' }
-    Write-Host "Built anti-stutter candidate $version in $dist. Keep the original installation as a backup."
+    Write-Host "Built diagnostic refinement candidate $version (file version $($info.FileVersion)) in $dist. Keep the original installation and earlier builds for A/B runs."
     if ($OpenOutput) { & explorer.exe $dist }
 } finally {
     $env:RUSTFLAGS = $oldFlags
