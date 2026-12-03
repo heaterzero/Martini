@@ -150,7 +150,7 @@ Each step is one run against a 0.10.6.2 baseline made with the block above, on t
   - An explicit `VICTORY_PIPELINE_WORKERS`, or else the plan, now also sets how many workers may make known-slow pipelines at once: a quarter of that count, at least 1. With neither, the limit is a quarter of the default count, as before.
 - **Bounded, non-blocking logging** (`crates/victory-core/src/logging.rs`).
   - Lines go into a queue of `VICTORY_LOG_QUEUE` lines, written to stderr by the `victory-log` thread.
-  - When the queue is full, an INFO line is dropped and counted. A WARN or ERROR line waits up to 250 ms for room before it is dropped.
+  - When the queue is full, an INFO line is dropped and counted. A WARN or ERROR line waits up to 250 ms for room before it is dropped. (0.10.6.2.1: a WARN line waits `VICTORY_LOG_WARN_WAIT_MS`, 10 ms by default, and an ERROR line 250 ms; drops are counted by severity; see `DIAGNOSTIC-0.10.6.2.1.md`.)
   - After drops the writer says so: "log: N lines dropped because the writer could not keep up (VICTORY_LOG_QUEUE=..)".
   - The queue is flushed before every exit path: the title's `exit`, `ExitProcess`, `_exit`, `_Exit`, `quick_exit` and `TerminateProcess` (also through a handle to its own process opened for terminating only), a GPU failure, the end of the game, and the crash report (best effort). Colours only go to a terminal.
 - **Launcher.**

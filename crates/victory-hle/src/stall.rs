@@ -54,7 +54,8 @@
 //! switch off), and so does a report's first line for its stall. A
 //! successful `SuspendThread` is followed by exactly one `ResumeThread` on
 //! every path ([`Suspended`] resumes when dropped, and while it lives only
-//! the thread's context and stack can be reached: [`Region`]); should a
+//! the thread's context and stack can be reached through it: [`Region`]);
+//! should a
 //! `ResumeThread` fail, a warning says so, at most once a minute. The line a
 //! second also splits the log lines dropped by severity, when any were
 //! ("N dropped (X info or lower, Y warnings, Z errors)").
@@ -1010,9 +1011,13 @@ fn read_thread(tid: u32, created: u64, stack: &mut [u64; STACK_WORDS]) -> Option
 
 /// What may be called while a thread is suspended, and nothing else: its
 /// context and its stack ([`while_suspended`] sees only this). The guard
-/// [`Suspended`] is the only `Region` a suspended thread offers, so
-/// `ResumeThread`, `SuspendThread` and the clock cannot be called in the
-/// region: that would not compile.
+/// [`Suspended`] is the only `Region` a suspended thread offers, and it lives
+/// in a module of its own ([`guard`]), so the trait's `resume`, `suspend`
+/// and `clock` cannot be called while the thread is suspended, in the region
+/// or in [`suspend_and_read`]: that would not compile. The types do not stop
+/// code written directly in the region (an `Instant::now()`, an allocation,
+/// a lock, a log); [`suspend_and_read`] lists what runs there, and the
+/// double's tests check every call made through the traits.
 trait Region {
     /// `GetThreadContext` (the control registers): the instruction and stack
     /// pointers, `None` if it failed.
@@ -1104,56 +1109,67 @@ impl Suspendable for Win32Thread {
     }
 }
 
-/// A thread [`Suspended::begin`] suspended. It is resumed exactly once: by
-/// [`Suspended::end`] or, on any other way out of the region (an early
-/// return, a panic), when this is dropped. While it lives it holds the only
-/// way to the thread, and offers only the thread's [`Region`]: its context
-/// and its stack.
-#[must_use]
-struct Suspended<'a, S: Suspendable> {
-    calls: &'a mut S,
-    /// `ResumeThread`'s result, once called.
-    resumed: Option<bool>,
-}
+use guard::Suspended;
 
-impl<'a, S: Suspendable> Suspended<'a, S> {
-    /// `SuspendThread`; `None`, and nothing to resume, if it failed.
-    fn begin(calls: &'a mut S) -> Option<Suspended<'a, S>> {
-        if calls.suspend() { Some(Suspended { calls, resumed: None }) } else { None }
+/// The guard [`Suspended`], in a module of its own: its fields and its
+/// resume are private to this module, so nothing else in the watchdog (not
+/// [`suspend_and_read`], not the region, not its tests) can reach the thread
+/// it holds or resume it early. Outside, it offers [`Suspended::begin`],
+/// [`Suspended::end`] and the thread's [`Region`], nothing else.
+mod guard {
+    use super::{Region, STACK_WORDS, Suspendable};
+
+    /// A thread [`Suspended::begin`] suspended. It is resumed exactly once:
+    /// by [`Suspended::end`] or, on any other way out of the region (an early
+    /// return, a panic), when this is dropped. While it lives it holds the
+    /// only way to the thread, and offers only the thread's [`Region`]: its
+    /// context and its stack.
+    #[must_use]
+    pub(super) struct Suspended<'a, S: Suspendable> {
+        calls: &'a mut S,
+        /// `ResumeThread`'s result, once called.
+        resumed: Option<bool>,
     }
 
-    /// `ResumeThread`: whether it succeeded.
-    fn end(mut self) -> bool {
-        self.resume_once()
-    }
+    impl<'a, S: Suspendable> Suspended<'a, S> {
+        /// `SuspendThread`; `None`, and nothing to resume, if it failed.
+        pub(super) fn begin(calls: &'a mut S) -> Option<Suspended<'a, S>> {
+            if calls.suspend() { Some(Suspended { calls, resumed: None }) } else { None }
+        }
 
-    /// `ResumeThread` the first time, its result after.
-    fn resume_once(&mut self) -> bool {
-        match self.resumed {
-            Some(resumed) => resumed,
-            None => {
-                let resumed = self.calls.resume();
-                self.resumed = Some(resumed);
-                resumed
+        /// `ResumeThread`: whether it succeeded.
+        pub(super) fn end(mut self) -> bool {
+            self.resume_once()
+        }
+
+        /// `ResumeThread` the first time, its result after.
+        fn resume_once(&mut self) -> bool {
+            match self.resumed {
+                Some(resumed) => resumed,
+                None => {
+                    let resumed = self.calls.resume();
+                    self.resumed = Some(resumed);
+                    resumed
+                }
             }
         }
     }
-}
 
-/// The region's calls, passed on to the thread; the guard has no others.
-impl<S: Suspendable> Region for Suspended<'_, S> {
-    fn context(&mut self) -> Option<(u64, u64)> {
-        self.calls.context()
+    /// The region's calls, passed on to the thread; the guard has no others.
+    impl<S: Suspendable> Region for Suspended<'_, S> {
+        fn context(&mut self) -> Option<(u64, u64)> {
+            self.calls.context()
+        }
+
+        fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize) {
+            self.calls.read(at, into, len)
+        }
     }
 
-    fn read(&mut self, at: u64, into: &mut [u64; STACK_WORDS], len: usize) -> (bool, usize) {
-        self.calls.read(at, into, len)
-    }
-}
-
-impl<S: Suspendable> Drop for Suspended<'_, S> {
-    fn drop(&mut self) {
-        self.resume_once();
+    impl<S: Suspendable> Drop for Suspended<'_, S> {
+        fn drop(&mut self) {
+            self.resume_once();
+        }
     }
 }
 
@@ -1208,7 +1224,8 @@ fn suspend_and_read<S: Suspendable>(calls: &mut S, stack: &mut [u64; STACK_WORDS
         return Suspension::default();
     };
     // --- suspended: GetThreadContext and ReadProcessMemory only (the guard
-    // offers nothing else, and holds `calls` until it ends) ---
+    // offers nothing else, its fields are private to its module, and it
+    // holds `calls` until it ends) ---
     let (rip, bytes, stack_failed) = while_suspended(&mut held, stack);
     let resumed = held.end();
     // --- resumed: from here on anything may run ---
@@ -1367,6 +1384,54 @@ fn tally(one: &Suspension, window: &mut Window, stall: &mut Stall, balance: &mut
     window.suspensions.note(one);
     stall.suspensions.note(one);
     balance.note(one);
+}
+
+/// A sample's role threads read where they were, one at a time: `sampled`
+/// holds (thread id, creation time, may be suspended) for each role thread
+/// the snapshot found. `read` suspends one, reads it into `stack` and resumes
+/// it ([`read_thread`] in the watchdog; `None`: not tried). After each has
+/// been resumed, every result goes to [`tally`], and the role's tally in
+/// `stall` gets the code read (its function in `modules`, and where a wait
+/// outside the title and our exe was called from) or a failed read. Then,
+/// with no thread suspended, the warning to log at `now` if suspends and
+/// resumes no longer balance ([`Balance::warning`]).
+#[allow(clippy::too_many_arguments)] // the watchdog's parts this fills, each its own
+fn suspend_roles(
+    sampled: &[(u32, u64, bool)],
+    mut read: impl FnMut(u32, u64, &mut [u64; STACK_WORDS]) -> Option<Suspension>,
+    window: &mut Window,
+    stall: &mut Stall,
+    balance: &mut Balance,
+    modules: &Modules,
+    stack: &mut [u64; STACK_WORDS],
+    now: u64,
+) -> Option<String> {
+    for &(tid, created, may_suspend) in sampled {
+        if !may_suspend {
+            continue;
+        }
+        // Suspended and resumed within: everything below runs with no
+        // thread suspended.
+        let tried = read(tid, created, stack);
+        if let Some(one) = &tried {
+            tally(one, window, stall, balance);
+        }
+        let Some(role) = stall.role(tid) else { continue };
+        let Some((rip, words)) = tried.and_then(|one| one.ip()) else {
+            role.ip_failed += 1;
+            continue;
+        };
+        role.ip_read += 1;
+        role.places.add(modules.function_of(rip));
+        let in_title_or_exe = |at: u64| matches!(modules.kind_at(at as usize), Some(ModuleKind::Title | ModuleKind::Exe));
+        // Only words in the title or our exe are looked up.
+        if !in_title_or_exe(rip)
+            && let Some(chain) = called_from(&stack[..words.min(STACK_WORDS)], in_title_or_exe, function_entry)
+        {
+            role.called.add(chain);
+        }
+    }
+    balance.warning(now)
 }
 
 /// The start of the function that holds `address`, from its unwind data
@@ -2625,33 +2690,9 @@ impl Watch {
             stall.storage_running = stall.storage_running.max(running);
             stall.storage_oldest_us = stall.storage_oldest_us.max(storage_oldest_us());
             if s.ip {
-                for &(tid, created, may_suspend) in &sampled[..sampled_count] {
-                    if !may_suspend {
-                        continue;
-                    }
-                    // Suspended and resumed within: everything below runs
-                    // with no thread suspended.
-                    let tried = read_thread(tid, created, stack);
-                    if let Some(one) = &tried {
-                        tally(one, window, stall, balance);
-                    }
-                    let Some(role) = stall.role(tid) else { continue };
-                    let Some((rip, words)) = tried.and_then(|one| one.ip()) else {
-                        role.ip_failed += 1;
-                        continue;
-                    };
-                    role.ip_read += 1;
-                    role.places.add(modules.function_of(rip));
-                    let in_title_or_exe =
-                        |at: u64| matches!(modules.kind_at(at as usize), Some(ModuleKind::Title | ModuleKind::Exe));
-                    // Only words in the title or our exe are looked up.
-                    if !in_title_or_exe(rip)
-                        && let Some(chain) = called_from(&stack[..words.min(STACK_WORDS)], in_title_or_exe, function_entry)
-                    {
-                        role.called.add(chain);
-                    }
-                }
-                if let Some(warning) = balance.warning(victory_gpu::now_us()) {
+                let sampled = &sampled[..sampled_count];
+                let now = victory_gpu::now_us();
+                if let Some(warning) = suspend_roles(sampled, read_thread, window, stall, balance, modules, stack, now) {
                     tracing::warn!("{warning}");
                 }
             }

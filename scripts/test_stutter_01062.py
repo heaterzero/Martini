@@ -320,9 +320,12 @@ class Stutter(unittest.TestCase):
         # -More is applied after the defaults: a manual 1 still wins.
         self.assertLess(ps.index('$settings = @{'),ps.index('foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }'))
         cmd=(ROOT/'Play-VIctory.cmd').read_text()
-        for k,v in (('VICTORY_TEXTURE_NO_WAIT','0'),('VICTORY_WC_NO_BACK','0'),('VICTORY_WC_NO_BACK_MIN_KB','1024')):
+        for k,v in (('VICTORY_TEXTURE_NO_WAIT','0'),('VICTORY_WC_NO_BACK','0')):
             self.assertIn(f'if not defined {k} set "{k}={v}"',cmd)
         self.assertNotIn('NO_WAIT=1"',cmd); self.assertNotIn('NO_BACK=1"',cmd)
+        # No floor of its own, as 0.10.6.2's script: a manual VICTORY_WC_NO_BACK=1 through it behaves as it did then.
+        self.assertNotIn('set "VICTORY_WC_NO_BACK_MIN_KB=',cmd)
+        self.assertIn("To run as 0.10.6.2's script did,\nrem set VICTORY_TEXTURE_NO_WAIT=1 before starting",cmd)
     def test_readme_and_scripts(self):
         r=(ROOT/'README.md').read_text(encoding='utf-8')
         for k in ('VICTORY_STALL_WATCH','VICTORY_CORE_PLAN','VICTORY_LOG_QUEUE','VICTORY_LOG_WARN_WAIT_MS'):

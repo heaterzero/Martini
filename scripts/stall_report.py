@@ -74,10 +74,12 @@ STARTED = re.compile(r'threads started:|VICTORY_CORE_PLAN|\bcore plan\b')    # 0
 POOLS = re.compile(r'\bworkers\b|\bthreads=\d')                             # pool sizes logged before 0.10.6.2
 # Targets of the 0.10.6.2 per-window and watchdog lines (W1 stamps, W4 watchdog).
 NEW_TARGETS = ('victory_hle::stall', 'victory_gpu::stall_marks', 'victory_gpu::host::stall')
-# Switches worth seeing next to a stall table (from the launcher's header line).
+# Switches worth seeing next to a stall table (from the launcher's header line), by prefix. The last three are
+# those the 0.10.6.2.1 A/B recipe sets (VICTORY_WC_NO_BACK also takes in VICTORY_WC_NO_BACK_MIN_KB).
 NOTED = ('VICTORY_STALL_', 'VICTORY_CORE_PLAN', 'VICTORY_LOG_QUEUE', 'VICTORY_LOG=', 'VICTORY_PRIVATE_TARGET_MB',
          'VICTORY_VRAM_BUDGET_MB', 'VICTORY_DSTORAGE_WORKERS', 'VICTORY_PIPELINE_WORKERS', 'VICTORY_THIN_THREADS',
-         'VICTORY_LAND_THREADS', 'VICTORY_HELPER_PRIORITY', 'VICTORY_PROCESS_PRIORITY')
+         'VICTORY_LAND_THREADS', 'VICTORY_HELPER_PRIORITY', 'VICTORY_PROCESS_PRIORITY',
+         'VICTORY_LOG_WARN_WAIT_MS', 'VICTORY_WC_NO_BACK', 'VICTORY_TEXTURE_NO_WAIT')
 # Lines of one stall report are written back to back; two reports are at least a stall apart.
 REPORT_GAP_S = 0.04
 

@@ -1319,7 +1319,12 @@ fn a_reports_first_line_says_how_long_threads_were_suspended_in_the_stall() {
 }
 
 /// The real thread calls, on a thread of this process that spins: each
-/// suspension is timed, the thread is resumed every time and runs on.
+/// suspension is timed, the thread is resumed every time and runs on. The
+/// real clock counts nanoseconds: each suspension takes no longer than the
+/// whole call around it, timed outside it (a clock running fast would say
+/// more), and at least a microsecond (SuspendThread, GetThreadContext,
+/// ReadProcessMemory and ResumeThread on another thread take well over
+/// that; a clock in microseconds would say a few dozen "ns").
 #[test]
 fn a_real_suspension_is_timed_and_the_thread_runs_on() {
     let stop = Arc::new(AtomicBool::new(false));
@@ -1340,12 +1345,18 @@ fn a_real_suspension_is_timed_and_the_thread_runs_on() {
     let mut balance = Balance::default();
     let mut stack = [0u64; STACK_WORDS];
     for _ in 0..20 {
+        let outer = Instant::now();
         let one = read_thread(tid, 0, &mut stack).expect("the thread is tried");
+        let around_ns = outer.elapsed().as_nanos() as u64;
+        if one.suspended {
+            assert!(one.took_ns <= around_ns, "{} ns suspended within a call of {around_ns} ns: {one:?}", one.took_ns);
+            assert!(one.took_ns >= 1_000, "a suspension of {} ns: the clock is not in ns? {one:?}", one.took_ns);
+        }
         seen.note(&one);
         balance.note(&one);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(seen.count >= 1, "{seen:?}");
+    assert_eq!((seen.count, seen.failed_suspend), (20, 0), "every SuspendThread succeeded: {seen:?}");
     assert!(seen.total_ns > 0, "{seen:?}");
     assert!(seen.longest_ns >= seen.average_ns() && seen.longest_ns <= seen.total_ns, "{seen:?}");
     assert!(seen.longest_ns < 1_000_000_000, "suspended for a moment, not a second: {seen:?}");
@@ -1397,7 +1408,7 @@ fn the_line_a_second_takes_the_windows_suspensions() {
 }
 
 /// What the watchdog does with each suspension it tried ([`tally`], called
-/// from `observe` after the thread was resumed): the same result goes to the
+/// from [`suspend_roles`] after the thread was resumed): the same result goes to the
 /// second's tally, the stall's and the balance; each failure is counted at
 /// its step; only the failed ResumeThread makes the balance warn.
 #[test]
@@ -1449,6 +1460,87 @@ fn one_suspension_is_tallied_for_the_second_the_stall_and_the_balance() {
     assert_eq!(fresh.suspensions, Suspensions { failed_suspend: 1, ..Suspensions::NONE });
     assert_eq!((fresh_balance.suspended, fresh_balance.resumed), (0, 0), "a failed SuspendThread owes no resume");
     assert_eq!(fresh_balance.warning(S), None);
+}
+
+/// How the watchdog hands a sample's role threads to the suspension and the
+/// tallies ([`suspend_roles`], from `observe`; the test process has no role
+/// threads, so `observe` never suspends one here). Only threads that may be
+/// suspended are tried, with their creation time. Every result `read` gives,
+/// a failed SuspendThread among them, goes to the second's tally, the
+/// stall's and the balance alike; a thread not tried (`None`) to none of
+/// them. The role's tally counts the code read or a failed read, the
+/// function the pointer was in and where a wait was called from, from the
+/// words `read` put in the stack (only the words read). Only a failed
+/// ResumeThread makes it return the warning.
+#[test]
+fn each_role_thread_of_a_sample_is_read_tallied_and_placed() {
+    const S: u64 = 1_000_000;
+    // Outside every module: a pointer there is its own place.
+    const AT: u64 = 0x10;
+    let modules = Modules::new();
+    let exe = modules.find(modules.exe).expect("our exe is known");
+    // A word in a function of this exe (one with unwind data).
+    let code = (exe.base + 0x1000..exe.end)
+        .step_by(16)
+        .map(|at| at as u64)
+        .find(|&at| function_entry(at).is_some())
+        .expect("a function of this exe");
+    let read_ok = Suspension { suspended: true, rip: Some(AT), bytes: 16, resumed: true, took_ns: 30_000, ..Suspension::default() };
+    let not_resumed =
+        Suspension { suspended: true, rip: Some(AT + 0x10), bytes: 0, stack_failed: true, resumed: false, took_ns: 40_000 };
+    let mut tried = Vec::new();
+    let mut read = |tid: u32, created: u64, stack: &mut [u64; STACK_WORDS]| {
+        tried.push((tid, created));
+        match tid {
+            101 => {
+                stack[0] = 8; // not code: passed over
+                stack[1] = code;
+                Some(read_ok)
+            }
+            102 => Some(Suspension::default()), // SuspendThread failed
+            104 => None,                        // not tried: not opened, or not the thread seen
+            105 => Some(not_resumed),
+            _ => panic!("thread {tid} may not be suspended"),
+        }
+    };
+    let mut window = Window::default();
+    let mut stall = Box::new(Stall::EMPTY);
+    let mut balance = Balance::default();
+    let mut stack = [0u64; STACK_WORDS];
+    // The sample found them first, as `observe` does.
+    for tid in 101..=105 {
+        assert!(stall.role(tid).is_some());
+    }
+    let sample = [(101, 7, true), (102, 0, true), (103, 0, false), (104, 0, true)];
+    let warned = suspend_roles(&sample, &mut read, &mut window, &mut stall, &mut balance, &modules, &mut stack, 10 * S);
+    assert_eq!(warned, None, "suspends and resumes in balance");
+    let first = Suspensions { count: 1, total_ns: 30_000, longest_ns: 30_000, failed_suspend: 1, ..Suspensions::NONE };
+    assert_eq!((window.suspensions, stall.suspensions), (first, first));
+    assert_eq!((balance.suspended, balance.resumed), (1, 1));
+    let warned = suspend_roles(&[(105, 0, true)], &mut read, &mut window, &mut stall, &mut balance, &modules, &mut stack, 11 * S);
+    let warned = warned.expect("a failed ResumeThread is warned of");
+    assert!(warned.contains("suspended threads 2 times and resumed them 1 times"), "{warned}");
+    let warned = suspend_roles(&[(101, 7, true)], &mut read, &mut window, &mut stall, &mut balance, &modules, &mut stack, 12 * S);
+    assert_eq!(warned, None, "the same difference");
+    assert_eq!(tried, [(101, 7), (102, 0), (104, 0), (105, 0), (101, 7)], "only those that may be suspended");
+    let all = Suspensions {
+        count: 3,
+        total_ns: 30_000 + 40_000 + 30_000,
+        longest_ns: 40_000,
+        failed_suspend: 1,
+        failed_context: 0,
+        failed_stack: 1,
+        failed_resume: 1,
+    };
+    assert_eq!((window.suspensions, stall.suspensions), (all, all));
+    assert_eq!((balance.suspended, balance.resumed), (3, 2));
+    let role = |tid: u32| *stall.roles[..stall.role_count].iter().find(|r| r.tid == tid).expect("a role");
+    let reads: Vec<(u32, u32)> = (101..=105).map(|tid| (role(tid).ip_read, role(tid).ip_failed)).collect();
+    assert_eq!(reads, [(2, 0), (0, 1), (0, 0), (0, 1), (1, 0)], "code read, or not, per role thread");
+    assert_eq!(role(101).places.top(4), [(AT, 2)]);
+    assert_eq!(role(101).called.top(4), [([function_start(code), 0], 2)], "called from the word in this exe");
+    assert_eq!(role(105).places.top(4), [(AT + 0x10, 1)]);
+    assert!(role(105).called.top(4).is_empty(), "no word read, none looked at");
 }
 
 /// The line a second splits the log lines dropped by severity when any were

@@ -487,6 +487,24 @@ class DiagnosticRefinement(unittest.TestCase):
         quiet = '\n'.join(sr.render(sr.scan(io.StringIO(self.LOG)), 500.0, 180.0, 40, False, 'quiet.log'))
         self.assertNotIn('log lines dropped by the lines a second', quiet)
 
+    def test_the_header_shows_the_switches_an_a_b_sets(self):
+        """The switches the 0.10.6.2.1 A/B recipe sets are shown next to the stall table, so two runs can be matched."""
+        header = ('# launcher 0.10.6.2.1; card: Test card 16.0 GB; console=series-s; display=fullscreen; switches: '
+                  'VICTORY_DLSS=1 VICTORY_HELPER_PRIORITY=1 VICTORY_LOG_WARN_WAIT_MS=250 VICTORY_TEXTURE_NO_WAIT=1 '
+                  'VICTORY_WC_NO_BACK=1 VICTORY_WC_NO_BACK_MIN_KB=1024\r\n')
+        text = '\n'.join(sr.render(sr.scan(io.StringIO(header + self.LOG)), 500.0, 180.0, 40, False, 'ab.log'))
+        self.assertIn('\nswitches that bear on stalls: VICTORY_HELPER_PRIORITY=1 VICTORY_LOG_WARN_WAIT_MS=250 '
+                      'VICTORY_TEXTURE_NO_WAIT=1 VICTORY_WC_NO_BACK=1 VICTORY_WC_NO_BACK_MIN_KB=1024\n', text)
+        self.assertNotIn('VICTORY_DLSS', text)
+        # 0.10.6.2.1's launcher defaults: both shortcuts written out as 0, no warning wait (the code's 10 ms).
+        plain_run = ('# launcher 0.10.6.2.1; card: Test card 16.0 GB; switches: VICTORY_HELPER_PRIORITY=1 '
+                     'VICTORY_TEXTURE_NO_WAIT=0 VICTORY_WC_NO_BACK=0 VICTORY_WC_NO_BACK_MIN_KB=1024\r\n')
+        text = '\n'.join(sr.render(sr.scan(io.StringIO(plain_run)), 500.0, 180.0, 40, False, 'plain.log'))
+        self.assertIn('\nswitches that bear on stalls: VICTORY_HELPER_PRIORITY=1 VICTORY_TEXTURE_NO_WAIT=0 '
+                      'VICTORY_WC_NO_BACK=0 VICTORY_WC_NO_BACK_MIN_KB=1024\n', text)
+        for switch in ('VICTORY_LOG_WARN_WAIT_MS', 'VICTORY_WC_NO_BACK', 'VICTORY_TEXTURE_NO_WAIT'):
+            self.assertTrue(switch.startswith(sr.NOTED), switch)
+
     def test_older_logs_say_nothing_of_suspensions(self):
         for fixture in (NEW_LOG.replace('\r\n', '\n'), OLD_LOG):
             text = '\n'.join(sr.render(sr.scan(io.StringIO(fixture)), 500.0, 180.0, 40, False, 'older.log'))

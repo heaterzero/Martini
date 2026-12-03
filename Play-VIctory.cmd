@@ -17,10 +17,12 @@ if not exist "%runner%" (
 )
 if not defined VICTORY_AMBIENT_AIR set "VICTORY_AMBIENT_AIR=1.5"
 if not defined VICTORY_CACHE_DIR set "VICTORY_CACHE_DIR=%LOCALAPPDATA%\VIctory\cache-pareto"
-rem 0.10.6.2.1: the 0.9.x shortcuts off, as in the launcher; set them to 1 before starting to run as 0.10.6.2 did.
+rem 0.10.6.2.1: the 0.9.x shortcuts written out as off, as in the launcher. To run as 0.10.6.2's script did,
+rem set VICTORY_TEXTURE_NO_WAIT=1 before starting (0.10.6.2 left VICTORY_WC_NO_BACK unset, i.e. off).
+rem No VICTORY_WC_NO_BACK_MIN_KB here, as in 0.10.6.2: a manual VICTORY_WC_NO_BACK=1 has no floor
+rem unless VICTORY_WC_NO_BACK_MIN_KB is set too (the launcher sets 1024).
 if not defined VICTORY_TEXTURE_NO_WAIT set "VICTORY_TEXTURE_NO_WAIT=0"
 if not defined VICTORY_WC_NO_BACK set "VICTORY_WC_NO_BACK=0"
-if not defined VICTORY_WC_NO_BACK_MIN_KB set "VICTORY_WC_NO_BACK_MIN_KB=1024"
 if not defined VICTORY_RELAY set "VICTORY_RELAY=2"
 if not defined VICTORY_WIDE_BACK set "VICTORY_WIDE_BACK=1"
 if not defined VICTORY_CARD_REHASH_RUNS set "VICTORY_CARD_REHASH_RUNS=1"
