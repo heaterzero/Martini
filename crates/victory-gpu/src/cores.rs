@@ -5,6 +5,12 @@
 /// The system's processor sets of group 0: each one's id and its efficiency
 /// class (higher is faster).
 fn cpu_sets() -> Vec<(u32, u8)> {
+    cpu_set_records().into_iter().map(|(id, class, _)| (id, class)).collect()
+}
+
+/// [`cpu_sets`] with the core each set is on (`CoreIndex`: the sets of one
+/// core, its logical processors, share it).
+fn cpu_set_records() -> Vec<(u32, u8, u8)> {
     use windows_sys::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut bytes = 0u32;
@@ -24,7 +30,7 @@ fn cpu_sets() -> Vec<(u32, u8)> {
         // SAFETY: the record's type is CpuSet (the only one there is).
         let set = unsafe { &info.Anonymous.CpuSet };
         if set.Group == 0 {
-            sets.push((set.Id, set.EfficiencyClass));
+            sets.push((set.Id, set.EfficiencyClass, set.CoreIndex));
         }
         at += info.Size as usize;
     }
@@ -111,9 +117,104 @@ fn ask(what: &str, from: u32) {
     }
 }
 
+/// The distinct cores among `cores` (each set's `CoreIndex`); `None` if
+/// nothing is known.
+fn count_cores(cores: impl IntoIterator<Item = u8>) -> Option<usize> {
+    let mut seen = [false; 256];
+    for core in cores {
+        seen[usize::from(core)] = true;
+    }
+    let n = seen.iter().filter(|&&s| s).count();
+    (n > 0).then_some(n)
+}
+
+/// The logical processors the process may run on.
+fn logical() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// The processor's cores (group 0's distinct cores; if the system does not
+/// say, half the logical processors), 1 at least. Read once.
+pub fn physical_cores() -> usize {
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        count_cores(cpu_set_records().into_iter().map(|(_, _, core)| core)).unwrap_or_else(|| logical() / 2).max(1)
+    })
+}
+
+/// How many threads of ours the pools that scale with the processor get
+/// when they follow its cores ([`core_plan`]), and from what.
+#[derive(Clone, Copy, Debug)]
+pub struct CorePlan {
+    /// The processor's cores ([`physical_cores`]).
+    pub physical: usize,
+    /// Its logical processors (what the pools are sized by otherwise).
+    pub logical: usize,
+    /// DirectStorage workers: one per core, 4 to 16.
+    pub storage_workers: usize,
+    /// Pipeline makers: one per two cores, 2 to 8.
+    pub pipeline_workers: usize,
+}
+
+fn plan_for(physical: usize, logical: usize) -> CorePlan {
+    CorePlan {
+        physical,
+        logical,
+        storage_workers: physical.clamp(4, 16),
+        pipeline_workers: (physical / 2).clamp(2, 8),
+    }
+}
+
+/// The pools' counts by the processor's cores (`VICTORY_CORE_PLAN=1`; not
+/// given or 0: none, the pools are sized by the logical processors as
+/// before). On 8 cores and 16 logical processors (the Ryzen 7 8700F of the
+/// 2026-12-02 log, which froze for seconds at a time) the logical count gave
+/// 16 DirectStorage workers and 8 pipeline makers, beside 8 list translators
+/// and the title's own threads; the plan gives 8 and 4 there. A count a
+/// pool's own switch gives still wins. Worked out and said once.
+pub fn core_plan() -> Option<CorePlan> {
+    static PLAN: std::sync::OnceLock<Option<CorePlan>> = std::sync::OnceLock::new();
+    *PLAN.get_or_init(|| {
+        if std::env::var_os("VICTORY_CORE_PLAN").is_none_or(|v| v != "1") {
+            return None;
+        }
+        let plan = plan_for(physical_cores(), logical());
+        tracing::info!(
+            physical = plan.physical,
+            logical = plan.logical,
+            storage_workers = plan.storage_workers,
+            pipeline_workers = plan.pipeline_workers,
+            "threads of ours by the processor's cores (VICTORY_CORE_PLAN=1; 0: by its logical processors, as before;              VICTORY_DSTORAGE_WORKERS and VICTORY_PIPELINE_WORKERS still win)"
+        );
+        Some(plan)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_core_plan_gives_storage_a_core_each_and_pipelines_half() {
+        let plan = plan_for(8, 16);
+        assert_eq!((plan.physical, plan.logical, plan.storage_workers, plan.pipeline_workers), (8, 16, 8, 4));
+        let small = plan_for(2, 4);
+        assert_eq!((small.storage_workers, small.pipeline_workers), (4, 2));
+        let one = plan_for(1, 1);
+        assert_eq!((one.storage_workers, one.pipeline_workers), (4, 2));
+        let big = plan_for(64, 128);
+        assert_eq!((big.storage_workers, big.pipeline_workers), (16, 8));
+        assert_eq!(plan_for(12, 24).pipeline_workers, 6);
+    }
+
+    #[test]
+    fn cores_are_counted_once_each() {
+        assert_eq!(count_cores([0, 0, 1, 1, 2, 2, 3, 3]), Some(4));
+        assert_eq!(count_cores([0, 2, 4, 6]), Some(4));
+        assert_eq!(count_cores([255, 0]), Some(2));
+        assert_eq!(count_cores([]), None);
+        assert!(physical_cores() >= 1);
+    }
 
     #[test]
     fn the_fast_cores_are_those_of_the_best_class_if_there_is_a_worse_one() {

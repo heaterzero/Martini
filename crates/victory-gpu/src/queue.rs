@@ -595,6 +595,10 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         return;
     }
     let _called = crate::timeline::span("the title's ExecuteCommandLists");
+    // For the stall watchdog: what this thread is in, and that it submits.
+    let _activity = crate::activity::enter(crate::activity::Activity::ExecuteLists);
+    #[cfg(windows)]
+    crate::host::stall::title_role(crate::host::stall::Role::SubmitsLists);
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::title_thread();
     // Frame generation's latency markers: the frame's render submission.
@@ -937,6 +941,10 @@ extern "system" fn present(
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::copystat::present_begins();
     let called = crate::timeline::span("the title's Present");
+    // For the stall watchdog: what this thread is in, and that it presents.
+    let _activity = crate::activity::enter(crate::activity::Activity::Present);
+    #[cfg(windows)]
+    crate::host::stall::title_role(crate::host::stall::Role::Presents);
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::title_thread();
     // Submissions sent to the card and not waited for are settled first,
@@ -960,6 +968,8 @@ extern "system" fn present(
         release_held(forces());
     }
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    #[cfg(windows)]
+    crate::host::stall::title_presented();
     #[cfg(windows)]
     crate::streamline::title_presents(frame);
     if frame.is_power_of_two() {

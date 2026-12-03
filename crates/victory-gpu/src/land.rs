@@ -227,7 +227,9 @@ impl Pool {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn new(name: &'static str, threads: usize) -> &'static Pool {
+    /// A pool of `threads` counting the caller's (`switch` names their count):
+    /// said once its helpers are started.
+    fn new(name: &'static str, switch: &'static str, threads: usize) -> &'static Pool {
         let pool: &'static Pool = Box::leak(Box::new(Pool {
             state: Mutex::new(State { work: None, next: 0, count: 0, running: 0, panicked: false }),
             more: Condvar::new(),
@@ -235,9 +237,10 @@ impl Pool {
             turn: Mutex::new(()),
             threads,
         }));
+        let mut started = 0;
         for i in 1..threads {
             // (A helper that is not there is only missed.)
-            let _ = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || {
+            let spawned = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || {
                 if name == "victory-land" {
                     crate::cores::keep_helper_on_fast_cores(name);
                 } else {
@@ -245,7 +248,9 @@ impl Pool {
                 }
                 pool.help()
             });
+            started += usize::from(spawned.is_ok());
         }
+        tracing::info!("{name} threads started: {started} ({switch})");
         pool
     }
 
@@ -325,7 +330,7 @@ fn take(state: &mut State) -> Option<(Work, usize)> {
 /// [`Pool::each`] on the threads kept for landing.
 pub(crate) fn each(count: usize, f: &(dyn Fn(usize) + Sync)) {
     static POOL: OnceLock<&'static Pool> = OnceLock::new();
-    POOL.get_or_init(|| Pool::new("victory-land", threads())).each(count, f);
+    POOL.get_or_init(|| Pool::new("victory-land", "VICTORY_LAND_THREADS", threads())).each(count, f);
 }
 
 /// [`Pool::each`] on threads kept for the title's bytes under flights' writes
@@ -334,7 +339,7 @@ pub(crate) fn each_under(count: usize, f: &(dyn Fn(usize) + Sync)) {
     static POOL: OnceLock<&'static Pool> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = std::env::var("VICTORY_UNDER_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6usize);
-        Pool::new("victory-under", threads.clamp(1, 16))
+        Pool::new("victory-under", "VICTORY_UNDER_THREADS", threads.clamp(1, 16))
     })
     .each(count, f);
 }
@@ -349,7 +354,7 @@ pub(crate) fn each_view(records: bool, count: usize, f: &(dyn Fn(usize) + Sync))
     POOLS[usize::from(records)]
         .get_or_init(|| {
             let threads = std::env::var("VICTORY_VIEW_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(if records { 6usize } else { 4 });
-            Pool::new(if records { "victory-records" } else { "victory-views" }, threads.clamp(1, 16))
+            Pool::new(if records { "victory-records" } else { "victory-views" }, "VICTORY_VIEW_THREADS", threads.clamp(1, 16))
         })
         .each(count, f);
 }

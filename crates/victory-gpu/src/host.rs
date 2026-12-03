@@ -345,6 +345,7 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
     }
     let started = std::time::Instant::now();
     let object: ID3D12Pageable = object.cast()?;
+    let _making = stall::making_resident();
     // SAFETY: a live heap or resource of the device's.
     let made = unsafe { device.MakeResident(&[Some(object)]) };
     if let Err(e) = &made {
@@ -861,6 +862,7 @@ static WORKING: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::
 /// The thread that holds the submission lock starts (`on`) or stops
 /// working; whether it worked until now.
 fn working(on: bool) -> bool {
+    stall::split_working(on);
     let now = now_us() + 1;
     let since = WORKING[1].swap(if on { now } else { 0 }, Ordering::Relaxed);
     if since != 0 {
@@ -921,21 +923,9 @@ fn card_clock_watch(clock: &'static CardClock) {
         seen = target;
         let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.0 == target && state.1.is_none() {
-            state.1 = Some((std::time::Instant::now(), worked()));
+            state.1 = Some(stall::card_idle_begins());
         }
     }
-}
-
-/// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
-/// frame's time.
-fn card_clock_line(frames: f64, ms: f64) {
-    let [idle, behind, stood] = [0, 1, 2].map(|i| CARD_CLOCK_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
-    tracing::info!(
-        "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
-         {behind:.1} ms of that while the submitting thread was working (the card idle behind us), the rest while the title \
-         had not submitted; the submitting thread stood waiting for the card {stood:.1} ms",
-        if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 }
-    );
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes) and texture
@@ -1022,6 +1012,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     // Tests have no log: the reason goes to their output.
     #[cfg(test)]
     eprintln!("host GPU failure: {text}");
+    stall::before_exit();
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
@@ -4826,6 +4817,7 @@ mod panel;
 mod place;
 mod send;
 pub(crate) use send::{goes_as_words, words_under};
+pub(crate) mod stall;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod spans;
 mod torn;
@@ -5316,10 +5308,7 @@ impl Host {
         state.0 += 1;
         // SAFETY: our queue and the clock's fence.
         let _ = unsafe { self.queue.Signal(&clock.fence, state.0) };
-        if let Some((since, worked_then)) = state.1.take() {
-            CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
-            CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
-        }
+        stall::card_sent(state.1.take());
         drop(state);
         clock.sent.notify_one();
     }
@@ -11221,6 +11210,7 @@ impl Meter {
 
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
+        let _metered = stall::metered();
         #[cfg(feature = "diagnostics")]
         tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
         #[cfg(feature = "diagnostics")]
@@ -11283,7 +11273,7 @@ impl Meter {
         late_line(frames);
         crate::queue::behind_line(frames);
         crate::streamline::line(frames);
-        card_clock_line(frames, ms);
+        stall::window(frames, ms);
         two_queues::line(frames);
         #[cfg(feature = "diagnostics")]
         spans::line(frames);
@@ -12013,6 +12003,7 @@ impl Host {
                     },
                 );
                 let called = crate::streamline::present_called(&presenting);
+                stall::dxgi_present_begins();
                 let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
                 if shown.is_err() && p.presents_tearing {
                     // Refused (full screen, say): at the next refresh from here on.
@@ -12020,6 +12011,7 @@ impl Host {
                     p.presents_tearing = false;
                     let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
                 }
+                stall::dxgi_present_ends();
                 crate::streamline::present_returned(called);
                 crate::streamline::present_ends(presenting);
             }
@@ -12634,6 +12626,7 @@ fn require_direct_heaps(device: &ID3D12Device) {
     );
     tracing::error!("{text}");
     println!("{text}");
+    stall::before_exit();
     std::process::exit(3);
 }
 

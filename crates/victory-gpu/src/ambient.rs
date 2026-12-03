@@ -280,9 +280,8 @@ fn shade() -> [f32; 2] {
         let mut shade = [1.0, 0.6];
         let set = std::env::var("VICTORY_AMBIENT_SHADE").unwrap_or_default();
         for (to, v) in shade.iter_mut().zip(set.split(',')) {
-            if let Ok(v) = v.trim().parse::<f32>() {
-                if v.is_finite() && v >= 0.0 { *to = v; }
-            }
+            if let Ok(v) = v.trim().parse::<f32>()
+                && v.is_finite() && v >= 0.0 { *to = v; }
         }
         shade
     })

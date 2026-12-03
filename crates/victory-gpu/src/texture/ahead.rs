@@ -203,10 +203,12 @@ fn workers() -> Option<&'static ID3D12CommandQueue> {
                     })
                     .ok()?
             };
-            for n in 0..2 {
+            const THREADS: usize = 2;
+            for n in 0..THREADS {
                 let worker = Worker::new(&host.device, queue.clone()).ok()?;
                 std::thread::Builder::new().name(format!("uploads ahead {n}")).spawn(move || worker.work()).ok()?;
             }
+            tracing::info!("uploads ahead threads started: {THREADS} (VICTORY_UPLOAD_AHEAD)");
             Some(Queue(queue))
         })
         .as_ref()

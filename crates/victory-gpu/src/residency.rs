@@ -14,7 +14,7 @@ fn private_target() -> Option<u64> {
     static TARGET: OnceLock<Option<u64>> = OnceLock::new();
     *TARGET.get_or_init(|| {
         let mb = std::env::var("VICTORY_PRIVATE_TARGET_MB").ok()?.trim().parse::<u64>().ok()?;
-        (mb >= 1024 && mb <= 262144).then_some(mb << 20)
+        (1024..=262144).contains(&mb).then_some(mb << 20)
     })
 }
 

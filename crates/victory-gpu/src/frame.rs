@@ -204,6 +204,13 @@ pub(crate) extern "system" fn wait(
         wait = Duration::ZERO;
     }
     let _called = crate::timeline::span("the title's frame wait");
+    // For the stall watchdog: what this thread is in, and that it waits for
+    // the frames.
+    let waiting = crate::activity::enter(crate::activity::Activity::FrameWait);
+    #[cfg(windows)]
+    if origin {
+        crate::host::stall::title_role(crate::host::stall::Role::WaitsForFrame);
+    }
     let hr = if wait > limit {
         std::thread::sleep(limit);
         TIMEOUT
@@ -214,6 +221,7 @@ pub(crate) extern "system" fn wait(
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
+    drop(waiting);
     #[cfg(all(windows, feature = "diagnostics"))]
     {
         use crate::copystat::{C, add};

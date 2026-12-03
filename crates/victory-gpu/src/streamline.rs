@@ -260,7 +260,7 @@ pub fn vram_failed() -> bool { DLSS_OOM.load(Acquire) }
 
 fn block_fg(frame: u64) -> bool {
     if FG_PRESSURE.load(Acquire) { return true; }
-    if DLSS_OOM.load(Acquire) || (frame % 30 == 0 && crate::host::host_made()
+    if DLSS_OOM.load(Acquire) || (frame.is_multiple_of(30) && crate::host::host_made()
         .and_then(|h| h.video_memory_groups())
         .is_some_and(|[own, _]| own[0] != 0 && own[1] >= own[0].saturating_sub(own[0] / 20)))
     {
