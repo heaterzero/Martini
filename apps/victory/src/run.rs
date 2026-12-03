@@ -344,6 +344,9 @@ pub fn run(
     victory_loader::report_crashes();
     victory_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     victory_hle::runtime::use_console_timers();
+    // The stall watchdog (VICTORY_STALL_WATCH=0: none), started before the
+    // title's main thread so that starting it runs none of the title's code.
+    victory_hle::stall::start();
     #[cfg(windows)]
     settings_dump(image.base(), image.info().size_of_image as usize);
     #[cfg(feature = "diagnostics")]

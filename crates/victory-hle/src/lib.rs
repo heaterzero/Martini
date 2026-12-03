@@ -20,6 +20,10 @@ pub use victory_gpu::frames_begun;
 pub mod modules;
 mod registry;
 pub mod runtime;
+/// The stall watchdog (`VICTORY_STALL_WATCH`): what the process did while
+/// the title did not present.
+#[cfg(windows)]
+pub mod stall;
 pub mod storage_stats;
 
 pub use storage_stats::{StorageWindow, storage_depth, storage_oldest_us, storage_window};
