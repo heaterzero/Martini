@@ -1,4 +1,9 @@
 export default {
+  "Wine Red": "أحمر خمري",
+  "Dark charcoal & wine red": "فحمي داكن وأحمر خمري",
+  "VODKA fork": "نسخة متفرعة من VODKA",
+  "Wine version": "إصدار Wine",
+  "Set up Wine": "إعداد Wine",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

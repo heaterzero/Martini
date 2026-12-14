@@ -1,4 +1,6 @@
-# VODKA v0.7.1 stability fork
+# Wine — VODKA v0.7.1 stability fork
+
+Branding modified December 14, 2026. Wine is an independent fork of VODKA by skuza, not WineHQ. The launcher and shared default overlay palette are wine red; compatibility identifiers and executable names are unchanged. See LICENSE and README.md for upstream attribution.
 
 The branch `fork/stability` extends `fork/frametimes`, which starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
 

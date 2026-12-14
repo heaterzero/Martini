@@ -1,4 +1,9 @@
 export default {
+  "Wine Red": "Czerwień wina",
+  "Dark charcoal & wine red": "Ciemny grafit i czerwień wina",
+  "VODKA fork": "Fork VODKA",
+  "Wine version": "Wersja Wine",
+  "Set up Wine": "Skonfiguruj Wine",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

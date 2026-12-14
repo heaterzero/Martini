@@ -1,7 +1,11 @@
-> **Independent development fork · December 14, 2026**
+> **Wine — independent development fork · December 14, 2026**
 > Start with [the stability guide](VODKA-Stability-Guide.md) and [FORK.md](FORK.md) for the experimental profiles, tests and local frame report. The following instructions describe upstream VODKA v0.7.1.
 
-# VODKA
+# Wine
+
+Wine is an independently modified launcher and runtime fork of VODKA by skuza, based on the Stability Dev 10 branch. It is not affiliated with VODKA upstream or the WineHQ project. The original copyright and GPL-3.0-or-later license notices are retained. Wine changes the launcher wordmark and default palette; runtime executable names and compatibility identifiers intentionally remain unchanged. The original VODKA documentation and community links below are provided for attribution and reference, not as Wine release links.
+
+## Upstream VODKA documentation
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
 

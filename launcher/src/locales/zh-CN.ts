@@ -1,5 +1,10 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Wine Red": "葡萄酒红",
+  "Dark charcoal & wine red": "深炭色与葡萄酒红",
+  "VODKA fork": "VODKA 分支",
+  "Wine version": "Wine 版本",
+  "Set up Wine": "设置 Wine",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

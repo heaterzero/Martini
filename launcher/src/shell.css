@@ -1,5 +1,5 @@
 /* ============================================================================
- * VODKA launcher shell: Downhill Revived's layout on VODKA's ember palette.
+ * Wine launcher shell: upstream VODKA layout with a wine-red palette.
  *
  * Loaded after style.css and layered over it. Every colour below comes from
  * the 14 theme tokens (theme.css / Palette Studio), so all presets, light ones
@@ -205,8 +205,8 @@ select:disabled {
   font-size: 30px;
   line-height: 0.86;
   letter-spacing: -0.02em;
-  text-transform: uppercase;
-  color: var(--fg);
+  text-transform: none;
+  color: var(--accent);
 }
 
 .wordmark-by {

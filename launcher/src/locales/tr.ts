@@ -1,4 +1,9 @@
 export default {
+  "Wine Red": "Şarap kırmızısı",
+  "Dark charcoal & wine red": "Koyu antrasit ve şarap kırmızısı",
+  "VODKA fork": "VODKA çatalı",
+  "Wine version": "Wine sürümü",
+  "Set up Wine": "Wine'yı kur",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

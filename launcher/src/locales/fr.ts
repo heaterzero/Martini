@@ -1,6 +1,11 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Wine Red": "Rouge vin",
+  "Dark charcoal & wine red": "Anthracite et rouge vin",
+  "VODKA fork": "Fork de VODKA",
+  "Wine version": "Version de Wine",
+  "Set up Wine": "Configurer Wine",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

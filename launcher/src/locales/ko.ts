@@ -1,6 +1,11 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Wine Red": "와인 레드",
+  "Dark charcoal & wine red": "다크 차콜과 와인 레드",
+  "VODKA fork": "VODKA 포크",
+  "Wine version": "Wine 버전",
+  "Set up Wine": "Wine 초기 설정",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

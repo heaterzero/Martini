@@ -1,5 +1,10 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Wine Red": "Винный красный",
+  "Dark charcoal & wine red": "Тёмный угольный и винный красный",
+  "VODKA fork": "Форк VODKA",
+  "Wine version": "Версия Wine",
+  "Set up Wine": "Настроить Wine",
   "Performance advisor": "Performance advisor",
   "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
   "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",

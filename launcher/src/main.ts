@@ -789,7 +789,7 @@ function getPageTitleHtml(): string {
   if (tab !== 'Play') return esc(t(tab))
   if (process?.active && process.kind === 'play') return tx('Playing')
   if (process?.active && process.kind === 'shaders') return esc(t('Prepare Shaders'))
-  if (!ready) return tx('Set up VODKA')
+  if (!ready) return tx('Set up Wine')
   return esc(t('Ready to play'))
 }
 
@@ -2493,7 +2493,7 @@ function drawSettingsTabContent(): void {
       <div class="flat-rows">
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-label">${tx('VODKA version')}</span>
+            <span class="setting-label">${tx('Wine version')}</span>
             <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 10</bdi></p>
           </div>
           <div class="setting-control-cell">
@@ -4984,9 +4984,9 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="VODKA ${tx('by skuza')}">
-            <span class="wordmark-name" data-tauri-drag-region>VODKA</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+          <div class="wordmark" data-tauri-drag-region aria-label="Wine — VODKA ${tx('by skuza')}">
+            <span class="wordmark-name" data-tauri-drag-region>Wine</span>
+            <span class="wordmark-by" data-tauri-drag-region title="VODKA ${tx('by skuza')}">${tx('VODKA fork')}</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${TABS.map(
