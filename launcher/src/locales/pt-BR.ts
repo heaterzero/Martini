@@ -1,4 +1,14 @@
 export default {
+  "Performance advisor": "Performance advisor",
+  "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
+  "Anisotropic filtering minimum (experimental)": "Anisotropic filtering minimum (experimental)",
+  "Raises only existing ordinary dynamic anisotropic samplers. Auto keeps game filtering. Higher values may cost GPU time. Restart required.": "Raises only existing ordinary dynamic anisotropic samplers. Auto keeps game filtering. Higher values may cost GPU time. Restart required.",
+  "Collecting fresh gameplay telemetry. No settings are changed automatically.": "Collecting fresh gameplay telemetry. No settings are changed automatically.",
+  "Sustained VRAM pressure. Compare automatic budgets and Streaming, or one lower texture-detail level. Confirm quality before keeping changes.": "Sustained VRAM pressure. Compare automatic budgets and Streaming, or one lower texture-detail level. Confirm quality before keeping changes.",
+  "Native FPS remains below the selected target. Compare a lower render resolution at fixed settings; capture CPU and GPU timings to identify the limit.": "Native FPS remains below the selected target. Compare a lower render resolution at fixed settings; capture CPU and GPU timings to identify the limit.",
+  "Repeated long-tail frame times. Compare warmed routes and inspect shader, copy and synchronization waits. FPS alone cannot identify the cause.": "Repeated long-tail frame times. Compare warmed routes and inspect shader, copy and synchronization waits. FPS alone cannot identify the cause.",
+  "No sustained pressure or pacing signal detected in recent samples. Continue testing; this is not a stability guarantee.": "No sustained pressure or pacing signal detected in recent samples. Continue testing; this is not a stability guarantee.",
+
   "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.",
   "Strict (experimental)": "Strict (experimental)",
   "Latest reported memory sample": "Latest reported memory sample",

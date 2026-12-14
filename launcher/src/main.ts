@@ -1,5 +1,6 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
+import { newAdvisor, observeMemory, observeFrame, advice, adviceText } from './performanceAdvisor'
 import { stabilityPreset } from './stabilityPreset'
 import { recoveryPreset } from './recoveryPreset'
 import { decodeProfile, validateProfile, decodeBenchmarkProfile } from './stabilityProfiles'
@@ -207,6 +208,7 @@ let capturingBind: { action: string; index: number | null } | null = null
 let lookKeysOpen = false
 
 let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
+let advisor = newAdvisor()
 let shaderStats = new ShaderStats()
 let shaderResult: { interrupted: boolean } | undefined
 
@@ -758,6 +760,7 @@ function scheduleColorSave(): void {
 
 function resetLiveMetrics(kind: ProcessKind): void {
   telemetry = { startedAt: Date.now(), fps: null, frameMs: null }
+  advisor = newAdvisor()
   if (kind === 'shaders') {
     shaderStats = new ShaderStats()
     shaderResult = undefined
@@ -767,6 +770,9 @@ function resetLiveMetrics(kind: ProcessKind): void {
 function ingestLogMetrics(line: LogLine): void {
   const text = line.text
   if (process?.active && process.kind === 'play' && updateFrameMetrics(telemetry, text)) {
+    const now = Date.now()
+    if (/\bcard memory summary\b/.test(text)) observeMemory(advisor, telemetry, now)
+    else if (/\btimes between presents over\b/.test(text)) observeFrame(advisor, telemetry, Number(settingValue('frame_rate')), now)
     updateHeroLiveReadout()
     updateTopbarLiveChip()
   }
@@ -1116,6 +1122,11 @@ function updateHeroLiveReadout(): void {
   const fpsEl = el('telemetry-fps')
   const msEl = el('telemetry-ms')
   const cardEl = el('telemetry-card')
+  const adviceEl = el('telemetry-advice')
+  if (adviceEl) {
+    const message = t(adviceText[advice(advisor, Date.now())])
+    if (adviceEl.textContent !== message) adviceEl.textContent = message
+  }
   if (elapsedEl) {
     elapsedEl.textContent = telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'
   }
@@ -1454,6 +1465,10 @@ function renderPlay(): string {
         <div class="live-stat">
           <span class="live-stat-label">${tx('Session')}</span>
           <span class="live-stat-val" id="telemetry-elapsed">00:00</span>
+        </div>
+        <div class="live-stat" style="grid-column: 1 / -1">
+          <span class="live-stat-label">${tx('Performance advisor')}</span>
+          <span id="telemetry-advice" role="status">${tx(adviceText.collecting)}</span>
         </div>
       </section>`}
         <div class="callout" id="shader-result" hidden>
@@ -2418,7 +2433,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('Stability comparison profiles')}</span>
-            <p class="setting-desc">${tx('Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.')}</p>
+            <p class="setting-desc">${tx('Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.')}</p>
           </div>
           <div class="setting-control-cell stability-slots">
             ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
@@ -2479,7 +2494,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 6</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 10</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">

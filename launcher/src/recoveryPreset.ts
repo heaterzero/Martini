@@ -17,5 +17,6 @@ export function recoveryPreset(): Partial<LaunchOptions> {
     streamBudget: null,
     keptMipsMb: null,
     mipBias: null,
+    anisotropyFloor: 'auto',
   }
 }

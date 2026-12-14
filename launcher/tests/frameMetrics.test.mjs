@@ -44,3 +44,8 @@ test('memory summaries use the effective budget and preserve FPS',()=>{
   assert.ok(updateFrameMetrics(stats,'card memory summary card_mb=6000 budget_mb=7500 level=9'))
   assert.equal(stats.texturePressure,undefined);assert.equal(stats.minHeadroomMb,undefined)
 })
+
+test('p99 is taken from the native interval summary, cleared when absent',()=>{
+ const stats=session();updateFrameMetrics(stats,'times between presents over 100 frames: shortest 10.0 ms, median 15.0, 95th percentile 20.0, 99th 48.5, longest 90.0; total interval 2000000 us');
+ assert.equal(stats.p99Ms,48.5);updateFrameMetrics(stats,report(100,2000000));assert.equal(stats.p99Ms,undefined);
+});

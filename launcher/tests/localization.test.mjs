@@ -11,6 +11,7 @@ import {
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
 import { PALETTE_PRESETS } from '../src/palette.ts'
 import { ShaderStats } from '../src/shaderStats.ts'
+import { newAdvisor, adviceText } from '../src/performanceAdvisor.ts'
 
 // Resolve the extensionless imports that Vite normally handles.
 registerHooks({
@@ -156,7 +157,7 @@ test('the Play page keeps preparation results and cancellation available while t
   const render = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'renderPlay')
   const state = {
     tx: esc, icons: {}, renderFactsBarInner: () => '', renderFirstRunSetup: () => 'SETUP',
-    renderQuickGraphicsInner: () => 'QUICK',
+    renderQuickGraphicsInner: () => 'QUICK', adviceText,
   }
   runInNewContext(ts.transpileModule(render.getText(), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -181,7 +182,7 @@ test('the Prepare drawer localizes memory limits separately from progress and cl
   const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
   const notice = {}, progress = {}, percent = {}
   const elements = { 'shader-drawer': {}, 'shader-compile-limit': notice, 'shader-msg': progress, 'shader-pct': percent }
-  const state = { process: { active: true, kind: 'shaders' }, ShaderStats, el: id => elements[id], t, getLanguage }
+  const state = { process: { active: true, kind: 'shaders' }, ShaderStats, el: id => elements[id], t, getLanguage, newAdvisor }
   runInNewContext(ts.transpileModule(functions.map(fn => fn.getText(main)).join('\n'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText, state)

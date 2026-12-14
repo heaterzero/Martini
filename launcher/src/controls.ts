@@ -333,6 +333,13 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'anisotropyFloor',
+    label: 'Anisotropic filtering minimum (experimental)',
+    description: 'Raises only existing ordinary dynamic anisotropic samplers. Auto keeps game filtering. Higher values may cost GPU time. Restart required.',
+    control: 'select',
+    choices: [['auto', 'Auto'], ['4', '4×'], ['8', '8×'], ['16', '16×']],
+  },
+  {
     key: 'mipBias',
     label: 'Texture Mip Bias',
     description: 'Lower values sharpen textures but may cause shimmer.',
@@ -528,6 +535,7 @@ export const graphicsTabFields: string[] = [
   'frame_rate',
   'texture_detail',
   'textureStability',
+  'anisotropyFloor',
   'gamma',
   'first_person',
   'first_person_fov',

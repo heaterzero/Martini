@@ -90,6 +90,7 @@ pub struct LaunchOptions {
     pub dlss_int8: String,
     pub rt: String,
     pub mip_bias: Option<f32>,
+    pub anisotropy_floor: String,
     pub texture_stability: String,
     pub pipeline_workers: String,
     pub translator_workers: String,
@@ -139,6 +140,7 @@ impl Default for LaunchOptions {
             dlss_int8: "off".into(),
             rt: "hardware".into(),
             mip_bias: None,
+            anisotropy_floor: "auto".into(),
             texture_stability: "off".into(),
             pipeline_workers: "auto".into(),
             translator_workers: "auto".into(),
@@ -409,6 +411,7 @@ impl Config {
         ensure!(matches!(options.submission_strategy.as_str(), "auto" | "unsplit" | "two" | "three"), "Invalid CPU submission strategy");
         ensure!(matches!(options.history_guard.as_str(), "auto" | "on" | "off"), "Invalid temporal history policy");
         ensure!(matches!(options.pressure_recovery.as_str(), "auto" | "on" | "off"), "Invalid memory recovery policy");
+        ensure!(matches!(options.anisotropy_floor.as_str(), "auto" | "4" | "8" | "16"), "Invalid anisotropy floor");
         ensure!(matches!(options.rr_guide_age.as_str(), "auto" | "1" | "2" | "4"), "Invalid RR guide age");
         ensure!(
             options.mip_bias.is_none_or(f32::is_finite),
@@ -614,6 +617,11 @@ mod tests {
         assert_eq!(cfg.launch.pipeline_workers, "auto");
         assert_eq!(cfg.launch.translator_workers, "auto");
         assert_eq!(cfg.launch.submission_strategy, "auto");
+        assert_eq!(cfg.launch.anisotropy_floor, "auto");
+        cfg.launch.anisotropy_floor = "32".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.anisotropy_floor = "8".into();
+        cfg.validate().unwrap();
         cfg.launch.translator_workers = "32".into();
         assert!(cfg.validate().is_err());
         cfg.launch.translator_workers = "6".into();

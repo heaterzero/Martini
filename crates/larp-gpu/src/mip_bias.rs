@@ -217,9 +217,35 @@ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     adjust(crate::sampler::console(words))
 }
 
-/// Apply the optional offset and then the selected stability floor.
-/// With both switches off, return the descriptor unchanged.
+/// Parse the opt-in minimum for ordinary dynamic anisotropic samplers.
+fn parse_anisotropy(value: &str) -> Option<u32> {
+    match value.trim() {
+        "4" => Some(4), "8" => Some(8), "16" => Some(16), _ => None,
+    }
+}
+
+fn anisotropy_floor() -> Option<u32> {
+    static FLOOR: OnceLock<Option<u32>> = OnceLock::new();
+    *FLOOR.get_or_init(|| std::env::var("LARP_ANISOTROPY_FLOOR").ok().and_then(|v| parse_anisotropy(&v)))
+}
+
+// Never convert a filter or affect comparison/reduction/static samplers.
+// Only raise existing ordinary anisotropic filtering with a usable mip range.
+fn apply_anisotropy(mut desc: D3D12_SAMPLER_DESC, floor: Option<u32>) -> D3D12_SAMPLER_DESC {
+    if let Some(floor) = floor
+        && desc.Filter == D3D12_FILTER_ANISOTROPIC
+        && desc.MinLOD.is_finite() && desc.MaxLOD.is_finite() && desc.MinLOD < desc.MaxLOD
+        && (1..=16).contains(&desc.MaxAnisotropy)
+    {
+        desc.MaxAnisotropy = desc.MaxAnisotropy.max(floor);
+    }
+    desc
+}
+
+/// Apply the optional anisotropy minimum, offset and selected stability floor.
+/// With all three policies off, return the descriptor unchanged.
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    let desc = apply_anisotropy(desc, anisotropy_floor());
     let mode = mode();
     let floor = crate::stability::mode().bias_floor();
     if mode == Mode::Off && floor.is_none() {
@@ -253,6 +279,28 @@ pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anisotropy_floor_changes_only_existing_plain_anisotropic_samplers() {
+        let original = D3D12_SAMPLER_DESC { Filter: D3D12_FILTER_ANISOTROPIC,
+            MaxAnisotropy: 4, MinLOD: 0.0, MaxLOD: 12.0, ..Default::default() };
+        assert_eq!(apply_anisotropy(original, None).MaxAnisotropy, 4);
+        assert_eq!(apply_anisotropy(original, Some(8)).MaxAnisotropy, 8);
+        assert_eq!(apply_anisotropy(original, Some(4)).MaxAnisotropy, 4);
+        let stronger = D3D12_SAMPLER_DESC { MaxAnisotropy: 16, ..original };
+        assert_eq!(apply_anisotropy(stronger, Some(8)).MaxAnisotropy, 16);
+        for filter in [D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_FILTER_COMPARISON_ANISOTROPIC,
+            D3D12_FILTER_MINIMUM_ANISOTROPIC, D3D12_FILTER_MAXIMUM_ANISOTROPIC] {
+            let desc = D3D12_SAMPLER_DESC { Filter: filter, ..original };
+            assert_eq!(apply_anisotropy(desc, Some(16)).MaxAnisotropy, 4);
+        }
+        for max_lod in [0.0, f32::NAN, f32::INFINITY] {
+            let desc = D3D12_SAMPLER_DESC { MaxLOD: max_lod, ..original };
+            assert_eq!(apply_anisotropy(desc, Some(16)).MaxAnisotropy, 4);
+        }
+        for invalid in ["auto", "0", "32", "-1", "bad"] { assert_eq!(parse_anisotropy(invalid), None); }
+        assert_eq!(parse_anisotropy("16"), Some(16));
+    }
 
     fn desc(words: impl FnOnce(&mut [u32; 27])) -> D3D12_SAMPLER_DESC {
         let mut w = [0u32; 27];

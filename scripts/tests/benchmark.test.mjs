@@ -33,7 +33,7 @@ test('recommendations require visual verification and non-overlapping FPS ranges
 });
 
 test('measured tuning exports only a single varied policy from matching builds and verified comparisons',()=>{
- const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',rrGuideAge:'auto',frameTiming:true,gpuTiming:false};
+ const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'auto',frameTiming:true,gpuTiming:false};
  const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['a'],candidateBuilds:['a']};
  const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
  assert.deepEqual(tuningProfile(result,manifest),{version:1,verdict:'candidate-for-confirmation',profile:manifest.candidateProfile});
@@ -46,4 +46,13 @@ test('measured tuning exports only a single varied policy from matching builds a
  assert.equal(tuningProfile({...result,baselineBuilds:[''],candidateBuilds:['']},manifest),null);
  assert.equal(tuningProfile({...result,...compare(runs([30,31,32]),runs([31,32,33]))},manifest),null);
  assert.deepEqual(tuningProfile({...result,...compare(runs([35,36,37]),runs([30,31,32]))},manifest)?.profile,profile);
+});
+
+test('performance tuner rejects newly dropped draws or worse pressure and holds over-budget trials',()=>{
+ const a=runs([30,31,32]).map(r=>({...r,drops:0,pressure:0,min:200}));
+ const b=runs([35,36,37]).map(r=>({...r,drops:0,pressure:0,min:200}));
+ assert.equal(recommendation(compare(a,b),true).verdict,'candidate-for-confirmation');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:1}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:2}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,min:-1}))),true).verdict,'hold');
 });

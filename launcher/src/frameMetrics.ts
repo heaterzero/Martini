@@ -24,6 +24,9 @@ export function updateFrameMetrics(stats: LiveTelemetry, text: string): boolean 
     if (!Number.isSafeInteger(frames) || !Number.isSafeInteger(us) || frames <= 0 || us <= 0) return false
     stats.fps = frames * 1e6 / us
     stats.frameMs = us / (frames * 1000)
+    const tail = text.match(/\b99th(?: percentile)? (\d+(?:\.\d+)?)/)
+    const p99 = tail ? Number(tail[1]) : NaN
+    stats.p99Ms = Number.isFinite(p99) && p99 >= 0 ? p99 : undefined
     stats.hasIntervalTotal = true
     return true
   }

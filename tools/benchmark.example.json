@@ -52,7 +52,8 @@
     "frameTiming": true,
     "gpuTiming": false,
     "translatorWorkers": "auto",
-    "submissionStrategy": "auto"
+    "submissionStrategy": "auto",
+    "anisotropyFloor": "auto"
   },
   "candidateProfile": {
     "textureStability": "streaming",
@@ -64,6 +65,7 @@
     "frameTiming": true,
     "gpuTiming": false,
     "translatorWorkers": "6",
-    "submissionStrategy": "auto"
+    "submissionStrategy": "auto",
+    "anisotropyFloor": "auto"
   }
 }

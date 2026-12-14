@@ -11,6 +11,7 @@ const choices = {
   submissionStrategy: ['auto', 'unsplit', 'two', 'three'],
   prepareMode: ['full', 'balanced', 'fast'],
   rrGuideAge: ['auto', '1', '2', '4'],
+  anisotropyFloor: ['auto', '4', '8', '16'],
 } as const
 const toggles = ['frameTiming', 'gpuTiming'] as const
 type Key = keyof typeof choices | typeof toggles[number]
@@ -35,12 +36,12 @@ export function decodeProfile(raw: string | null): StabilityProfile | null {
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     // Older local slots used the runtime's automatic scheduling.
-    return validateProfile({ translatorWorkers: 'auto', submissionStrategy: 'auto', ...value })
+    return validateProfile({ translatorWorkers: 'auto', submissionStrategy: 'auto', anisotropyFloor: 'auto', ...value })
   } catch { return null }
 }
 
 /** An offline benchmark may choose a profile, but cannot silently write settings.
- * Only the ten allowlisted launch controls cross the import boundary. */
+ * Only the eleven allowlisted launch controls cross the import boundary. */
 export function decodeBenchmarkProfile(raw: string): StabilityProfile | null {
   if (raw.length > 1024 * 1024) return null
   try {

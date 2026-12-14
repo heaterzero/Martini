@@ -43,6 +43,12 @@ export function recommendation(result, qualityVerified = false) {
   const { baseline: a, candidate: b } = result;
   const fields = ['fps','low','p99','perMin'];
   if (!fields.every(k => a[k] && b[k])) return { verdict: 'hold', reason: 'Complete FPS, low, p99 and matched hitch metrics required.' };
+  if (a.drops && b.drops && b.drops.max > 0 && b.drops.max > a.drops.max)
+    return { verdict: 'retain-baseline', reason: 'Candidate introduced or increased dropped draws.' };
+  if (a.pressure && b.pressure && b.pressure.min > a.pressure.max)
+    return { verdict: 'retain-baseline', reason: 'Candidate increased texture pressure beyond observed repeat ranges.' };
+  if (a.min && b.min && a.min.min >= 0 && b.min.min < 0)
+    return { verdict: 'hold', reason: 'Candidate exceeded the reported VRAM budget in at least one run.' };
   if (b.fps.max < a.fps.min || b.low.max < a.low.min || b.p99.min > a.p99.max || b.perMin.min > a.perMin.max)
     return { verdict: 'retain-baseline', reason: 'At least one candidate metric regressed beyond observed repeat ranges.' };
   if (b.fps.min > a.fps.max && b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median)

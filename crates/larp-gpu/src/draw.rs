@@ -2955,14 +2955,19 @@ impl<T> Picks<T> {
 /// `ranges` in order, those that meet joined.
 fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
-    let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
-    for (start, end) in ranges {
-        match out.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => out.push((start, end)),
+    let mut write = 0usize;
+    for read in 0..ranges.len() {
+        let (start, end) = ranges[read];
+        if write != 0 && start <= ranges[write - 1].1 {
+            let last = &mut ranges[write - 1];
+            last.1 = last.1.max(end);
+        } else {
+            ranges[write] = (start, end);
+            write += 1;
         }
     }
-    out
+    ranges.truncate(write);
+    ranges
 }
 
 /// Whether one of the ranges of [`joined`] meets `[start, end)`.
@@ -10613,6 +10618,16 @@ mod picks_tests {
             }
         }
         by_id.into_iter().map(|(id, (f, t))| (id, f, t)).collect()
+    }
+
+    #[test]
+    fn joined_reuses_storage_and_preserves_range_union() {
+        let ranges = vec![(12, 15), (5, 8), (8, 12), (1, 2), (6, 7), (20, u64::MAX)];
+        let ptr = ranges.as_ptr();
+        let joined = super::joined(ranges);
+        assert_eq!(joined.as_ptr(), ptr);
+        assert_eq!(joined, [(1, 2), (5, 15), (20, u64::MAX)]);
+        assert!(super::joined(Vec::new()).is_empty());
     }
 
     #[test]

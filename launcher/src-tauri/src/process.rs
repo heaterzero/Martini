@@ -364,6 +364,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
+    "LARP_ANISOTROPY_FLOOR",
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
 ];
@@ -612,6 +613,9 @@ fn prepare_command_for_adapter(
             }
             _ => {}
         }
+    }
+    if launch.anisotropy_floor != "auto" {
+        child.env("LARP_ANISOTROPY_FLOOR", &launch.anisotropy_floor);
     }
     if let Some(bias) = launch.mip_bias {
         child.env("LARP_MIP_BIAS", bias.to_string());
@@ -3109,6 +3113,7 @@ mod tests {
         cfg.launch.history_guard = "on".into();
         cfg.launch.pressure_recovery = "off".into();
         cfg.launch.rr_guide_age = "2".into();
+        cfg.launch.anisotropy_floor = "8".into();
         cfg.launch.frame_timing = true;
         cfg.launch.gpu_timing = true;
         for kind in [Kind::Play, Kind::Shaders] {
@@ -3118,6 +3123,7 @@ mod tests {
             assert_eq!(child_env(&child, "VODKA_HISTORY_GUARD"), Some("on".as_ref()));
             assert_eq!(child_env(&child, "VODKA_PRESSURE_RECOVERY"), Some("off".as_ref()));
             assert_eq!(child_env(&child, "LARP_RR_FRESH_FRAMES"), Some("2".as_ref()));
+            assert_eq!(child_env(&child, "LARP_ANISOTROPY_FLOOR"), Some("8".as_ref()));
             if kind == Kind::Play {
                 assert_eq!(child_env(&child, "LARP_LOG_FRAME_SAMPLES"), Some("1".as_ref()));
                 assert_eq!(child_env(&child, "LARP_CARD_TIMES"), Some("1".as_ref()));

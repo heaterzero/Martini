@@ -19,5 +19,6 @@ export function stabilityPreset(hardware: Hardware | undefined): Partial<LaunchO
     cardBudget: null,
     keptMipsMb: null,
     mipBias: null,
+    anisotropyFloor: 'auto',
   }
 }
