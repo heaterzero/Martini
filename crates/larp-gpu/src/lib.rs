@@ -16,6 +16,7 @@
 //! `present` (swap chain).
 
 mod stability;
+mod quality_governor;
 mod submitzones;
 mod submitahead;
 pub mod framewaits;

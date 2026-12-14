@@ -585,7 +585,9 @@ fn prepare_command_for_adapter(
     }
     child.env("VODKA_TEXTURE_STABILITY", &launch.texture_stability)
         .env("VODKA_HISTORY_GUARD", &launch.history_guard)
-        .env("VODKA_PRESSURE_RECOVERY", &launch.pressure_recovery);
+        .env("VODKA_PRESSURE_RECOVERY", &launch.pressure_recovery)
+        .env("VODKA_ADAPTIVE_QUALITY", if kind == Kind::Play && launch.adaptive_quality { "1" } else { "0" })
+        .env("VODKA_TLAS_CACHE", if kind == Kind::Play && launch.tlas_cache { "1" } else { "0" });
     if launch.rr_guide_age != "auto" {
         child.env("LARP_RR_FRESH_FRAMES", &launch.rr_guide_age);
     }
@@ -3107,11 +3109,15 @@ mod tests {
         cfg.launch.prepare_mode = "balanced".into();
         let child = prepare_command(&cfg, root, Kind::Play).unwrap();
         assert_eq!(child_env(&child, "VODKA_TEXTURE_STABILITY"), Some("off".as_ref()));
+        assert_eq!(child_env(&child, "VODKA_ADAPTIVE_QUALITY"), Some("0".as_ref()));
+        assert_eq!(child_env(&child, "VODKA_TLAS_CACHE"), Some("0".as_ref()));
         assert!(!child.get_envs().any(|(key, _)| key == "LARP_IN_WORLD_PIPELINE_WORKERS"));
         cfg.launch.texture_stability = "balanced".into();
         cfg.launch.pipeline_workers = "2".into();
         cfg.launch.history_guard = "on".into();
         cfg.launch.pressure_recovery = "off".into();
+        cfg.launch.adaptive_quality = true;
+        cfg.launch.tlas_cache = true;
         cfg.launch.rr_guide_age = "2".into();
         cfg.launch.anisotropy_floor = "8".into();
         cfg.launch.frame_timing = true;
@@ -3122,6 +3128,9 @@ mod tests {
             assert_eq!(child_env(&child, "LARP_IN_WORLD_PIPELINE_WORKERS"), Some("2".as_ref()));
             assert_eq!(child_env(&child, "VODKA_HISTORY_GUARD"), Some("on".as_ref()));
             assert_eq!(child_env(&child, "VODKA_PRESSURE_RECOVERY"), Some("off".as_ref()));
+            let trial = if kind == Kind::Play { "1" } else { "0" };
+            assert_eq!(child_env(&child, "VODKA_ADAPTIVE_QUALITY"), Some(trial.as_ref()));
+            assert_eq!(child_env(&child, "VODKA_TLAS_CACHE"), Some(trial.as_ref()));
             assert_eq!(child_env(&child, "LARP_RR_FRESH_FRAMES"), Some("2".as_ref()));
             assert_eq!(child_env(&child, "LARP_ANISOTROPY_FLOOR"), Some("8".as_ref()));
             if kind == Kind::Play {

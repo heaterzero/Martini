@@ -9,6 +9,8 @@ export function recoveryPreset(): Partial<LaunchOptions> {
     textureStability: 'streaming',
     historyGuard: 'on',
     pressureRecovery: 'on',
+    adaptiveQuality: false,
+    tlasCache: false,
     pipelineWorkers: 'auto',
     translatorWorkers: 'auto',
     submissionStrategy: 'auto',

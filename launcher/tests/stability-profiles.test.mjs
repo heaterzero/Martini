@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { validateProfile, decodeProfile, decodeBenchmarkProfile } from '../src/stabilityProfiles.ts'
-const valid={textureStability:'strict',historyGuard:'on',pressureRecovery:'auto',pipelineWorkers:'2',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'2',frameTiming:true,gpuTiming:false}
-test('only the eleven validated policy values are stored and restored',()=>{
+const valid={textureStability:'strict',historyGuard:'on',pressureRecovery:'auto',pipelineWorkers:'2',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'2',frameTiming:true,gpuTiming:false,adaptiveQuality:false,tlasCache:false}
+test('only the thirteen validated policy values are stored and restored',()=>{
   const p=validateProfile({...valid, paths:{gameDir:'wrong'},disableNativeMods:true, resolution:'123'})
   assert.deepEqual(p,valid)
   assert.deepEqual(decodeProfile(JSON.stringify(p)),valid)
 })
 test('old local slots migrate to automatic scheduling but old benchmark profiles cannot assert a measured CPU policy',()=>{
-  const { translatorWorkers, submissionStrategy, anisotropyFloor, ...old }=valid
+  const { translatorWorkers, submissionStrategy, anisotropyFloor, adaptiveQuality, tlasCache, ...old }=valid
   assert.deepEqual(decodeProfile(JSON.stringify(old)),valid)
   assert.equal(validateProfile(old),null)
   assert.equal(validateProfile({...valid,translatorWorkers:'0'}),null)
@@ -29,4 +29,10 @@ test('benchmark import validates the decision and allowlisted policy fields only
   assert.equal(decodeBenchmarkProfile(JSON.stringify({...result,tuning:{...result.tuning,profile:{...valid,pipelineWorkers:'4'}}})),null)
   assert.equal(decodeBenchmarkProfile('x'.repeat(1024*1024+1)),null)
   assert.equal(decodeBenchmarkProfile('not json'),null)
+})
+
+test('adaptive quality cannot be imported as a matched-quality benchmark winner',()=>{
+  const result={recommendation:{verdict:'candidate-for-confirmation'},tuning:{version:1,verdict:'candidate-for-confirmation',profile:{...valid,adaptiveQuality:true}}}
+  assert.equal(decodeBenchmarkProfile(JSON.stringify(result)),null)
+  assert.equal(decodeProfile(JSON.stringify(result.tuning.profile)).adaptiveQuality,true)
 })

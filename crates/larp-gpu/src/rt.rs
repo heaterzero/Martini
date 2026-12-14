@@ -161,6 +161,7 @@ const NONE: u32 = u32::MAX;
 /// the empty top level and the counters' buffer.
 struct Ready {
     device: ID3D12Device5,
+    tlas_sizes: Mutex<TlasSizes>,
     decode: Pass,
     positions: Pass,
     /// The empty top level (built and run before anything could bind it),
@@ -290,6 +291,7 @@ fn make_ready() -> Option<Ready> {
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
     Some(Ready {
         device,
+        tlas_sizes: Mutex::new(TlasSizes::default()),
         decode,
         positions,
         empty,
@@ -2886,8 +2888,7 @@ fn size_job(ready: &Ready, job: &mut Job) {
     // transform. Only presence, never the stand-in address, enters the hash.
     job.geom_sig = geom_signature(job.top, job.count, &geometries);
     let inputs = host_inputs(job.top, job.flags & !PERFORM_UPDATE, job.count, &geometries, instances);
-    // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-    unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut job.info) };
+    job.info = prebuild_info(ready, &inputs);
 }
 
 thread_local! {
@@ -3247,6 +3248,73 @@ fn host_inputs(
     }
 }
 
+// TLAS size queries depend on CPU-visible input fields, including whether
+// InstanceDescs is null, not the contents of that GPU address. Cache only
+// exact keys, for this Ready/device; BLAS descriptors stay on the old path.
+// https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device5-getraytracingaccelerationstructureprebuildinfo
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TlasKey { flags: i32, count: u32, layout: i32, non_null: bool }
+const TLAS_CACHE_LIMIT: usize = 1024;
+#[derive(Default)]
+struct TlasSizes(BTreeMap<TlasKey, [u64; 3]>);
+impl TlasSizes {
+    fn get(&self, key: TlasKey) -> Option<[u64; 3]> { self.0.get(&key).copied() }
+    fn remember(&mut self, key: TlasKey, sizes: [u64; 3]) {
+        // Full cache: keep the existing entries; uncommon keys are queried.
+        // Never memoize invalid/zero result sizes.
+        if sizes[0] != 0 && self.0.len() < TLAS_CACHE_LIMIT { let _ = self.0.entry(key).or_insert(sizes); }
+    }
+}
+
+fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS)
+    -> D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO
+{
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let cache = *ENABLED.get_or_init(|| std::env::var("VODKA_TLAS_CACHE").is_ok_and(|v| v == "1"));
+    let key = if cache && inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL {
+        // SAFETY: this member is selected by the top-level type.
+        let non_null = unsafe { inputs.Anonymous.InstanceDescs } != 0;
+        Some(TlasKey { flags: inputs.Flags.0, count: inputs.NumDescs, layout: inputs.DescsLayout.0, non_null })
+    } else { None };
+    if let Some(key) = key {
+        if let Ok(sizes) = ready.tlas_sizes.try_lock() {
+            if let Some([result, scratch, update]) = sizes.get(key) {
+                return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+                    ResultDataMaxSizeInBytes: result, ScratchDataSizeInBytes: scratch, UpdateScratchDataSizeInBytes: update,
+                };
+            }
+        }
+    }
+    let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+    // SAFETY: callers supply live CPU-side descriptions; the driver does not read GPU addresses.
+    // Do not hold the cache lock while entering the driver.
+    unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(inputs, &mut info) };
+    if let Some(key) = key {
+        if let Ok(mut sizes) = ready.tlas_sizes.try_lock() {
+            sizes.remember(key, [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
+        }
+    }
+    info
+}
+
+#[cfg(test)]
+#[test]
+fn tlas_prebuild_cache_is_bounded_and_keys_every_input() {
+    let mut cache = TlasSizes::default();
+    let k = TlasKey { flags: 4, count: 50, layout: 0, non_null: true };
+    cache.remember(k, [0, 100, 200]);
+    assert_eq!(cache.get(k), None);
+    cache.remember(k, [256, 512, 0]);
+    assert_eq!(cache.get(k), Some([256, 512, 0]));
+    for other in [TlasKey { flags: 5, ..k }, TlasKey { count: 51, ..k }, TlasKey { layout: 1, ..k }, TlasKey { non_null: false, ..k }] {
+        assert_eq!(cache.get(other), None);
+    }
+    for count in 100..(100 + TLAS_CACHE_LIMIT as u32) { cache.remember(TlasKey { count, ..k }, [256, 512, 0]); }
+    assert_eq!(cache.0.len(), TLAS_CACHE_LIMIT);
+    assert_eq!(cache.get(k), Some([256, 512, 0]));
+    assert_eq!(cache.get(TlasKey { count: 99999, ..k }), None);
+}
+
 /// In place of the DLL's `GetRaytracingAccelerationStructurePrebuildInfo(inputs, stream,
 /// info)`: the sizes (result, scratch, update scratch) the title is told for a structure of the
 /// 24-byte D3D12 inputs at `inputs` (descriptions as the build's, [`header`] and [`describe`]),
@@ -3287,9 +3355,7 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
         }
         let instances = if h.top && h.count > 0 { stand_in } else { 0 };
         let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
-        let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-        unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+        let info = prebuild_info(ready, &inputs);
         Ok((h.top, h.top.then_some(h.count), info))
     });
     match sized {
@@ -3816,6 +3882,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // The distinct destination resources of `descs`, for scoped UAV barriers
     // around the builds (several builds may share one block resource).
     let mut build_resources: Vec<ID3D12Resource> = Vec::new();
+    let mut build_seen = UniqueResources::default();
     // Each build's scratch: the title's (a host address) or a range of the layer's buffer (an
     // offset in it, for a rehydrate).
     let mut build_memory = Vec::new();
@@ -3931,7 +3998,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             };
             build_memory.push((scratch, need, size));
             l.keep(&resource);
-            collect_build_resource(&mut build_resources, &resource);
+            if build_seen.insert(resource.as_raw() as usize) { build_resources.push(resource.clone()); }
             keep_span(l, &span);
             // (a prebuilt structure's range: not handed out again before this list has run,
             // should its memory be taken back first)
@@ -4679,12 +4746,10 @@ fn resource_uav_barrier(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
 /// One scoped UAV barrier per distinct resource in `resources` (several
 /// builds may write ranges of one block resource), in first-seen order.
 fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> Vec<D3D12_RESOURCE_BARRIER> {
-    let mut seen: Vec<*mut core::ffi::c_void> = Vec::new();
+    let mut seen = UniqueResources::default();
     let mut barriers = Vec::new();
     for resource in resources {
-        let ptr = resource.as_raw();
-        if !seen.contains(&ptr) {
-            seen.push(ptr);
+        if seen.insert(resource.as_raw() as usize) {
             barriers.push(resource_uav_barrier(resource));
         }
     }
@@ -4713,11 +4778,44 @@ fn build_barriers(
     uav_barriers_or_global(resources.iter().chain(scratch))
 }
 
-/// Adds `resource` to the distinct build destinations `resources`.
-fn collect_build_resource(resources: &mut Vec<ID3D12Resource>, resource: &ID3D12Resource) {
-    if resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
-        resources.push(resource.clone());
+/// First-seen identity tracking for a build batch. Most batches share a
+/// handful of block resources; large batches switch to hashed membership.
+/// Addresses are never dereferenced here, and the existing holds keep all
+/// resources alive for the barrier call. No changes to DXR flags or barriers.
+#[derive(Default)]
+struct UniqueResources {
+    inline: [usize; 16],
+    len: usize,
+    many: Option<std::collections::HashSet<usize>>,
+}
+
+impl UniqueResources {
+    fn insert(&mut self, id: usize) -> bool {
+        if let Some(many) = &mut self.many { return many.insert(id); }
+        if self.inline[..self.len].contains(&id) { return false; }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = id;
+            self.len += 1;
+            return true;
+        }
+        let mut many: std::collections::HashSet<_> = self.inline.into_iter().collect();
+        let added = many.insert(id);
+        self.many = Some(many);
+        added
     }
+}
+
+#[cfg(test)]
+#[test]
+fn resource_identity_tracking_matches_linear_first_seen_order() {
+    let mut fast = UniqueResources::default();
+    let mut reference = Vec::new();
+    for id in (0..1000usize).map(|n| (n * 37) % 97).chain([0, 1, 96, 99]) {
+        let expected = !reference.contains(&id);
+        if expected { reference.push(id); }
+        assert_eq!(fast.insert(id), expected);
+    }
+    assert!(fast.many.is_some());
 }
 
 fn pool_uav_barrier(pool: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {

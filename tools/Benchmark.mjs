@@ -61,7 +61,7 @@ export function recommendation(result, qualityVerified = false) {
 export function tuningProfile(result, manifest) {
   if (manifest.profileMeasurementsVerified !== true || manifest.visualQualityVerified !== true) return null;
   const a = validateProfile(manifest.baselineProfile), b = validateProfile(manifest.candidateProfile);
-  if (!a || !b || a.frameTiming !== b.frameTiming || a.gpuTiming !== b.gpuTiming) return null;
+  if (!a || !b || a.adaptiveQuality || b.adaptiveQuality || a.frameTiming !== b.frameTiming || a.gpuTiming !== b.gpuTiming) return null;
   if (Object.keys(a).filter(k => a[k] !== b[k]).length !== 1) return null;
   const builds = [...(result.baselineBuilds ?? []), ...(result.candidateBuilds ?? [])];
   if (builds.length !== 2 || !builds[0] || builds[0] !== builds[1]) return null;

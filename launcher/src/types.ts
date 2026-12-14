@@ -54,6 +54,8 @@ export interface LaunchOptions {
   submissionStrategy: 'auto' | 'unsplit' | 'two' | 'three'
   historyGuard: 'auto' | 'on' | 'off'
   pressureRecovery: 'auto' | 'on' | 'off'
+  adaptiveQuality: boolean
+  tlasCache: boolean
   rrGuideAge: 'auto' | '1' | '2' | '4'
   frameTiming: boolean
   gpuTiming: boolean

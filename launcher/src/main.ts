@@ -2433,7 +2433,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('Stability comparison profiles')}</span>
-            <p class="setting-desc">${tx('Save or restore the eleven stability policy controls in two local slots. Paths, mods and game settings stay unchanged.')}</p>
+            <p class="setting-desc">${tx('Save or restore thirteen stability policy controls in two local slots. Keep adaptive texture quality off during matched-quality benchmarks. Paths, mods and game settings stay unchanged.')}</p>
           </div>
           <div class="setting-control-cell stability-slots">
             ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
@@ -2494,7 +2494,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('Wine version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 10</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 11</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">

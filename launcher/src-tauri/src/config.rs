@@ -97,6 +97,8 @@ pub struct LaunchOptions {
     pub submission_strategy: String,
     pub history_guard: String,
     pub pressure_recovery: String,
+    pub adaptive_quality: bool,
+    pub tlas_cache: bool,
     pub rr_guide_age: String,
     pub frame_timing: bool,
     pub gpu_timing: bool,
@@ -147,6 +149,8 @@ impl Default for LaunchOptions {
             submission_strategy: "auto".into(),
             history_guard: "auto".into(),
             pressure_recovery: "auto".into(),
+            adaptive_quality: false,
+            tlas_cache: false,
             rr_guide_age: "auto".into(),
             frame_timing: false,
             gpu_timing: false,
@@ -614,6 +618,8 @@ mod tests {
     fn stability_legacy_config_and_validation() {
         let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();
         assert_eq!(cfg.launch.texture_stability, "off");
+        assert!(!cfg.launch.adaptive_quality);
+        assert!(!cfg.launch.tlas_cache);
         assert_eq!(cfg.launch.pipeline_workers, "auto");
         assert_eq!(cfg.launch.translator_workers, "auto");
         assert_eq!(cfg.launch.submission_strategy, "auto");

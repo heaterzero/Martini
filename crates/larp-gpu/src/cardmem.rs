@@ -208,6 +208,23 @@ pub(crate) fn figures() -> Option<Figures> {
 /// levels through its own jobs and sets its own views. Textures loaded
 /// whole with their resource have no bands and keep every level.
 static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
+// Transient, opt-in floor, separate from the player's requested setting.
+static AUTO_TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
+
+fn adaptive_quality_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_QUALITY").is_ok_and(|v| v == "1"))
+}
+
+fn step_quality(frame: u64, evidence: Option<crate::quality_governor::Evidence>) {
+    if !adaptive_quality_enabled() || !TEXTURE_DROP_PLACED.load(Relaxed) { return; }
+    static GOVERNOR: std::sync::OnceLock<Mutex<crate::quality_governor::Governor>> = std::sync::OnceLock::new();
+    let Ok(mut g) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
+    if let Some(reduced) = g.observe(frame, Instant::now(), evidence) {
+        AUTO_TEXTURE_DROP.store(u64::from(reduced), Relaxed);
+        tracing::info!(reduced, "adaptive quality: transient one-level texture floor changed; manual preference preserved");
+    }
+}
 
 /// Whether the title's band choice is the layer's (`stream_band` placed).
 static TEXTURE_DROP_PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -239,7 +256,7 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    texture_drop().max(AUTO_TEXTURE_DROP.load(Relaxed) as u32).max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -463,7 +480,10 @@ pub(crate) fn pressure_tick(frame: u64) {
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };
-    let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else { return };
+    let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else {
+        step_quality(frame, None);
+        return;
+    };
     let (p, seen, window) = &mut *g;
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
@@ -489,6 +509,9 @@ pub(crate) fn pressure_tick(frame: u64) {
              chooses); the nearest keep their detail longest"
         );
     }
+    step_quality(frame, card.filter(|_| budget > 0).map(|f| crate::quality_governor::Evidence {
+        budget: f.budget, used: f.used, target: f.target(), pool_milli, pressure: p.level, refused,
+    }));
     if let Some((f, interval)) = window.observe(frame, card, refused) {
         let level = p.level;
         drop(g);
@@ -573,7 +596,11 @@ pub fn texture_drop_placed() {
 /// The texture detail's line for the menu: empty when it takes effect.
 pub fn texture_drop_status() -> String {
     if TEXTURE_DROP_PLACED.load(Relaxed) {
-        String::new()
+        if AUTO_TEXTURE_DROP.load(Relaxed) != 0 {
+            "Adaptive quality: temporary one-level floor; manual preference kept.".to_owned()
+        } else {
+            String::new()
+        }
     } else {
         "not in effect: the title's band choice is not the layer's on this build".to_owned()
     }

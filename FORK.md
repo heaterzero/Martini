@@ -50,3 +50,7 @@ All paths in the table are under `crates/larp-gpu/src`. In this version `placeme
 Run `node --test scripts/tests/frame-report.test.mjs scripts/tests/backup-profile.test.mjs` for the report and backup tests. On Windows use the upstream prerequisites and commands under **Build from source** in README.md. For an isolated portable package, run `scripts/check.ps1` followed by `scripts/build-release.ps1 -SkipInstaller` from a clean checkout. Copy the resulting ZIP outside the source tree before play.
 
 The project remains GPL-3.0-or-later with upstream notices intact. See LICENSE and the release checklist in README.md. Preserve the exact corresponding sources and build scripts when sharing a binary.
+
+## Dev 11
+
+See [STABILITY-DEV11.md](STABILITY-DEV11.md) for the opt-in live texture governor, ray-tracing prebuild cache and resource deduplication, shader hotspot analyzer, profile-guided compilation workflow and remaining research blockers. All experiments are separate from the regular portable build. Do not publish unvalidated binaries.

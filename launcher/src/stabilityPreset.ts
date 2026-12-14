@@ -11,6 +11,8 @@ export function stabilityPreset(hardware: Hardware | undefined): Partial<LaunchO
     textureStability: 'streaming',
     historyGuard: 'on',
     pressureRecovery: 'on',
+    adaptiveQuality: false,
+    tlasCache: false,
     prepareMode: 'full',
     pipelineWorkers: cores <= 8 ? '1' : 'auto',
     translatorWorkers: 'auto',

@@ -13,7 +13,7 @@ const choices = {
   rrGuideAge: ['auto', '1', '2', '4'],
   anisotropyFloor: ['auto', '4', '8', '16'],
 } as const
-const toggles = ['frameTiming', 'gpuTiming'] as const
+const toggles = ['frameTiming', 'gpuTiming', 'adaptiveQuality', 'tlasCache'] as const
 type Key = keyof typeof choices | typeof toggles[number]
 export type StabilityProfile = Pick<LaunchOptions, Key>
 export function validateProfile(value: unknown): StabilityProfile | null {
@@ -36,18 +36,19 @@ export function decodeProfile(raw: string | null): StabilityProfile | null {
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     // Older local slots used the runtime's automatic scheduling.
-    return validateProfile({ translatorWorkers: 'auto', submissionStrategy: 'auto', anisotropyFloor: 'auto', ...value })
+    return validateProfile({ translatorWorkers: 'auto', submissionStrategy: 'auto', anisotropyFloor: 'auto', adaptiveQuality: false, tlasCache: false, ...value })
   } catch { return null }
 }
 
 /** An offline benchmark may choose a profile, but cannot silently write settings.
- * Only the eleven allowlisted launch controls cross the import boundary. */
+ * Only the thirteen allowlisted launch controls cross the import boundary. */
 export function decodeBenchmarkProfile(raw: string): StabilityProfile | null {
   if (raw.length > 1024 * 1024) return null
   try {
     const result = JSON.parse(raw)
     if (result?.tuning?.version !== 1 || result.tuning.verdict !== result.recommendation?.verdict ||
         !['candidate-for-confirmation', 'retain-baseline'].includes(result.tuning.verdict)) return null
-    return validateProfile(result.tuning.profile)
+    const profile = validateProfile(result.tuning.profile)
+    return profile && !profile.adaptiveQuality ? profile : null
   } catch { return null }
 }
