@@ -24,6 +24,7 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod frame_report;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -15194,6 +15195,7 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    interval_steps: Vec<u32>,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -15213,6 +15215,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            interval_steps: Vec::new(),
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -15227,11 +15230,10 @@ impl Meter {
     /// so what shows as uneven motion is the change from
     /// one time to the next.
     fn intervals_line(&mut self) {
-        let mut times = std::mem::take(&mut self.intervals);
+        let times = &mut self.intervals;
         if times.len() >= 2 {
-            let mut steps: Vec<u32> = times.windows(2).map(|w| w[0].abs_diff(w[1])).collect();
-            times.sort_unstable();
-            steps.sort_unstable();
+            let steps = &mut self.interval_steps;
+            frame_report::sort_for_summary(times, steps);
             let at = |sorted: &[u32], share: f64| {
                 f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
             };
@@ -15252,26 +15254,26 @@ impl Meter {
             );
         }
         times.clear();
-        self.intervals = times;
     }
 
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
-        let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+        let thresh = hitch_threshold_us();
+        // The threshold is process-constant. With logging disabled no worker
+        // records hitch time, so skip the exchanges and sharded draw scan too.
+        let (h_us, frame_draws, copies, back) = if thresh != 0 {
+            let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+            let drawn_now = crate::draw::drawn();
+            let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
+            let copies = self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed)));
+            let back = self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed)));
+            (h_us, frame_draws, copies, back)
+        } else {
+            ([0; HITCH_US.len()], 0, [0; 2], [0; 2])
+        };
         #[cfg(feature = "diagnostics")]
         let fence_waits = crate::fence::waits::drain();
-        let drawn_now = crate::draw::drawn();
-        let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
-        let thresh = hitch_threshold_us();
-        let [copies, back] = if thresh != 0 {
-            [
-                self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
-                self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed))),
-            ]
-        } else {
-            [[0; 2]; 2]
-        };
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
