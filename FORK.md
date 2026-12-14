@@ -1,6 +1,12 @@
-# VODKA v0.7.1 development fork
+# VODKA v0.7.1 stability fork
 
-The branch `fork/frametimes` starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
+The branch `fork/stability` extends `fork/frametimes`, which starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
+
+## Start with the texture controls
+
+Read [the stability guide](VODKA-Stability-Guide.md) for all ten priorities, provenance, test settings, backup scope and caveats. The new profiles are opt-in. Compare **Settings → Graphics → Texture stability → Streaming** with Off. Balanced and Soft add bias limits and history resets. Relaunch after changing a profile. **Advanced → Background shader workers** controls in-game background compilation.
+
+For direct runtime launches, set `VODKA_TEXTURE_STABILITY` to `off`, `streaming`, `balanced` or `soft`. The launcher supplies its saved value. It leaves `LARP_IN_WORLD_PIPELINE_WORKERS` alone in Auto. An explicit 1, 2 or 3 overrides that cap.
 
 ## First experiment
 
@@ -24,7 +30,7 @@ The report validates the sample count and sum against the stock timing line. For
 - Each logged hitch records the current texture pressure level. Optional per-frame data goes into the existing log in one batch per report. No new per-frame file writes or GPU queries.
 - The offline viewer compares two logs or sessions. Tests cover stock and sampled windows, incomplete logs, split files, encodings, and cross-session boundaries.
 
-The fork leaves rendering policy, pressure limits, saves, mod loading, key bindings and the launcher updater unchanged. The Windows binaries retain upstream names. Keep a test build separate and skip the upstream updater in it, since installing an upstream version would replace the fork.
+This branch adds optional texture, VRAM and temporal policies. It preserves the upstream save format, mod loading, key bindings and launcher updater. The Windows binaries retain upstream names. Keep a test build separate and skip the upstream updater in it, since installing an upstream version would replace the fork.
 
 ## Where to optimize next
 
@@ -39,6 +45,6 @@ All paths in the table are under `crates/larp-gpu/src`. In this version `placeme
 
 ## Development
 
-Run `node --test scripts/tests/frame-report.test.mjs` for the report. On Windows use the upstream prerequisites and commands under **Build from source** in README.md. For an isolated portable package, run `scripts/check.ps1` followed by `scripts/build-release.ps1 -SkipInstaller` from a clean checkout. Copy the resulting ZIP outside the source tree before play.
+Run `node --test scripts/tests/frame-report.test.mjs scripts/tests/backup-profile.test.mjs` for the report and backup tests. On Windows use the upstream prerequisites and commands under **Build from source** in README.md. For an isolated portable package, run `scripts/check.ps1` followed by `scripts/build-release.ps1 -SkipInstaller` from a clean checkout. Copy the resulting ZIP outside the source tree before play.
 
 The project remains GPL-3.0-or-later with upstream notices intact. See LICENSE and the release checklist in README.md. Preserve the exact corresponding sources and build scripts when sharing a binary.
