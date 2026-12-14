@@ -239,9 +239,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'textureStability',
     label: 'Texture stability',
-    description: 'Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.',
+    description: 'Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.',
     control: 'select',
-    choices: [['off', 'Off'], ['streaming', 'Streaming'], ['balanced', 'Balanced'], ['soft', 'Soft']],
+    choices: [['off', 'Off'], ['streaming', 'Streaming'], ['strict', 'Strict (experimental)'], ['balanced', 'Balanced'], ['soft', 'Soft']],
   },
   {
     key: 'historyGuard',
@@ -253,7 +253,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'pressureRecovery',
     label: "VRAM recovery protection",
-    description: "Auto follows Texture stability. On delays quality recovery near the memory target. Off keeps the original pressure policy.",
+    description: "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.",
     control: 'select',
     choices: [["auto", "Auto"], ["on", "On"], ["off", "Off"]],
   },

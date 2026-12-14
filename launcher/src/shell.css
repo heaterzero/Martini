@@ -1012,7 +1012,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 /* live stats while the game runs */
 .live-panel {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 2px;
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -1771,3 +1771,6 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .version-picker p { color: var(--fg-subtle); line-height: 1.5; margin: 12px 0; }
 .version-picker .select-wrap { width: 100%; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: flex-end; }
+
+#telemetry-card { font-size: 22px; overflow-wrap: anywhere; }
+.stability-slots { display: flex; flex-wrap: wrap; gap: 6px; }

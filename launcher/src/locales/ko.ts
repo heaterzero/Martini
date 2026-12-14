@@ -1,6 +1,20 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.",
+  "Strict (experimental)": "Strict (experimental)",
+  "Latest reported memory sample": "Latest reported memory sample",
+  "Texture pressure": "Texture pressure",
+  "VRAM / budget": "VRAM / budget",
+  "Stability comparison profiles": "Stability comparison profiles",
+  "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
+  "Save": "Save",
+  "Load": "Load",
+  "Invalid stability profile": "Invalid stability profile",
+  "Stability profile saved.": "Stability profile saved.",
+  "No valid stability profile in this slot.": "No valid stability profile in this slot.",
+  "Stability profile loaded.": "Stability profile loaded.",
+  "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.": "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.",
   "Texture stability": "텍스처 안정성",
   "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "스트리밍은 불러온 세부 단계를 검사합니다. 균형 및 부드럽게 모드는 선명도도 제한하고 장면 전환 시 기록을 초기화합니다.",
   "Streaming": "스트리밍",

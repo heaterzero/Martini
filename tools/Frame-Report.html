@@ -64,7 +64,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <section id="hitches" class="box"></section>
 </div>
 <footer><details><summary>How to read the numbers</summary>
-<p>The two texture counts show interventions by the streaming guard. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
+<p>The two texture counts show interventions by the streaming guard. Withheld chains include first uploads refused in Strict mode; they do not necessarily retain an earlier texture. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
 <p>Average FPS uses the total interval count divided by elapsed time. The chart’s p99 comes from each window. A run-wide p99 and 1% low need verified raw samples from every selected window. The 1% low is the reciprocal of the mean duration of the slowest 1% of intervals, rounded up to a whole number of frames, with at least 100 samples.</p>
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
 <p>Memory reports span their own sampling periods and are grouped by when the runtime wrote them. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
@@ -295,7 +295,7 @@ function render(){
     ['Hitches per minute','perMin',2,'',true],['Hitch threshold','limit',0,' ms'],
     ['DLSS pause events','pauses',0,''],['Lowest reported VRAM headroom','min',0,' MiB'],
     ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped draws','drops',0,''],
-    ['Partial textures limited to ready levels','clamped',0,''],['Earlier textures retained','kept',0,'']
+    ['Partial textures limited to ready levels','clamped',0,''],['Unusable replacements withheld','kept',0,'']
   ]){
     const value=d=>d.limit===0&&['perMin','hitches'].includes(key)?null:d[key];
     const diff=b&&delta&&Number.isFinite(value(a))&&Number.isFinite(value(b))&&

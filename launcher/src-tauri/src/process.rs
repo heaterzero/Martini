@@ -3393,6 +3393,7 @@ mod tests {
     /// These overrides pass through unless the user explicitly selects a mode.
     const OPTIONAL_OVERRIDES: &[&str] = &[
         "LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL", "LARP_IN_WORLD_PIPELINE_WORKERS",
+        "LARP_RR_FRESH_FRAMES", "LARP_LOG_FRAME_SAMPLES", "LARP_CARD_TIMES",
     ];
 
     /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later

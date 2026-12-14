@@ -1,6 +1,20 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.",
+  "Strict (experimental)": "Strict (experimental)",
+  "Latest reported memory sample": "Latest reported memory sample",
+  "Texture pressure": "Texture pressure",
+  "VRAM / budget": "VRAM / budget",
+  "Stability comparison profiles": "Stability comparison profiles",
+  "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
+  "Save": "Save",
+  "Load": "Load",
+  "Invalid stability profile": "Invalid stability profile",
+  "Stability profile saved.": "Stability profile saved.",
+  "No valid stability profile in this slot.": "No valid stability profile in this slot.",
+  "Stability profile loaded.": "Stability profile loaded.",
+  "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.": "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.",
   "Texture stability": "紋理穩定性",
   "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "串流會檢查已載入的細節層級。平衡與柔和模式也會限制銳化並在鏡頭切換後重設歷史記錄。",
   "Streaming": "串流",

@@ -32,3 +32,15 @@ test('a cap or invalid count cannot change either reading', () => {
   }
   assert.deepEqual(stats, session())
 })
+
+test('memory summaries use the effective budget and preserve FPS',()=>{
+  const stats = session()
+  updateFrameMetrics(stats, report(100, 5000000))
+  assert.ok(updateFrameMetrics(stats,'INFO card memory summary card_mb=7300 budget_mb=7100 min_headroom_mb=-200 level=3 pool_budget_mb=4000'))
+  assert.equal(stats.cardMb,7300); assert.equal(stats.cardBudgetMb,7100)
+  assert.equal(stats.minHeadroomMb,-200); assert.equal(stats.texturePressure,3); assert.equal(stats.fps,20)
+  assert.equal(updateFrameMetrics(stats,'card memory summary card_mb=8000 budget_mb=0 level=5'),false)
+  assert.equal(stats.cardMb,7300)
+  assert.ok(updateFrameMetrics(stats,'card memory summary card_mb=6000 budget_mb=7500 level=9'))
+  assert.equal(stats.texturePressure,undefined);assert.equal(stats.minHeadroomMb,undefined)
+})

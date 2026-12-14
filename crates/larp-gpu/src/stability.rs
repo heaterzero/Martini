@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 pub(crate) enum Mode {
     Off,
     Streaming,
+    Strict,
     Balanced,
     Soft,
 }
@@ -14,6 +15,7 @@ impl Mode {
     pub(crate) fn parse(name: &str) -> Self {
         match name.trim() {
             "streaming" => Self::Streaming,
+            "strict" => Self::Strict,
             "balanced" => Self::Balanced,
             "soft" => Self::Soft,
             _ => Self::Off,
@@ -22,6 +24,10 @@ impl Mode {
 
     pub(crate) fn enabled(self) -> bool {
         self != Self::Off
+    }
+
+    pub(crate) fn strict(self) -> bool {
+        self == Self::Strict
     }
 
     pub(crate) fn guard_history(self) -> bool {
@@ -105,7 +111,9 @@ pub(crate) fn usable_tail(
     let mut tail = end;
     for level in (first..end).rev() {
         let available = if (new.0..new.1).contains(&level) {
-            (0..slices).all(|slice| done.contains(&(level, slice)))
+            // The ordered range counts unique valid slices in one walk,
+            // avoiding one tree lookup per array slice.
+            done.range((level, 0)..(level, slices)).count() == slices as usize
         } else {
             retained_from.is_some_and(|base| level >= base)
         };
@@ -209,6 +217,15 @@ mod tests {
                 assert_eq!(usable_tail(first, 4, 3, (first, 4), &set, None), reference);
             }
         }
+    }
+
+    #[test]
+    fn strict_keeps_sharpening_and_refuses_only_the_unverified_fallback() {
+        let strict = Mode::parse("strict");
+        assert!(strict.enabled() && strict.strict());
+        assert_eq!(strict.bias_floor(), None);
+        assert!(!Mode::Streaming.strict());
+        assert!(!Mode::Off.strict());
     }
 
     #[test]

@@ -47,7 +47,7 @@ export interface LaunchOptions {
   dlssInt8: string
   rt: string
   mipBias: number | null
-  textureStability: 'off' | 'streaming' | 'balanced' | 'soft'
+  textureStability: 'off' | 'streaming' | 'strict' | 'balanced' | 'soft'
   pipelineWorkers: 'auto' | '1' | '2' | '3'
   historyGuard: 'auto' | 'on' | 'off'
   pressureRecovery: 'auto' | 'on' | 'off'
@@ -187,6 +187,10 @@ export interface LiveTelemetry {
   fps: number | null
   frameMs: number | null
   hasIntervalTotal?: boolean
+  cardMb?: number
+  cardBudgetMb?: number
+  texturePressure?: number
+  minHeadroomMb?: number
 }
 
 export interface Bindings {

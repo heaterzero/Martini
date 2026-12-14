@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { openAsBlob } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+export function summarize(runs) {
+  if (!Array.isArray(runs) || runs.length < 3) throw Error('At least three measured runs are required per group.');
+  if (runs.some(r => !r || !Number.isFinite(r.duration) || r.duration <= 0 || !Number.isFinite(r.fps) || r.fps <= 0)) throw Error('Invalid run metrics.');
+  const metric = key => {
+    const xs = runs.map(r => r[key]);
+    if (!xs.every(Number.isFinite)) return null;
+    xs.sort((a,b)=>a-b);
+    const middle = Math.floor(xs.length/2);
+    return { median: xs.length%2 ? xs[middle] : (xs[middle-1]+xs[middle])/2, min: xs[0], max: xs.at(-1) };
+  };
+  return Object.fromEntries(['fps','low','p99','perMin','min','pressure','drops','clamped','kept'].map(k=>[k,metric(k)]));
+}
+// Independent counters can overlap. Summaries are clues, not exclusive wall-clock attribution.
+const hitchFields=['present_ms','dlssfg_ms','prep_ms','pre_prep_ms','gpu_wait_ms','thin_wait_ms','reflex_ms','frame_wait_ms','heapfeed_ms','pso_wait_ms','copies_ms','copyback_ms'];
+export function hitchBreakdown(runs) {
+  const events=runs.flatMap(r=>Array.isArray(r.events)?r.events:[]);
+  const result={};
+  for (const key of hitchFields) {
+    const values=events.map(e=>e.f?.[key]).filter(v=>Number.isFinite(v)&&v>=0).sort((a,b)=>a-b);
+    if(values.length) result[key]={samples:values.length, events:events.length, median:values[Math.floor((values.length-1)/2)], maximum:values.at(-1)};
+  }
+  return result;
+}
+export function compare(a,b) {
+  const A=summarize(a),B=summarize(b);
+  const comparable = [...a,...b].every(r => Number.isFinite(r.limit) && r.limit === a[0].limit);
+  if(!comparable) { A.perMin=null; B.perMin=null; }
+  const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
+  return { baseline:A, candidate:B, difference:delta, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
+}
+async function main(path) {
+  if(!path) throw Error('Usage: node tools/Benchmark.mjs benchmark.json');
+  const file=resolve(path), base=dirname(file), manifest=JSON.parse(await readFile(file,'utf8'));
+  if(typeof manifest.scene!=='string' || !manifest.scene.trim()) throw Error('Specify the matched scene in benchmark.json.');
+  const html=await readFile(new URL('./Frame-Report.html',import.meta.url),'utf8');
+  const code=html.match(/<script id="engine">([\s\S]*?)<\/script>/)?.[1];
+  if(!code) throw Error('Missing report parser.');
+  const {loadLog,aggregate}=vm.runInNewContext(code+'\n;({loadLog,aggregate})',{TextDecoder});
+  const seen=new Set();
+  const readGroup=async group=>{
+    if(!Array.isArray(group)||group.length<3) throw Error('Provide at least three distinct sessions in each group.');
+    const runs=[];
+    for(const r of group){
+      if(typeof r.log!=='string'||!Number.isSafeInteger(r.session)||r.session<1||!Number.isFinite(r.skip)||r.skip<0||!Number.isFinite(r.seconds)||r.seconds<=0) throw Error('Each run needs log, 1-based session, skip and seconds.');
+      const log=resolve(base,r.log), key=JSON.stringify([log.toLowerCase(),r.session]);
+      if(seen.has(key)) throw Error('A log session was selected more than once.');
+      seen.add(key);
+      const sessions=await loadLog(await openAsBlob(log));
+      const s=sessions[r.session-1];
+      if(!s) throw Error('Session not found: '+log+' #'+r.session);
+      const a=aggregate(s,r.skip,r.seconds);
+      if(!a || a.duration < r.seconds*.85) throw Error('Insufficient complete windows for requested route: '+log);
+      if(a.bad) throw Error('Malformed or incomplete timing record: '+log);
+      runs.push({...a,build:s.id});
+    }
+    return runs;
+  };
+  const a=await readGroup(manifest.baseline),b=await readGroup(manifest.candidate);
+  const requested=[...manifest.baseline,...manifest.candidate].map(r=>r.seconds);
+  if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
+  const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
+  process.stdout.write(JSON.stringify(result,null,2)+'\n');
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=1});

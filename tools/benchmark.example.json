@@ -1,0 +1,13 @@
+{
+  "scene": "Matched 120-second warmed city route, identical resolution, FG off",
+  "baseline": [
+    {"log":"baseline.log","session":1,"skip":20,"seconds":120},
+    {"log":"baseline.log","session":2,"skip":20,"seconds":120},
+    {"log":"baseline.log","session":3,"skip":20,"seconds":120}
+  ],
+  "candidate": [
+    {"log":"candidate.log","session":1,"skip":20,"seconds":120},
+    {"log":"candidate.log","session":2,"skip":20,"seconds":120},
+    {"log":"candidate.log","session":3,"skip":20,"seconds":120}
+  ]
+}

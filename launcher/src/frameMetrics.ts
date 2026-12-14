@@ -3,6 +3,20 @@ import type { LiveTelemetry } from './types'
 // The interval distribution spans the full reporting window. The FPS line
 // immediately after it covers only the most recent one-second sample.
 export function updateFrameMetrics(stats: LiveTelemetry, text: string): boolean {
+  if (/\bcard memory summary\b/.test(text)) {
+    const read = (key: string) => {
+      const value = text.match(new RegExp(`\\b${key}=(-?\\d+)(?=\\s|$|,)`))
+      const n = value ? Number(value[1]) : NaN
+      return Number.isSafeInteger(n) ? n : undefined
+    }
+    const used = read('card_mb'), budget = read('budget_mb'), pressure = read('level')
+    if (used == null || used < 0 || budget == null || budget <= 0) return false
+    stats.cardMb = used
+    stats.cardBudgetMb = budget
+    stats.texturePressure = pressure != null && pressure >= 0 && pressure <= 4 ? pressure : undefined
+    stats.minHeadroomMb = read('min_headroom_mb')
+    return true
+  }
   const report = text.match(/\btimes between presents over (\d+) frames:.*\btotal interval (\d+) us\b/)
   if (report) {
     const frames = Number(report[1])

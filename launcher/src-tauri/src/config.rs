@@ -394,7 +394,7 @@ impl Config {
             "Choose a supported game language"
         );
         ensure!(
-            matches!(options.texture_stability.as_str(), "off" | "streaming" | "balanced" | "soft"),
+            matches!(options.texture_stability.as_str(), "off" | "streaming" | "strict" | "balanced" | "soft"),
             "Choose a supported texture stability mode"
         );
         ensure!(

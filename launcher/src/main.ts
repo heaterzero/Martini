@@ -1,6 +1,7 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { stabilityPreset } from './stabilityPreset'
+import { decodeProfile, validateProfile } from './stabilityProfiles'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
@@ -1110,6 +1111,7 @@ function updateHeroLiveReadout(): void {
   const elapsedEl = el('telemetry-elapsed')
   const fpsEl = el('telemetry-fps')
   const msEl = el('telemetry-ms')
+  const cardEl = el('telemetry-card')
   if (elapsedEl) {
     elapsedEl.textContent = telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'
   }
@@ -1118,6 +1120,12 @@ function updateHeroLiveReadout(): void {
   }
   if (msEl) {
     msEl.innerHTML = telemetry.frameMs != null ? `${telemetry.frameMs.toFixed(1)}<small>${tx('ms')}</small>` : '—'
+  }
+  if (cardEl) {
+    cardEl.textContent = telemetry.cardMb != null && telemetry.cardBudgetMb != null
+      ? `${(telemetry.cardMb / 1024).toFixed(1)} / ${(telemetry.cardBudgetMb / 1024).toFixed(1)} GiB` : '—'
+    cardEl.title = telemetry.texturePressure == null ? t('Latest reported memory sample')
+      : `${t('Texture pressure')}: ${telemetry.texturePressure}/4 · ${t('Latest reported memory sample')}`
   }
 }
 
@@ -1434,6 +1442,10 @@ function renderPlay(): string {
         <div class="live-stat">
           <span class="live-stat-label">${tx('Frame time')}</span>
           <span class="live-stat-val" id="telemetry-ms">—</span>
+        </div>
+        <div class="live-stat">
+          <span class="live-stat-label">${tx('VRAM / budget')}</span>
+          <span class="live-stat-val" id="telemetry-card">—</span>
         </div>
         <div class="live-stat">
           <span class="live-stat-label">${tx('Session')}</span>
@@ -2397,6 +2409,15 @@ function drawSettingsTabContent(): void {
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm primary" data-action="apply-stability-preset" ${!stabilityPreset(hardware) || modsLocked() || setupBusy ? 'disabled' : ''}>${icons.spark}<span>${tx('Apply recommended settings')}</span></button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Stability comparison profiles')}</span>
+            <p class="setting-desc">${tx('Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.')}</p>
+          </div>
+          <div class="setting-control-cell stability-slots">
+            ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
           </div>
         </div>
         ${graphicsTabFields.map(renderFieldByKey).join('')}
@@ -4013,6 +4034,36 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         inp.focus()
       }
       drawSettingsTabContent()
+      break
+    }
+    case 'stability-save-A':
+    case 'stability-save-B': {
+      if (modsLocked() || setupBusy) break
+      const profile = validateProfile(config.launch)
+      if (!profile) { setNotice(t('Invalid stability profile'), true); break }
+      try {
+        localStorage.setItem(`vodka.stability.profile.v1.${name.slice(-1)}`, JSON.stringify(profile))
+        setNotice(t('Stability profile saved.'))
+      } catch (error) { setNotice(error, true) }
+      break
+    }
+    case 'stability-load-A':
+    case 'stability-load-B': {
+      if (modsLocked() || setupBusy) break
+      try {
+        const profile = decodeProfile(localStorage.getItem(`vodka.stability.profile.v1.${name.slice(-1)}`))
+        if (!profile) { setNotice(t('No valid stability profile in this slot.'), true); break }
+        const previous = { ...config.launch }
+        Object.assign(config.launch, profile)
+        try { await saveConfig(t('Stability profile loaded.')) }
+        catch (error) {
+          for (const key of Object.keys(profile) as (keyof typeof profile)[]) {
+            if (config.launch[key] === profile[key]) Object.assign(config.launch, { [key]: previous[key] })
+          }
+          setNotice(error, true)
+        }
+        refreshSettingsViewPreservingFocus()
+      } catch (error) { setNotice(error, true) }
       break
     }
     case 'apply-stability-preset': {

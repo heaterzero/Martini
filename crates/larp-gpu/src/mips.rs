@@ -2041,6 +2041,8 @@ fn complete(
     let mut hashes = c.hashes;
     let mut copy = None;
     let mut retained_from = None;
+    let guarded = layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
+        && crate::stability::mode().enabled();
     let kept: Vec<u32> = (c.first..layout.desc.mips).filter(|l| !(c.new.0..c.new.1).contains(l)).collect();
     if !kept.is_empty() {
         match &r.shown {
@@ -2049,7 +2051,16 @@ fn complete(
                 let mut subresources = Vec::new();
                 let mut lacking = 0;
                 let mut bytes = 0;
+                // A partial source may only donate verified levels. The
+                // registry already serializes the copy and publication.
+                let mut retained_floor = if guarded && !r.shown_whole {
+                    old.handle_tail()
+                } else { 0 };
                 for &level in &kept {
+                    if guarded && !r.shown_whole && level < retained_floor {
+                        lacking += slices;
+                        continue;
+                    }
                     for slice in 0..slices {
                         match (subresource(old_shape, old, level, slice), subresource(&shape, &hosted, level, slice)) {
                             (Some(from), Some(to)) => {
@@ -2059,7 +2070,10 @@ fn complete(
                                     hashes.insert((level, slice), h);
                                 }
                             }
-                            _ => lacking += 1,
+                            _ => {
+                                lacking += 1;
+                                retained_floor = retained_floor.max(level.saturating_add(1));
+                            }
                         }
                     }
                 }
@@ -2068,8 +2082,8 @@ fn complete(
                     premise(PLACE, || format!("handle {handle:#x}: {lacking} pieces of the levels it keeps are not in its texture"));
                 }
                 if !subresources.is_empty() {
-                    if lacking == 0 && !r.shown_whole && crate::stability::mode().enabled() {
-                        retained_from = Some(old.handle_tail());
+                    if guarded && !r.shown_whole {
+                        retained_from = Some(retained_floor);
                     }
                     copy = Some((old, subresources, bytes));
                 }
@@ -2088,20 +2102,25 @@ fn complete(
     if (three_d || r.shown_whole) && (!whole || c.first >= layout.desc.mips) {
         return;
     }
-    if !whole && layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
-        && crate::stability::mode().enabled()
-    {
+    if !whole && guarded {
         let tail = crate::stability::usable_tail(c.first, layout.desc.mips, slices, c.new, &c.done, retained_from);
         if let Some(first) = tail {
             hosted.set_handle_tail(first);
             if first > c.first {
                 TAIL_CLAMPS.fetch_add(1, Relaxed);
             }
-        } else if r.shown.as_ref().is_some_and(|(_, _, h)| h.handle_tail() < layout.desc.mips) {
-            // Do not replace a usable suffix with a chain containing no
-            // complete suffix. Still allow a first fallback if none exists.
-            PARTIAL_REJECTS.fetch_add(1, Relaxed);
-            return;
+        } else {
+            if crate::stability::mode().strict()
+                || r.shown.as_ref().is_some_and(|(_, _, h)| h.handle_tail() < layout.desc.mips)
+            {
+                // Strict mode refuses even the first unusable chain. The
+                // ordinary mode retains the title's first-upload fallback.
+                PARTIAL_REJECTS.fetch_add(1, Relaxed);
+                return;
+            }
+            // No complete suffix. Keep the ordinary fallback behavior but
+            // explicitly mark it unusable as a later retained-copy source.
+            hosted.set_handle_tail(layout.desc.mips);
         }
     }
     let mut ops = Vec::new();
@@ -2312,7 +2331,9 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        let cap = kept_cap();
+        self.limit = guarded_kept_limit(f.target(), cap, crate::cardmem::pressure_level(),
+            crate::stability::pressure_recovery());
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2382,6 +2403,19 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
 }
 
+/// Reduce only the unused texture cache after the existing pressure policy
+/// has observed sustained pressure. Never trim active resources or override
+/// an explicit user cap. Recovery follows the existing pressure hysteresis.
+fn guarded_kept_limit(target: u64, cap: Option<u64>, level: u32, enabled: bool) -> u64 {
+    let normal = kept_limit(target, cap);
+    if !enabled || cap.is_some() { return normal; }
+    match level {
+        0 => normal,
+        1 => normal - normal / 4,
+        _ => normal / 2,
+    }
+}
+
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
 fn kept_cap() -> Option<u64> {
     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
@@ -2389,7 +2423,7 @@ fn kept_cap() -> Option<u64> {
         std::env::var("LARP_KEPT_MIPS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .and_then(|mb| mb.checked_shl(20))
+            .and_then(|mb| mb.checked_mul(1 << 20))
     })
 }
 
@@ -3985,7 +4019,7 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Mutex, Relaxed, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{AtomicU64, CompactionMode, Mips, Mutex, Relaxed, compaction_mode, compaction_pressure, guarded_kept_limit, kept_limit, try_trim};
     use crate::cardmem::{Figures, compaction_threshold_for};
 
     #[test]
@@ -4041,6 +4075,17 @@ mod kept_limit_tests {
         let over = scan(f.target() + 1, false).unwrap();
         assert!(over);
         assert!(crate::texheap::compaction_wanted(40 * B, 37 * B, B, over));
+    }
+
+    #[test]
+    fn guarded_cache_respects_opt_out_and_explicit_caps() {
+        let target = 7680 << 20;
+        assert_eq!(guarded_kept_limit(target, None, 0, true), 320 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 1, true), 240 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 4, true), 160 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 4, false), 320 << 20);
+        assert_eq!(guarded_kept_limit(target, Some(512 << 20), 4, true), 512 << 20);
+        assert_eq!(guarded_kept_limit(target, Some(0), 4, true), 0);
     }
 
     #[test]

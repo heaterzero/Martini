@@ -1,6 +1,20 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target and trims unused cached textures during sustained pressure. Off keeps the original pressure policy.",
+  "Strict (experimental)": "Strict (experimental)",
+  "Latest reported memory sample": "Latest reported memory sample",
+  "Texture pressure": "Texture pressure",
+  "VRAM / budget": "VRAM / budget",
+  "Stability comparison profiles": "Stability comparison profiles",
+  "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.": "Save or restore the eight stability policy controls in two local slots. Paths, mods and game settings stay unchanged.",
+  "Save": "Save",
+  "Load": "Load",
+  "Invalid stability profile": "Invalid stability profile",
+  "Stability profile saved.": "Stability profile saved.",
+  "No valid stability profile in this slot.": "No valid stability profile in this slot.",
+  "Stability profile loaded.": "Stability profile loaded.",
+  "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.": "Streaming checks loaded detail levels. Strict experimentally refuses unusable first uploads (may leave missing textures). Balanced and Soft also limit sharpening.",
   "Texture stability": "Stabilité des textures",
   "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "Le chargement vérifie les niveaux de détail. Les modes Équilibré et Doux limitent aussi la netteté et réinitialisent l’historique aux changements de plan.",
   "Streaming": "Chargement",
