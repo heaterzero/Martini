@@ -582,7 +582,19 @@ fn prepare_command_for_adapter(
     } else if let Ok(Some(dir)) = crate::mods::extra_dir(config) {
         child.env("LARP_MODS_DIR", dir);
     }
-    child.env("VODKA_TEXTURE_STABILITY", &launch.texture_stability);
+    child.env("VODKA_TEXTURE_STABILITY", &launch.texture_stability)
+        .env("VODKA_HISTORY_GUARD", &launch.history_guard)
+        .env("VODKA_PRESSURE_RECOVERY", &launch.pressure_recovery);
+    if launch.rr_guide_age != "auto" {
+        child.env("LARP_RR_FRESH_FRAMES", &launch.rr_guide_age);
+    }
+    // Opt-in logging; leave inherited diagnostic overrides intact when off.
+    if kind == Kind::Play && launch.frame_timing {
+        child.env("LARP_LOG_FRAME_SAMPLES", "1");
+    }
+    if kind == Kind::Play && launch.gpu_timing {
+        child.env("LARP_CARD_TIMES", "1");
+    }
     if launch.pipeline_workers != "auto" {
         child.env("LARP_IN_WORLD_PIPELINE_WORKERS", &launch.pipeline_workers);
     }
@@ -3079,10 +3091,22 @@ mod tests {
         assert!(!child.get_envs().any(|(key, _)| key == "LARP_IN_WORLD_PIPELINE_WORKERS"));
         cfg.launch.texture_stability = "balanced".into();
         cfg.launch.pipeline_workers = "2".into();
+        cfg.launch.history_guard = "on".into();
+        cfg.launch.pressure_recovery = "off".into();
+        cfg.launch.rr_guide_age = "2".into();
+        cfg.launch.frame_timing = true;
+        cfg.launch.gpu_timing = true;
         for kind in [Kind::Play, Kind::Shaders] {
             let child = prepare_command_for_adapter(&cfg, root, kind, None).unwrap();
             assert_eq!(child_env(&child, "VODKA_TEXTURE_STABILITY"), Some("balanced".as_ref()));
             assert_eq!(child_env(&child, "LARP_IN_WORLD_PIPELINE_WORKERS"), Some("2".as_ref()));
+            assert_eq!(child_env(&child, "VODKA_HISTORY_GUARD"), Some("on".as_ref()));
+            assert_eq!(child_env(&child, "VODKA_PRESSURE_RECOVERY"), Some("off".as_ref()));
+            assert_eq!(child_env(&child, "LARP_RR_FRESH_FRAMES"), Some("2".as_ref()));
+            if kind == Kind::Play {
+                assert_eq!(child_env(&child, "LARP_LOG_FRAME_SAMPLES"), Some("1".as_ref()));
+                assert_eq!(child_env(&child, "LARP_CARD_TIMES"), Some("1".as_ref()));
+            }
         }
     }
 

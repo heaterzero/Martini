@@ -1,5 +1,6 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
+import { stabilityPreset } from './stabilityPreset'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
@@ -416,13 +417,13 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
 
-  if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
+  if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'rrGuideAge', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
     return { disabled: true, offHint: t('DLSS needs an RTX card. FSR works on most GPUs.') }
   }
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
     if (up === 'off') return { disabled: true, offHint: t('Choose DLSS, FSR or XeSS to adjust this.') }
   }
-  if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
+  if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'rrGuideAge' || key === 'dlssInt8') {
     if (up === 'off' || up === 'fsr' || up === 'xess') {
       return { disabled: true, offHint: t('Only when Upscaler is set to DLSS or Auto.') }
     }
@@ -946,6 +947,9 @@ function updateChrome(): void {
   updateSyncPill()
   drawUpdateUi()
 
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-stability-preset"]')) {
+    btn.disabled = !stabilityPreset(hardware) || modsLocked() || !!setupBusy
+  }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-process]')) {
     const kind = btn.dataset.process as ProcessKind
     const valid = pathsReady(kind, pathStates)
@@ -2385,7 +2389,18 @@ function drawSettingsTabContent(): void {
 
   if (settingsTab === 'graphics') {
     replaceContent(host, `
-      <div class="flat-rows">${graphicsTabFields.map(renderFieldByKey).join('')}</div>
+      <div class="flat-rows">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Recommended stability settings')}</span>
+            <p class="setting-desc">${tx('Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm primary" data-action="apply-stability-preset" ${!stabilityPreset(hardware) || modsLocked() || setupBusy ? 'disabled' : ''}>${icons.spark}<span>${tx('Apply recommended settings')}</span></button>
+          </div>
+        </div>
+        ${graphicsTabFields.map(renderFieldByKey).join('')}
+      </div>
       <div class="adv-section">
         <h3 class="adv-section-title">${esc(t('Post-Processing & Screen Effects'))}</h3>
         <div class="flat-rows">${postfxFields.map(renderFieldByKey).join('')}</div>
@@ -2420,7 +2435,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 2</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
@@ -4000,6 +4015,23 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       break
     }
+    case 'apply-stability-preset': {
+      const preset = stabilityPreset(hardware)
+      if (!preset || modsLocked() || setupBusy) break
+      const previous = { ...config.launch }
+      Object.assign(config.launch, preset)
+      try {
+        await saveConfig(t('Recommended settings applied.'))
+      } catch (error) {
+        // Do not overwrite newer edits made while a config write was pending.
+        for (const key of Object.keys(preset) as (keyof LaunchOptions)[]) {
+          if (config.launch[key] === preset[key]) Object.assign(config.launch, { [key]: previous[key] })
+        }
+        setNotice(error, true)
+      }
+      refreshSettingsViewPreservingFocus()
+      break
+    }
     case 'apply-best-preset':
       applyBestPreset()
       break
@@ -5037,9 +5069,7 @@ async function main(): Promise<void> {
     void refreshRuntimes(false)
   }
   drawUpdateUi()
-  window.setTimeout(() => {
-    void checkForUpdates(false)
-  }, 1200)
+  // Development fork: no upstream startup update request.
 
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()

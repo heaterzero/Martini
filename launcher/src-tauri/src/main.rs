@@ -401,8 +401,15 @@ async fn import_runtime(
     .map_err(|error| error.to_string())?
 }
 
+// This source fork has no signed release/update channel. Stock binaries
+// would replace the modified core and silently disable its new settings.
+fn ensure_fork_update_channel() -> Reply<()> {
+    Err("Upstream updates are disabled in this development fork.".into())
+}
+
 #[tauri::command]
 async fn check_update() -> Reply<updater::UpdateInfo> {
+    ensure_fork_update_channel()?;
     async_runtime::spawn_blocking(|| reply(updater::check()))
         .await
         .map_err(|error| error.to_string())?
@@ -410,6 +417,7 @@ async fn check_update() -> Reply<updater::UpdateInfo> {
 
 #[tauri::command]
 async fn previous_releases() -> Reply<Vec<updater::UpdateInfo>> {
+    ensure_fork_update_channel()?;
     async_runtime::spawn_blocking(|| reply(updater::previous_releases()))
         .await
         .map_err(|error| error.to_string())?
@@ -422,6 +430,7 @@ async fn install_update(
     larp_exe: PathBuf,
     version: Option<String>,
 ) -> Reply<updater::UpdateInfo> {
+    ensure_fork_update_channel()?;
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
         reply(freeze_for_update(&state, || {

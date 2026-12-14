@@ -49,6 +49,11 @@ export interface LaunchOptions {
   mipBias: number | null
   textureStability: 'off' | 'streaming' | 'balanced' | 'soft'
   pipelineWorkers: 'auto' | '1' | '2' | '3'
+  historyGuard: 'auto' | 'on' | 'off'
+  pressureRecovery: 'auto' | 'on' | 'off'
+  rrGuideAge: 'auto' | '1' | '2' | '4'
+  frameTiming: boolean
+  gpuTiming: boolean
   subrenderWorkers: number
   lazyPipelines: boolean
   prepareMode: 'full' | 'balanced' | 'fast'

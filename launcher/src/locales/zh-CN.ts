@@ -1272,5 +1272,17 @@ export default {
   "{0}/{1} runtimes verified": "已校验 {0}/{1} 项运行库",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「电脑检查」中还有 {1} 项修复{2}尚未应用（{3}）。请在下方应用后重试。",
   "−1 Level": "降低 1 级",
-  "−2 Levels": "降低 2 级"
-} satisfies Record<string, string>
+  "−2 Levels": "降低 2 级",
+  "Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.": "Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.",
+  "Auto follows Texture stability. On delays quality recovery near the memory target. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target. Off keeps the original pressure policy.",
+  "Auto follows Texture stability. On enables camera-cut and output-size resets without softer textures.": "Auto follows Texture stability. On enables camera-cut and output-size resets without softer textures.",
+  "Frame timing capture": "Frame timing capture",
+  "GPU and CPU timing capture": "GPU and CPU timing capture",
+  "Limit the age of reflection and lighting guides. Shorter limits may cause more DLSS SR fallbacks; not a water fix.": "Limit the age of reflection and lighting guides. Shorter limits may cause more DLSS SR fallbacks; not a water fix.",
+  "Ray Reconstruction guide age": "Ray Reconstruction guide age",
+  "Recommended stability settings": "Recommended stability settings",
+  "Records detailed queue and frame wait statistics. Diagnostic only; may reduce performance.": "Records detailed queue and frame wait statistics. Diagnostic only; may reduce performance.",
+  "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.": "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.",
+  "Temporal history protection": "Temporal history protection",
+  "VRAM recovery protection": "VRAM recovery protection",
+}

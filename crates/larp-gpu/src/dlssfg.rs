@@ -992,7 +992,7 @@ impl View {
     }
 
     fn breaks_history(&self, earlier: Option<&View>) -> bool {
-        if !crate::stability::mode().guard_history() {
+        if !crate::stability::history_guard() {
             return false;
         }
         let Some(old) = earlier else { return false };
@@ -1584,7 +1584,7 @@ pub(crate) fn present(
     };
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
     let reset = p.anew || inputs.reset || p.earlier.is_none()
-        || (crate::stability::mode().guard_history() && feature.is_none())
+        || (crate::stability::history_guard() && feature.is_none())
         || view.breaks_history(p.earlier.as_ref());
     let mut made = None;
     // Why the generation failed, if it did.

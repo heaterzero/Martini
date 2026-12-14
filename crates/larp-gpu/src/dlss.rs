@@ -1731,7 +1731,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let upscale: [u32; 2] = [read(desc, 0x180), read(desc, 0x184)];
     let frame_ms: f32 = read(desc, 0x190);
     let pre_exposure: f32 = read(desc, 0x194);
-    let resized = crate::stability::mode().guard_history()
+    let resized = crate::stability::history_guard()
         && crate::stability::output_changed(&ctx.last_output, upscale);
     let reset = read::<u8>(desc, 0x198) != 0 || resized;
     let dispatch_flags: u32 = read(desc, 0x1AC);

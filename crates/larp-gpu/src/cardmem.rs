@@ -294,6 +294,7 @@ pub(crate) struct Pressure {
     /// Frames in a row under pressure, and calm.
     hot: u32,
     calm: u32,
+    margin_hold: u32,
     /// Lowerings undone soon after, which lengthen the calm asked for.
     bounces: u32,
     /// Frames since the last lowering (saturating).
@@ -319,6 +320,8 @@ const CARD_OVER_MOST: u32 = 2;
 const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
 const BOUNCE_FRAMES: u32 = 300;
+// Limit the extra fork-only delay; genuine memory pressure still blocks recovery.
+const MAX_MARGIN_HOLD: u32 = 900;
 const MOST_BOUNCES: u32 = 3;
 
 impl Default for Pressure {
@@ -329,7 +332,7 @@ impl Default for Pressure {
 
 impl Pressure {
     /// At level 0, with no lowering behind it.
-    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
+    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, margin_hold: 0, bounces: 0, since_lower: u32::MAX };
 
     /// Steps by one frame's figures; the new level if it changed.
     #[cfg(test)]
@@ -346,6 +349,7 @@ impl Pressure {
         let card_pressed = s.card_over && self.level < CARD_OVER_MOST;
         let pressed = s.refused > 0 || card_pressed;
         if pressed {
+            self.margin_hold = 0;
             self.calm = 0;
             self.hot = self.hot.saturating_add(1);
             if self.hot >= RAISE_FRAMES && self.level < MOST_PRESSURE {
@@ -359,8 +363,14 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if hold || s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
+        if s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
+            self.margin_hold = 0;
             // Full but taking what it asks: hold.
+            self.calm = 0;
+            return None;
+        }
+        if hold && self.margin_hold < MAX_MARGIN_HOLD {
+            self.margin_hold += 1;
             self.calm = 0;
             return None;
         }
@@ -368,6 +378,7 @@ impl Pressure {
         if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
             self.calm = 0;
             self.level -= 1;
+            self.margin_hold = 0;
             self.since_lower = 0;
             if self.level == 0 {
                 self.bounces = self.bounces.saturating_sub(1);
@@ -462,7 +473,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     let shortage = shortage(refused, delta.space, budget, next_budget);
     // Do not clear a real refusal or raise pressure from this margin.
     // The 3/4 emergency levels can still recover toward the normal ceiling.
-    let hold = p.level > 0 && p.level <= CARD_OVER_MOST && crate::stability::mode().enabled()
+    let hold = p.level > 0 && p.level <= CARD_OVER_MOST && crate::stability::pressure_recovery()
         && card.is_some_and(|f| crate::stability::hold_recovery(f.budget, f.target(), f.used));
     let sample = Sample { refused: shortage, pool_milli, card_over };
     if let Some(level) = p.step_with_hold(sample, hold) {
@@ -872,6 +883,17 @@ mod tests {
         p.level = 0;
         p.calm = u32::MAX;
         assert_eq!(p.step(CALM), None);
+    }
+
+    #[test]
+    fn margin_alone_cannot_permanently_trap_texture_quality() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [1]);
+        for _ in 0..MAX_MARGIN_HOLD + LOWER_FRAMES - 1 {
+            assert_eq!(p.step_with_hold(CALM, true), None);
+        }
+        assert_eq!(p.step_with_hold(CALM, true), Some(0));
+        assert_eq!(p.margin_hold, 0);
     }
 
     #[test]

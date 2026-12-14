@@ -1287,5 +1287,17 @@ export default {
   "{0}/{1} Verified": "{0}/{1} 검증됨",
   "{0}/{1} runtimes verified": "런타임 {0}/{1} 검증됨",
   "−1 Level": "−1단계",
-  "−2 Levels": "−2단계"
-} satisfies Record<string, string>
+  "−2 Levels": "−2단계",
+  "Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.": "Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.",
+  "Auto follows Texture stability. On delays quality recovery near the memory target. Off keeps the original pressure policy.": "Auto follows Texture stability. On delays quality recovery near the memory target. Off keeps the original pressure policy.",
+  "Auto follows Texture stability. On enables camera-cut and output-size resets without softer textures.": "Auto follows Texture stability. On enables camera-cut and output-size resets without softer textures.",
+  "Frame timing capture": "Frame timing capture",
+  "GPU and CPU timing capture": "GPU and CPU timing capture",
+  "Limit the age of reflection and lighting guides. Shorter limits may cause more DLSS SR fallbacks; not a water fix.": "Limit the age of reflection and lighting guides. Shorter limits may cause more DLSS SR fallbacks; not a water fix.",
+  "Ray Reconstruction guide age": "Ray Reconstruction guide age",
+  "Recommended stability settings": "Recommended stability settings",
+  "Records detailed queue and frame wait statistics. Diagnostic only; may reduce performance.": "Records detailed queue and frame wait statistics. Diagnostic only; may reduce performance.",
+  "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.": "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.",
+  "Temporal history protection": "Temporal history protection",
+  "VRAM recovery protection": "VRAM recovery protection",
+}

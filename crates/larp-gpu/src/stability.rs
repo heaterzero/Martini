@@ -44,6 +44,26 @@ pub(crate) fn mode() -> Mode {
     *MODE.get_or_init(|| Mode::parse(&std::env::var("VODKA_TEXTURE_STABILITY").unwrap_or_default()))
 }
 
+/// An explicit launch choice overrides the texture profile. Auto preserves
+/// the original fork's behavior and unknown values fail back to that policy.
+fn resolve_switch(raw: &str, default: bool) -> bool {
+    match raw.trim() {
+        "on" => true,
+        "off" => false,
+        _ => default,
+    }
+}
+
+pub(crate) fn history_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| resolve_switch(&std::env::var("VODKA_HISTORY_GUARD").unwrap_or_default(), mode().guard_history()))
+}
+
+pub(crate) fn pressure_recovery() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| resolve_switch(&std::env::var("VODKA_PRESSURE_RECOVERY").unwrap_or_default(), mode().enabled()))
+}
+
 /// If a recovery would immediately put the texture pool back under pressure,
 /// delay restoration slightly. This decision never raises pressure itself.
 pub(crate) fn hold_recovery(budget: u64, target: u64, used: u64) -> bool {
@@ -118,16 +138,38 @@ pub(crate) fn camera_cut(
 ) -> bool {
     let mut distance2 = 0.0;
     let mut dot = 0.0;
+    let mut old_length2 = 0.0;
+    let mut length2 = 0.0;
     for i in 0..3 {
         distance2 += (old_position[i] - position[i]).powi(2);
         dot += old_forward[i] * forward[i];
+        old_length2 += old_forward[i] * old_forward[i];
+        length2 += forward[i] * forward[i];
     }
-    !distance2.is_finite() || !dot.is_finite() || distance2 > 64.0 * 64.0 || dot < 0.0
+    !distance2.is_finite() || !dot.is_finite() || !old_length2.is_finite()
+        || !length2.is_finite() || old_length2 <= f32::EPSILON || length2 <= f32::EPSILON
+        || distance2 > 64.0 * 64.0 || dot < 0.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_switches_preserve_auto_and_override_both_directions() {
+        for default in [true, false] {
+            assert_eq!(resolve_switch("auto", default), default);
+            assert_eq!(resolve_switch("invalid", default), default);
+            assert!(resolve_switch("on", default));
+            assert!(!resolve_switch("off", default));
+        }
+    }
+
+    #[test]
+    fn invalid_camera_axes_reset_history() {
+        assert!(camera_cut([0.0; 3], [0.0; 3], [0.0; 3], [0.0, 0.0, 1.0]));
+        assert!(camera_cut([0.0; 3], [0.0; 3], [0.0, 0.0, 1.0], [f32::INFINITY, 0.0, 1.0]));
+    }
 
     #[test]
     fn stable_modes_leave_streaming_only_bias_untouched() {

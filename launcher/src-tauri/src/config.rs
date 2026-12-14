@@ -92,6 +92,11 @@ pub struct LaunchOptions {
     pub mip_bias: Option<f32>,
     pub texture_stability: String,
     pub pipeline_workers: String,
+    pub history_guard: String,
+    pub pressure_recovery: String,
+    pub rr_guide_age: String,
+    pub frame_timing: bool,
+    pub gpu_timing: bool,
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
@@ -134,6 +139,11 @@ impl Default for LaunchOptions {
             mip_bias: None,
             texture_stability: "off".into(),
             pipeline_workers: "auto".into(),
+            history_guard: "auto".into(),
+            pressure_recovery: "auto".into(),
+            rr_guide_age: "auto".into(),
+            frame_timing: false,
+            gpu_timing: false,
             subrender_workers: 8,
             lazy_pipelines: false,
             prepare_mode: "full".into(),
@@ -391,6 +401,9 @@ impl Config {
             matches!(options.pipeline_workers.as_str(), "auto" | "1" | "2" | "3"),
             "Choose Auto or 1 to 3 pipeline workers"
         );
+        ensure!(matches!(options.history_guard.as_str(), "auto" | "on" | "off"), "Invalid temporal history policy");
+        ensure!(matches!(options.pressure_recovery.as_str(), "auto" | "on" | "off"), "Invalid memory recovery policy");
+        ensure!(matches!(options.rr_guide_age.as_str(), "auto" | "1" | "2" | "4"), "Invalid RR guide age");
         ensure!(
             options.mip_bias.is_none_or(f32::is_finite),
             "Mip bias must be a finite number"
@@ -593,6 +606,19 @@ mod tests {
         let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();
         assert_eq!(cfg.launch.texture_stability, "off");
         assert_eq!(cfg.launch.pipeline_workers, "auto");
+        assert_eq!(cfg.launch.history_guard, "auto");
+        assert_eq!(cfg.launch.pressure_recovery, "auto");
+        assert_eq!(cfg.launch.rr_guide_age, "auto");
+        assert!(!cfg.launch.frame_timing && !cfg.launch.gpu_timing);
+        cfg.launch.history_guard = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.history_guard = "on".into();
+        cfg.launch.pressure_recovery = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.pressure_recovery = "off".into();
+        cfg.launch.rr_guide_age = "3".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.rr_guide_age = "2".into();
         assert_eq!(cfg.launch.mip_bias, Some(-0.25));
         cfg.launch.texture_stability = "balanced".into();
         cfg.launch.pipeline_workers = "2".into();
