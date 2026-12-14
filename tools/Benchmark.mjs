@@ -35,6 +35,19 @@ export function compare(a,b) {
   const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
   return { baseline:A, candidate:B, difference:delta, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
 }
+// A conservative suggestion only. Reject an obvious regression; do not
+// call overlapping repeat ranges a win or silently change game settings.
+export function recommendation(result, qualityVerified = false) {
+  if (qualityVerified !== true) return { verdict: 'hold', reason: 'Visual quality and matched-route verification required.' };
+  const { baseline: a, candidate: b } = result;
+  const fields = ['fps','low','p99','perMin'];
+  if (!fields.every(k => a[k] && b[k])) return { verdict: 'hold', reason: 'Complete FPS, low, p99 and matched hitch metrics required.' };
+  if (b.fps.max < a.fps.min || b.low.max < a.low.min || b.p99.min > a.p99.max || b.perMin.min > a.perMin.max)
+    return { verdict: 'retain-baseline', reason: 'At least one candidate metric regressed beyond observed repeat ranges.' };
+  if (b.fps.min > a.fps.max && b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median)
+    return { verdict: 'candidate-for-confirmation', reason: 'Native FPS improved beyond observed repeat ranges without median pacing regressions. Confirm with another scene.' };
+  return { verdict: 'hold', reason: 'No unambiguous performance improvement; repeat or investigate tradeoffs.' };
+}
 async function main(path) {
   if(!path) throw Error('Usage: node tools/Benchmark.mjs benchmark.json');
   const file=resolve(path), base=dirname(file), manifest=JSON.parse(await readFile(file,'utf8'));
@@ -66,6 +79,7 @@ async function main(path) {
   const requested=[...manifest.baseline,...manifest.candidate].map(r=>r.seconds);
   if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
   const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
+  result.recommendation = recommendation(result, manifest.visualQualityVerified);
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=1});

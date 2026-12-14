@@ -375,6 +375,13 @@ fn hit_off() -> bool {
     turned_off(&OFF, "LARP_RR_HIT", Some("DARNER_RR_HIT"))
 }
 
+// Keep optional camera/hit data from a different recorded frame out of
+// a guarded guide set. Matching frame numbers are necessary, not proof
+// that the buffers belong to the same camera or pass.
+fn optional_guide_range(fresh: std::ops::RangeInclusive<u64>, bound_frame: u64, guarded: bool) -> std::ops::RangeInclusive<u64> {
+    if guarded { bound_frame..=bound_frame } else { fresh }
+}
+
 fn view(fresh: &std::ops::RangeInclusive<u64>) -> Option<View> {
     if camera_off() {
         return None;
@@ -527,6 +534,7 @@ pub(crate) fn gather(
     if !fresh.contains(&bound.frame) {
         return fallback(&format!("G-buffer {} not bound in the last {limit} frames", gbuffer::pass_key(&map.pass)));
     }
+    let fresh = optional_guide_range(fresh, bound.frame, crate::stability::history_guard());
     let mut held = Vec::new();
     let mut hit_tex = None;
     if !hit_off() {
@@ -622,7 +630,8 @@ pub(crate) fn gather(
             Err(why) => return fallback(&why),
         },
     };
-    let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok());
+    let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok())
+        .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
     let hit = hit_tex.filter(|t| {
         // SAFETY: live texture.
         let desc = unsafe { t.GetDesc() };
@@ -646,6 +655,12 @@ pub(crate) fn gather(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_optional_guides_match_the_gbuffer_frame() {
+        assert_eq!(optional_guide_range(10..=14, 12, true), 12..=12);
+        assert_eq!(optional_guide_range(10..=14, 12, false), 10..=14);
+    }
 
     #[test]
     fn fade_override_can_only_shorten_the_guide_lifetime() {

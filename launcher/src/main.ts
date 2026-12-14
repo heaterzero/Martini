@@ -1,6 +1,7 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { stabilityPreset } from './stabilityPreset'
+import { recoveryPreset } from './recoveryPreset'
 import { decodeProfile, validateProfile } from './stabilityProfiles'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
@@ -950,6 +951,9 @@ function updateChrome(): void {
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-stability-preset"]')) {
     btn.disabled = !stabilityPreset(hardware) || modsLocked() || !!setupBusy
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-crash-isolation"]')) {
+    btn.disabled = modsLocked() || !!setupBusy
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-process]')) {
     const kind = btn.dataset.process as ProcessKind
@@ -2420,6 +2424,15 @@ function drawSettingsTabContent(): void {
             ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
           </div>
         </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Crash isolation')}</span>
+            <p class="setting-desc">${tx('For the next diagnostic run: disables native mods and MFG-Unlocker, enables GPU crash details and resets experimental memory and shader overrides. Keeps save paths and resolution. Turn Frame Generation off separately in Upscaling. Restore your preferred settings manually after testing.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm" data-action="apply-crash-isolation" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Apply crash isolation')}</button>
+          </div>
+        </div>
         ${graphicsTabFields.map(renderFieldByKey).join('')}
       </div>
       <div class="adv-section">
@@ -2456,7 +2469,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 2</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 4</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
@@ -4066,13 +4079,14 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       } catch (error) { setNotice(error, true) }
       break
     }
+    case 'apply-crash-isolation':
     case 'apply-stability-preset': {
-      const preset = stabilityPreset(hardware)
+      const preset = name === 'apply-crash-isolation' ? recoveryPreset() : stabilityPreset(hardware)
       if (!preset || modsLocked() || setupBusy) break
       const previous = { ...config.launch }
       Object.assign(config.launch, preset)
       try {
-        await saveConfig(t('Recommended settings applied.'))
+        await saveConfig(t(name === 'apply-crash-isolation' ? 'Crash isolation applied. Turn Frame Generation off in Upscaling before testing.' : 'Recommended settings applied.'))
       } catch (error) {
         // Do not overwrite newer edits made while a config write was pending.
         for (const key of Object.keys(preset) as (keyof LaunchOptions)[]) {

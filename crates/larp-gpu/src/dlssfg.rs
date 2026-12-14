@@ -70,8 +70,8 @@
 //! FSR given up after failures ([`give_up`]) goes off at the next
 //! present and stays off: a count asked of it later is not taken, and
 //! [`offered`] says why. A context AMD's runtime refuses to make is not
-//! asked of it again for the same picture, render size and flags; FSR
-//! steps aside meanwhile, and DLSS does not take over.
+//! asked of it again for the same picture, render size and flags until
+//! a resize or explicit reactivation; FSR steps aside meanwhile.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -1065,7 +1065,7 @@ struct Presenting {
     lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
     feature: Option<Arc<Feature>>,
-    /// What a feature that could not be made was asked for: not asked again.
+    /// Failed creation request: no repeat until the shape changes or reactivation.
     refused: Option<Made>,
     warp_field: Option<crate::framewarp::field::Field>,
     field_refused: bool,
@@ -1094,6 +1094,35 @@ static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
 
 /// Told when [`Presenting::waiting`] gains a picture.
 static WAITING: Condvar = Condvar::new();
+
+#[derive(Debug, PartialEq, Eq)]
+enum ResizeFence {
+    Ready,
+    Pending,
+    Removed,
+    TimedOut,
+}
+
+fn resize_fence_state(completed: u64, sent: u64, expired: bool) -> ResizeFence {
+    if completed == u64::MAX {
+        ResizeFence::Removed
+    } else if completed >= sent {
+        ResizeFence::Ready
+    } else if expired {
+        ResizeFence::TimedOut
+    } else {
+        ResizeFence::Pending
+    }
+}
+
+// A watchdog interval is valid only across consecutive eligible frames.
+fn watchdog_eligible(continuous: bool, focused: bool, presented: u32) -> bool {
+    continuous && focused && presented < 2
+}
+
+fn skip_overdue(shown: Shown, next: Option<Instant>, now: Instant) -> bool {
+    matches!(shown, Shown::Generated(_)) && next.is_some_and(|at| at <= now)
+}
 
 impl Presenting {
     fn new(host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
@@ -1124,6 +1153,10 @@ impl Presenting {
     fn reap(&mut self) -> u64 {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
+        // D3D12 reports UINT64_MAX on device removal, not completed work.
+        if finished == u64::MAX {
+            crate::host::fail(format_args!("frame generation: device removed while polling completion"));
+        }
         self.retiring.retain(|(value, _)| *value > finished);
         finished
     }
@@ -1274,13 +1307,18 @@ impl Presenting {
         }
     }
 
-    /// Waits until every list of ours has run (bounded: a removed device
-    /// never signals).
+    /// Never allow resize to proceed with unfinished references to old buffers.
     fn wait(&self) {
         let until = Instant::now() + Duration::from_secs(2);
-        // SAFETY: our fence.
-        while unsafe { self.fence.GetCompletedValue() } < self.sent && Instant::now() < until {
-            std::thread::sleep(Duration::from_micros(200));
+        loop {
+            // SAFETY: our fence.
+            let completed = unsafe { self.fence.GetCompletedValue() };
+            match resize_fence_state(completed, self.sent, Instant::now() >= until) {
+                ResizeFence::Ready => return,
+                ResizeFence::Pending => std::thread::sleep(Duration::from_micros(200)),
+                ResizeFence::Removed => crate::host::fail(format_args!("frame generation: device removed during resize")),
+                ResizeFence::TimedOut => crate::host::fail(format_args!("frame generation: resize fence timed out; refusing to reuse buffers")),
+            }
         }
     }
 
@@ -1431,6 +1469,9 @@ fn switch(
             p.anew = true;
             p.earlier = None;
             p.failures = 0;
+            if current == 0 {
+                p.refused = None;
+            }
         }
         None => {
             // Of frames before it was on, and maybe of one long before.
@@ -1862,6 +1903,9 @@ fn streamline_frame(
     let frame = crate::reflex::presenting_frame();
     let mut earlier = held(&SL_EARLIER);
     let mut side = held(&SL_SIDE);
+    if changed {
+        *earlier = None;
+    }
     if let Some(p) = side.as_mut() {
         p.reap();
     }
@@ -2119,19 +2163,15 @@ fn streamline_frame(
     // next frame), at most SL_STUCK_TRIES times until it shows more again.
     let state = crate::streamline::dlssg_state();
     // This reading covers the preceding interval. Exclude transitions and
-    // record it before F9 applies its post-rearm grace estimate.
+    // record only actual continuous observations.
     SL_PRESENTS.store(recent_presents(SL_PRESENTS.load(Relaxed), continuous, state), Relaxed);
+    let grace = REARM_GRACE.fetch_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(1))).unwrap_or(0);
     let (status, presented) = if let Some((status, presented, most)) = state {
-        // The panel's shown rate (F9) counts only the frames Streamline actually
-        // generated. Allow a brief post-rearm grace window (5 presents) so
-        // Alt-Tab recovery does not flicker to 1x, but never fabricate generated
-        // frames when DLSS-G has genuinely stopped (#157).
-        let grace = REARM_GRACE.fetch_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(1))).unwrap_or(0);
-        let extra = if presented >= 2 {
+        // Report only observed generated frames, excluding reset intervals.
+        // Grace suppresses recovery attempts, not the displayed FPS.
+        let extra = if presented >= 2 && continuous && status == 0 {
             REARM_GRACE.store(0, Relaxed);
             presented - 1
-        } else if status == 0 && focused && grace > 0 {
-            active_count
         } else {
             0
         };
@@ -2171,13 +2211,13 @@ fn streamline_frame(
     const SL_STUCK_AFTER: u32 = 90;
     const SL_STUCK_TRIES: u32 = 3;
     const SL_RETRY_COOLDOWN: Duration = Duration::from_secs(15);
-    if focus_regained || presented >= 2 {
+    if focus_regained || (continuous && presented >= 2 && status == 0) {
         STUCK.store(0, Relaxed);
         TRIES.store(0, Relaxed);
         *held(&LAST_RETRY) = None;
-    } else if !focused {
-        // While Alt-Tabbed / unfocused, DWM pauses DLSS-G frame pacing;
-        // never burn retry attempts while unfocused.
+    } else if !watchdog_eligible(continuous, focused, presented) || grace > 0 {
+        // A reset, pause/resume, count change or unfocused interval is not
+        // evidence of a stuck generator. Require consecutive eligible frames.
         STUCK.store(0, Relaxed);
     } else if TRIES.load(Relaxed) < SL_STUCK_TRIES {
         let stuck = STUCK.fetch_add(1, Relaxed) + 1;
@@ -2185,6 +2225,8 @@ fn streamline_frame(
             STUCK.store(0, Relaxed);
             let tries = TRIES.fetch_add(1, Relaxed) + 1;
             *held(&LAST_RETRY) = Some(Instant::now());
+            // The next eligible evaluation must not reuse the pre-rearm view.
+            *earlier = None;
             // During stuck retries keep reporting only observed presentations.
             let outcome = if rearm(active_count, 0).is_some() {
                 "DLSS-G re-enable scheduled"
@@ -2251,6 +2293,7 @@ pub(crate) fn before_resize() {
     p.anew = true;
     p.earlier = None;
     p.wait();
+    p.refused = None;
 }
 
 /// The thread that shows the pictures that wait, each at its time.
@@ -2271,7 +2314,13 @@ fn pacer() {
                         && let Some((_, shown)) = p.waiting.pop_front()
                     {
                         let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
-                        p.show(host, shown);
+                        // If the next picture is already due, showing a stale
+                        // generated one first just creates a burst. Never drop Kept.
+                        if skip_overdue(shown, p.waiting.front().map(|(next, _)| *next), now) {
+                            DROPPED.fetch_add(1, Relaxed);
+                        } else {
+                            p.show(host, shown);
+                        }
                     }
                     presenting
                 }
@@ -2326,6 +2375,36 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+
+    #[test]
+    fn overdue_generated_frames_are_dropped_but_real_frames_are_preserved() {
+        use super::{Shown, skip_overdue};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        assert!(skip_overdue(Shown::Generated(0), Some(now), now));
+        assert!(!skip_overdue(Shown::Kept, Some(now), now));
+        assert!(!skip_overdue(Shown::Generated(0), Some(now + Duration::from_millis(1)), now));
+        assert!(!skip_overdue(Shown::Generated(0), None, now));
+    }
+
+    #[test]
+    fn resize_refuses_removed_or_unfinished_buffers() {
+        use super::{ResizeFence, resize_fence_state};
+        assert_eq!(resize_fence_state(u64::MAX, 9, false), ResizeFence::Removed);
+        assert_eq!(resize_fence_state(u64::MAX, 0, true), ResizeFence::Removed);
+        assert_eq!(resize_fence_state(8, 9, false), ResizeFence::Pending);
+        assert_eq!(resize_fence_state(8, 9, true), ResizeFence::TimedOut);
+        assert_eq!(resize_fence_state(9, 9, true), ResizeFence::Ready);
+    }
+
+    #[test]
+    fn watchdog_ignores_transitions_and_valid_generated_intervals() {
+        use super::watchdog_eligible;
+        assert!(watchdog_eligible(true, true, 1));
+        assert!(!watchdog_eligible(false, true, 1));
+        assert!(!watchdog_eligible(true, false, 1));
+        assert!(!watchdog_eligible(true, true, 2));
+    }
 
     #[test]
     fn frame_history_ignores_the_old_camera_on_reset_then_resumes_motion() {
