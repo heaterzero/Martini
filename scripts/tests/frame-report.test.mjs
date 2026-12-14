@@ -73,3 +73,14 @@ test('a gap in the window sequence suppresses exact run totals', async()=>{
   const [s]=await read(good+'times between presents over [lost record]\n'+good);
   assert.equal(aggregate(s).low,null);assert.equal(s.bad,1);
 });
+test('texture guard counts require complete windows and keep real zeroes',async()=>{
+  const record=(n,k)=>'INFO texture stability: partial chain events clamped='+n+' kept='+k+' mode=Streaming\n'+line(250,5000000);
+  const [s]=await read(play+record(3,1)+record(2,0)+line(250,5000000));
+  assert.equal(aggregate(s,0,10).clamped,5);
+  assert.equal(aggregate(s,0,10).kept,1);
+  assert.equal(aggregate(s,5,5).kept,0);
+  assert.equal(aggregate(s).clamped,null);
+  assert.equal(aggregate(s).kept,null);
+  const [bad]=await read(play+record(-1,1));
+  assert.equal(aggregate(bad).kept,null);
+});

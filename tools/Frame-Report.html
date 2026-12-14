@@ -64,6 +64,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <section id="hitches" class="box"></section>
 </div>
 <footer><details><summary>How to read the numbers</summary>
+<p>The two texture counts show interventions by the streaming guard. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
 <p>Average FPS uses the total interval count divided by elapsed time. The chart’s p99 comes from each window. A run-wide p99 and 1% low need verified raw samples from every selected window. The 1% low is the reciprocal of the mean duration of the slowest 1% of intervals, rounded up to a whole number of frames, with at least 100 samples.</p>
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
 <p>Memory reports span their own sampling periods and are grouped by when the runtime wrote them. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
@@ -81,7 +82,7 @@ function fields(line){
 function makeReader(){
   const sessions=[];
   let run,pending,raw;
-  function resetWindow(){ pending={events:[],pauses:0,memory:[],pressure:[]};raw=null }
+  function resetWindow(){ pending={events:[],pauses:0,memory:[],pressure:[],tails:null};raw=null }
   function begin(id=''){
     run={id,windows:[],elapsed:0,bad:0,date:''};
     resetWindow();
@@ -124,6 +125,11 @@ function makeReader(){
       run.elapsed+=us;
       run.windows.push({...pending,start,end:run.elapsed,frames,us,p99:+m[2],worst:+m[3],fps:frames*1e6/us,raw});
       resetWindow();
+    } else if(s.includes('texture stability: partial chain events')){
+      const {clamped,kept}=fields(s);
+      if([clamped,kept].every(x=>Number.isSafeInteger(x)&&x>=0)){
+        pending.tails={clamped,kept};
+      }
     } else if(s.includes('hitch: frame interval exceeded threshold')){
       const f=fields(s);
       if(Number.isFinite(f.dt_ms)&&f.dt_ms>0){
@@ -184,6 +190,8 @@ function aggregate(run,skip=0,seconds=Infinity){
   return {windows,start,frames,duration:us/1e6,fps:frames*1e6/us,
     worst:windows.reduce((n,w)=>Math.max(n,w.worst),0),events,
     hitches:events.length,perMin:events.length*60e6/us,pauses:total(w=>w.pauses),
+    clamped:windows.every(w=>w.tails)?total(w=>w.tails.clamped):null,
+    kept:windows.every(w=>w.tails)?total(w=>w.tails.kept):null,
     min,pressure,low,p99,drops,limit,exact,bad:run.bad};
 }
 </script>
@@ -286,7 +294,8 @@ function render(){
     ['Longest frame','worst',1,' ms',true],['Logged hitches','hitches',0,''],
     ['Hitches per minute','perMin',2,'',true],['Hitch threshold','limit',0,' ms'],
     ['DLSS pause events','pauses',0,''],['Lowest reported VRAM headroom','min',0,' MiB'],
-    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped draws','drops',0,'']
+    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped draws','drops',0,''],
+    ['Partial textures limited to ready levels','clamped',0,''],['Earlier textures retained','kept',0,'']
   ]){
     const value=d=>d.limit===0&&['perMin','hitches'].includes(key)?null:d[key];
     const diff=b&&delta&&Number.isFinite(value(a))&&Number.isFinite(value(b))&&
