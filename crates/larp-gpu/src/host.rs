@@ -15540,6 +15540,9 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            if crate::stability::mode().enabled() {
+                crate::mips::log_tail_stats();
+            }
             self.intervals_line();
             crate::submitahead::line(frames);
             crate::reflex::line();

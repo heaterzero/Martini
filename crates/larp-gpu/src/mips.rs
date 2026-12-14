@@ -853,11 +853,16 @@ fn level_delta(r: &Record, first: u32) -> (u32, u32) {
 // A queued predecessor can still fail while we detile. Keep the normal
 // delta until every replacement piece is accounted for at publication.
 fn read_levels(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize) -> (u32, u32) {
+    read_levels_for(r, c, shape, offset, len, crate::stability::mode().enabled())
+}
+
+fn read_levels_for(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize, guard: bool) -> (u32, u32) {
     let layout = shape.layout();
     if offset == 0 && len as u64 >= layout.size && r.range.kind == Kind::InPlace
         && !r.range.shifted && !c.found && c.new.0 < c.new.1 && c.new.1 < layout.desc.mips
         && layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
-        && (r.shown.as_ref().is_none_or(|(base, ..)| *base > c.new.1)
+        && ((!r.shown_whole && guard)
+            || r.shown.as_ref().is_none_or(|(base, ..)| *base > c.new.1)
             || r.changes.front().is_some_and(|front| front.id != c.id))
     {
         return (c.first, layout.desc.mips);
@@ -1979,10 +1984,7 @@ fn missing_pieces(shape: &Shape, new: (u32, u32), done: &BTreeSet<(u32, u32)>) -
     let layout = shape.layout();
     let volume = layout.desc.dimension == larp_formats::texture::Dimension::Tex3d;
     let slices = if volume { 1 } else { layout.slices };
-    (new.0..new.1.min(layout.desc.mips))
-        .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
-        .filter(|p| !done.contains(p))
-        .count()
+    crate::stability::missing(new.0, new.1.min(layout.desc.mips), slices, done)
 }
 
 /// The change `c` of `handle` is complete: the levels it keeps are copied on
@@ -2038,6 +2040,7 @@ fn complete(
     let mut whole = missing == 0;
     let mut hashes = c.hashes;
     let mut copy = None;
+    let mut retained_from = None;
     let kept: Vec<u32> = (c.first..layout.desc.mips).filter(|l| !(c.new.0..c.new.1).contains(l)).collect();
     if !kept.is_empty() {
         match &r.shown {
@@ -2065,6 +2068,9 @@ fn complete(
                     premise(PLACE, || format!("handle {handle:#x}: {lacking} pieces of the levels it keeps are not in its texture"));
                 }
                 if !subresources.is_empty() {
+                    if lacking == 0 && !r.shown_whole && crate::stability::mode().enabled() {
+                        retained_from = Some(old.handle_tail());
+                    }
                     copy = Some((old, subresources, bytes));
                 }
             }
@@ -2081,6 +2087,22 @@ fn complete(
     // Preserve the initial 2D fallback when only some pieces are present.
     if (three_d || r.shown_whole) && (!whole || c.first >= layout.desc.mips) {
         return;
+    }
+    if !whole && layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
+        && crate::stability::mode().enabled()
+    {
+        let tail = crate::stability::usable_tail(c.first, layout.desc.mips, slices, c.new, &c.done, retained_from);
+        if let Some(first) = tail {
+            hosted.set_handle_tail(first);
+            if first > c.first {
+                TAIL_CLAMPS.fetch_add(1, Relaxed);
+            }
+        } else if r.shown.as_ref().is_some_and(|(_, _, h)| h.handle_tail() < layout.desc.mips) {
+            // Do not replace a usable suffix with a chain containing no
+            // complete suffix. Still allow a first fallback if none exists.
+            PARTIAL_REJECTS.fetch_add(1, Relaxed);
+            return;
+        }
     }
     let mut ops = Vec::new();
     if let Some((old, subresources, bytes)) = copy {
@@ -2165,6 +2187,15 @@ struct Stored {
     bytes: u64,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
+}
+
+static TAIL_CLAMPS: AtomicU64 = AtomicU64::new(0);
+static PARTIAL_REJECTS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn log_tail_stats() {
+    let clamped = TAIL_CLAMPS.swap(0, Relaxed);
+    let kept = PARTIAL_REJECTS.swap(0, Relaxed);
+    tracing::info!(clamped, kept, mode = ?crate::stability::mode(), "texture stability: partial chain events");
 }
 
 /// Every complete mip texture on the card by its name (module comment,

@@ -991,6 +991,16 @@ impl View {
         previous.is_none()
     }
 
+    fn breaks_history(&self, earlier: Option<&View>) -> bool {
+        if !crate::stability::mode().guard_history() {
+            return false;
+        }
+        let Some(old) = earlier else { return false };
+        let [_, _, a, p] = old.axes();
+        let [_, _, b, q] = self.axes();
+        crate::stability::camera_cut(p, q, a, b)
+    }
+
     /// The camera in the world: its right, up and forward axes and its
     /// position.
     fn axes(&self) -> [[f32; 3]; 4] {
@@ -1572,8 +1582,10 @@ pub(crate) fn present(
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
-    let reset = p.anew || inputs.reset || p.earlier.is_none();
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
+    let reset = p.anew || inputs.reset || p.earlier.is_none()
+        || (crate::stability::mode().guard_history() && feature.is_none())
+        || view.breaks_history(p.earlier.as_ref());
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
@@ -1901,7 +1913,8 @@ fn streamline_frame(
     let mut constants = crate::streamline::Constants::default();
     constants.view_to_clip = single(&view.to_clip);
     constants.clip_to_view = single(&view.from_clip);
-    let reset = view.set_history(&mut constants, earlier.as_ref(), inputs.reset);
+    let cut = view.breaks_history(earlier.as_ref());
+    let reset = view.set_history(&mut constants, earlier.as_ref(), inputs.reset || cut);
     constants.jitter = inputs.jitter;
     // Streamline wants the vectors normalised (a screen's width is 1): the
     // upscaler's scale (to pixels of the vectors' texture) over that size,

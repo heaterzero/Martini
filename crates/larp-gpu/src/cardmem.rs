@@ -300,7 +300,7 @@ pub(crate) struct Pressure {
     since_lower: u32,
 }
 
-/// One frame's figures for [`Pressure::step`].
+/// One frame's figures for [`Pressure::step_with_hold`].
 /// (LarpCity PR #5691.)
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
@@ -332,7 +332,12 @@ impl Pressure {
     const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
 
     /// Steps by one frame's figures; the new level if it changed.
+    #[cfg(test)]
     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
+        self.step_with_hold(s, false)
+    }
+
+    fn step_with_hold(&mut self, s: Sample, hold: bool) -> Option<u32> {
         self.since_lower = self.since_lower.saturating_add(1);
         // The card past its target raises only to CARD_OVER_MOST and holds
         // there: much of its use is no streamed texture's (the runtime's,
@@ -342,7 +347,7 @@ impl Pressure {
         let pressed = s.refused > 0 || card_pressed;
         if pressed {
             self.calm = 0;
-            self.hot += 1;
+            self.hot = self.hot.saturating_add(1);
             if self.hot >= RAISE_FRAMES && self.level < MOST_PRESSURE {
                 self.hot = 0;
                 if self.since_lower <= BOUNCE_FRAMES {
@@ -354,12 +359,12 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
+        if hold || s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
             // Full but taking what it asks: hold.
             self.calm = 0;
             return None;
         }
-        self.calm += 1;
+        self.calm = self.calm.saturating_add(1);
         if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
             self.calm = 0;
             self.level -= 1;
@@ -455,7 +460,12 @@ pub(crate) fn pressure_tick(frame: u64) {
     let card_over = card.is_some_and(|f| f.used > f.target());
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_over }) {
+    // Do not clear a real refusal or raise pressure from this margin.
+    // The 3/4 emergency levels can still recover toward the normal ceiling.
+    let hold = p.level > 0 && p.level <= CARD_OVER_MOST && crate::stability::mode().enabled()
+        && card.is_some_and(|f| crate::stability::hold_recovery(f.budget, f.target(), f.used));
+    let sample = Sample { refused: shortage, pool_milli, card_over };
+    if let Some(level) = p.step_with_hold(sample, hold) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -843,6 +853,25 @@ mod tests {
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
         (0..frames).filter_map(|_| p.step(s)).collect()
+    }
+
+    #[test]
+    fn headroom_hold_delays_recovery_but_never_suppresses_a_refusal() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [1]);
+        for _ in 0..=LOWER_FRAMES {
+            assert_eq!(p.step_with_hold(CALM, true), None);
+        }
+        assert_eq!(p.level, 1);
+        let raise: Vec<_> = (0..RAISE_FRAMES).filter_map(|_| p.step_with_hold(PRESSED, true)).collect();
+        assert_eq!(raise, [2]);
+        assert_eq!(run(&mut p, CALM, LOWER_FRAMES), [1]);
+        p.level = MOST_PRESSURE;
+        p.hot = u32::MAX;
+        assert_eq!(p.step(PRESSED), None);
+        p.level = 0;
+        p.calm = u32::MAX;
+        assert_eq!(p.step(CALM), None);
     }
 
     #[test]

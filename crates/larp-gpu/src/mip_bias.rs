@@ -1,6 +1,7 @@
 //! `LARP_MIP_BIAS`: an opt-in texture LOD bias added to the samplers the title
 //! makes (`CreateSampler` and `CreateSamplerX`), off by default. Unset or
-//! empty: the title's own bias, the descriptor untouched.
+//! empty: keep the title's bias unless VODKA_TEXTURE_STABILITY selects a
+//! floor. Balanced and Soft apply their floor after adding the offset.
 //!
 //! - `auto`: NVIDIA's advice for DLSS (Programming Guide 3.5, `DlssMipLevelBias
 //!   = NativeBias + log2(render width / display width) - 1.0`): the title's
@@ -130,7 +131,12 @@ enum Verdict {
 
 /// `desc` with `offset` added to its bias, or as it was when it is one of the
 /// kinds kept.
-fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verdict) {
+#[cfg(test)]
+fn apply(desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verdict) {
+    apply_guarded(desc, offset, None)
+}
+
+fn apply_guarded(mut desc: D3D12_SAMPLER_DESC, offset: f32, floor: Option<f32>) -> (D3D12_SAMPLER_DESC, Verdict) {
     let filter = desc.Filter.0;
     let reduction = (filter >> 7) & 3;
     let verdict = if reduction == 1 || desc.ComparisonFunc != D3D12_COMPARISON_FUNC_NEVER {
@@ -141,11 +147,12 @@ fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verd
         Verdict::FlatLod
     } else if filter & 0x40 == 0 && filter & 0x14 == 0 {
         Verdict::Point
-    } else if offset == 0.0 {
+    } else if offset == 0.0 && floor.is_none() {
         Verdict::Same
     } else {
         let bias = if desc.MipLODBias.is_nan() { 0.0 } else { desc.MipLODBias };
-        let new = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+        let min_bias = floor.unwrap_or(D3D12_MIP_LOD_BIAS_MIN);
+        let new = (bias + offset).clamp(min_bias, D3D12_MIP_LOD_BIAS_MAX);
         if new == desc.MipLODBias {
             Verdict::Same
         } else {
@@ -210,15 +217,16 @@ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     adjust(crate::sampler::console(words))
 }
 
-/// The sampler the title made, with the switch's offset on its bias. Off (the
-/// default): `desc` as it came, at the cost of one `OnceLock` read.
+/// Apply the optional offset and then the selected stability floor.
+/// With both switches off, return the descriptor unchanged.
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
     let mode = mode();
-    if mode == Mode::Off {
+    let floor = crate::stability::mode().bias_floor();
+    if mode == Mode::Off && floor.is_none() {
         return desc;
     }
     let ratio = render_ratio();
-    let (out, verdict) = apply(desc, offset(mode, ratio));
+    let (out, verdict) = apply_guarded(desc, offset(mode, ratio), floor);
     if SUMMARISED.load(Relaxed) {
         return out;
     }
@@ -328,10 +336,20 @@ mod tests {
         assert_eq!(apply(desc(|w| (w[11], w[1], w[2], w[13]) = (bias, 3, 3, 8)), -2.0).1, Verdict::Changed);
     }
 
+    #[test]
+    fn combined_bias_guard_protects_filtered_textures_and_excludes_shadow_comparisons() {
+        let original = desc(|w| w[11] = (-1.25f32).to_bits());
+        assert_eq!(apply_guarded(original, -1.0, Some(-0.5)).0.MipLODBias, -0.5);
+        assert_eq!(apply_guarded(original, 0.0, Some(0.0)).0.MipLODBias, 0.0);
+        assert_eq!(apply_guarded(original, 2.0, Some(0.0)).0.MipLODBias, 0.75);
+        let shadow = desc(|w| (w[11], w[16]) = ((-1.0f32).to_bits(), 4));
+        assert_eq!(apply_guarded(shadow, 0.0, Some(0.0)).0.MipLODBias, -1.0);
+    }
+
     /// Off (the default) hands the description back as it came.
     #[test]
     fn unset_leaves_the_descriptor_alone() {
-        if mode() != Mode::Off {
+        if mode() != Mode::Off || crate::stability::mode().bias_floor().is_some() {
             return; // the environment sets it
         }
         for d in [
