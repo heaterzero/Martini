@@ -397,6 +397,11 @@ static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
+// Diagnostic only. Coherent batch updates; never held across a driver call.
+// Excludes the optional compute-scatter path and other upload mechanisms.
+static COPY_PLAN_TOTAL: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+
+
 /// What a copy on the copy queue carries (for the counts only).
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -462,6 +467,12 @@ fn copy_spans(places: impl ExactSizeIterator<Item = (usize, u64, u64)>) -> Vec<C
     let mut spans: Vec<CopySpan> = Vec::with_capacity(starts.len());
     let mut active = std::collections::BinaryHeap::new();
     for buffer in starts.chunk_by(|a, b| a.0 == b.0) {
+        // Sorting is already necessary for the general fallback. Disjoint
+        // destinations need no active heap: all bytes survive unchanged.
+        if buffer.windows(2).all(|w| w[0].3 <= w[1].1) {
+            spans.extend(buffer.iter().map(|&(_, from, copy, to)| CopySpan { copy, from, to }));
+            continue;
+        }
         let mut next = buffer.iter().peekable();
         let mut at = buffer[0].1;
         loop {
@@ -501,6 +512,31 @@ mod copy_span_tests {
     use super::copy_spans;
 
     #[test]
+    fn unordered_disjoint_and_overlapping_destinations_match_byte_oracle() {
+        for seed in 0..128usize {
+            let uploads: Vec<_> = (0..40usize).map(|i| {
+                let buffer = (i * 17 + seed) % 4;
+                let at = ((i * 13 + seed * 7) % 48) as u64;
+                let len = if buffer == 0 { 1 } else { ((i + seed) % 7) as u64 };
+                (buffer, at, len)
+            }).collect();
+            let mut expected = [[None; 56]; 4];
+            for (i, &(buffer, at, len)) in uploads.iter().enumerate() {
+                for pos in at..at+len { expected[buffer][pos as usize] = Some(i); }
+            }
+            let mut actual = [[None; 56]; 4];
+            for span in copy_spans(uploads.iter().copied()) {
+                let (buffer, at, len) = uploads[span.copy];
+                assert!(at <= span.from && span.from < span.to && span.to <= at+len);
+                for pos in span.from..span.to {
+                    assert!(actual[buffer][pos as usize].replace(span.copy).is_none());
+                }
+            }
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
     fn batches_match_uploads_applied_in_order() {
         // Nested overwrites, a covered upload, a partial overwrite, an
         // adjacent range, a gap and an independent destination.
@@ -529,6 +565,13 @@ mod copy_span_tests {
 /// submissions put behind it ([`Host::behind_copies`]) with those it had
 /// not reached. Said only when there is something to say.
 pub(crate) fn copy_line(frames: f64) {
+    if crate::cardzones::times() {
+        let [batches, input, input_bytes, output, output_bytes] =
+            std::mem::take(&mut *COPY_PLAN_TOTAL.lock().unwrap_or_else(|e| e.into_inner()));
+        if batches != 0 {
+            tracing::info!("Wine copy plan (LARP_CARD_TIMES): frames={frames:.0} batches={batches} input_calls={input} input_bytes={input_bytes} output_calls={output} output_bytes={output_bytes}");
+        }
+    }
     let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
     let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
     if c.iter().all(|&v| v == 0) && waits == [0, 0] {
@@ -6696,7 +6739,10 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
     use std::sync::Arc;
     // Per copy, the span of what is refreshed (a flush brings that much
     // up to date at most).
-    let mut spans: Vec<(Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans: smallvec::SmallVec<[(Arc<crate::shadow::Shadow>, usize, usize); 8]> = smallvec::SmallVec::new();
+    // Preserve first-seen order: the merge below shares a finite run budget.
+    // Larger batches index the exact Arc identity instead of rescanning.
+    let mut indices: Option<FastMap<usize, usize>> = None;
     for list in runs {
         for step in &list.deferred().copies {
             // A range brought up to date exactly by the engine's size
@@ -6710,9 +6756,23 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
             if let Some((shadow, address, len)) = refreshed
                 && shadow.writes_pending()
             {
-                match spans.iter_mut().find(|s| Arc::ptr_eq(&s.0, shadow)) {
-                    Some(s) => (s.1, s.2) = (s.1.min(*address), s.2.max(*address + *len)),
-                    None => spans.push((shadow.clone(), *address, *address + *len)),
+                let key = Arc::as_ptr(shadow) as usize;
+                let index = if let Some(indices) = &indices {
+                    indices.get(&key).copied()
+                } else {
+                    spans.iter().position(|s| Arc::ptr_eq(&s.0, shadow))
+                };
+                if let Some(i) = index {
+                    let s = &mut spans[i];
+                    (s.1, s.2) = (s.1.min(*address), s.2.max(*address + *len));
+                } else {
+                    if indices.is_none() && spans.len() == 8 {
+                        indices = Some(spans.iter().enumerate().map(|(i, s)| (Arc::as_ptr(&s.0) as usize, i)).collect());
+                    }
+                    if let Some(indices) = &mut indices {
+                        indices.insert(key, spans.len());
+                    }
+                    spans.push((shadow.clone(), *address, *address + *len));
                 }
             }
         }
@@ -8143,7 +8203,14 @@ impl Host {
         if owned.is_empty() {
             return;
         }
-        let (owned, up): (Vec<_>, Vec<_>) = owned.into_iter().partition(|send| send.copy.readback().is_some());
+        // Most batches belong entirely to one queue. Keep the original
+        // allocation in that case; mixed batches retain stable partitioning.
+        let first_readback = owned[0].copy.readback().is_some();
+        let (owned, up): (Vec<_>, Vec<_>) = if owned.iter().all(|send| send.copy.readback().is_some() == first_readback) {
+            if first_readback { (owned, Vec::new()) } else { (Vec::new(), owned) }
+        } else {
+            owned.into_iter().partition(|send| send.copy.readback().is_some())
+        };
         // Flush any pending alias-pool tile mappings on the graphics queue
         // ahead of uploads into newly created tiled alias-pool buffers
         // (`shadow::owned_copy`), and order the copy queue behind `tiles_fence`
@@ -8478,6 +8545,16 @@ impl Host {
             fail(format_args!("copies could not be sent on the copy queue ({e})"));
         }
         keep_copy(number, (lease, list));
+        if crate::cardzones::times() {
+            let input = copies.iter().filter(|c| c.len != 0).count() as u64;
+            let input_bytes = copies.iter().map(|c| c.len).sum::<u64>();
+            let output = counts.chunks_exact(2).map(|c| c[0]).sum::<u64>();
+            let output_bytes = counts.chunks_exact(2).map(|c| c[1]).sum::<u64>();
+            let mut totals = COPY_PLAN_TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+            for (total, value) in totals.iter_mut().zip([1, input, input_bytes, output, output_bytes]) {
+                *total = total.saturating_add(value);
+            }
+        }
         for (counter, count) in COPY_COUNTS.iter().zip(counts) {
             if count != 0 {
                 counter.fetch_add(count, Ordering::Relaxed);

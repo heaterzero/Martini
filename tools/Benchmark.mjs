@@ -69,6 +69,15 @@ export function tuningProfile(result, manifest) {
   if (verdict !== 'candidate-for-confirmation' && verdict !== 'retain-baseline') return null;
   return { version: 1, verdict, profile: verdict === 'candidate-for-confirmation' ? b : a };
 }
+// Explicit attestation is necessary but not proof. Do not automatically
+// recommend a candidate from mixed build groups or unverified quality/FG.
+export function matchedRecommendation(result, manifest) {
+  if (manifest.matchedSettingsVerified !== true || manifest.frameGenerationDisabled !== true)
+    return { verdict: 'hold', reason: 'Confirm matched settings/route and frame generation disabled for both groups.' };
+  if (![result.baselineBuilds, result.candidateBuilds].every(b => Array.isArray(b) && b.length === 1 && typeof b[0] === 'string' && b[0].trim()))
+    return { verdict: 'hold', reason: 'Each group must contain one identified build.' };
+  return recommendation(result, manifest.visualQualityVerified);
+}
 async function main(path) {
   if(!path) throw Error('Usage: node tools/Benchmark.mjs benchmark.json');
   const file=resolve(path), base=dirname(file), manifest=JSON.parse(await readFile(file,'utf8'));
@@ -100,8 +109,8 @@ async function main(path) {
   const requested=[...manifest.baseline,...manifest.candidate].map(r=>r.seconds);
   if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
   const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
-  result.recommendation = recommendation(result, manifest.visualQualityVerified);
-  result.tuning = tuningProfile(result, manifest);
+  result.recommendation = matchedRecommendation(result, manifest);
+  result.tuning = result.recommendation.verdict === "hold" ? null : tuningProfile(result, manifest);
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=1});

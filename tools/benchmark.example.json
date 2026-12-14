@@ -1,6 +1,8 @@
 {
   "scene": "Matched 120-second warmed city route, identical resolution, FG off",
   "visualQualityVerified": false,
+  "matchedSettingsVerified": false,
+  "frameGenerationDisabled": false,
   "baseline": [
     {
       "log": "baseline.log",

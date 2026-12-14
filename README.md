@@ -3,7 +3,7 @@
 
 # Wine
 
-Wine is an independently modified launcher and runtime fork of VODKA by skuza, based on the Stability Dev 11 branch. It is not affiliated with VODKA upstream or the WineHQ project. The original copyright and GPL-3.0-or-later license notices are retained. See [STABILITY-DEV11.md](STABILITY-DEV11.md) for the performance experiments and PGO workflow. Wine changes the launcher wordmark and default palette; runtime executable names and compatibility identifiers intentionally remain unchanged. The original VODKA documentation and community links below are provided for attribution and reference, not as Wine release links.
+Wine is an independently modified launcher and runtime fork of VODKA by skuza, based on the Stability Dev 12 branch. It is not affiliated with VODKA upstream or the WineHQ project. The original copyright and GPL-3.0-or-later license notices are retained. See [STABILITY-DEV12.md](STABILITY-DEV12.md) for native performance experiments and [STABILITY-DEV11.md](STABILITY-DEV11.md) for the PGO workflow. Wine changes the launcher wordmark and default palette; runtime executable names and compatibility identifiers intentionally remain unchanged. The original VODKA documentation and community links below are provided for attribution and reference, not as Wine release links.
 
 ## Upstream VODKA documentation
 

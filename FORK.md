@@ -54,3 +54,7 @@ The project remains GPL-3.0-or-later with upstream notices intact. See LICENSE a
 ## Dev 11
 
 See [STABILITY-DEV11.md](STABILITY-DEV11.md) for the opt-in live texture governor, ray-tracing prebuild cache and resource deduplication, shader hotspot analyzer, profile-guided compilation workflow and remaining research blockers. All experiments are separate from the regular portable build. Do not publish unvalidated binaries.
+
+## Dev 12
+
+See [STABILITY-DEV12.md](STABILITY-DEV12.md) for the exact runtime changes, opt-in grouped-copy experiment, diagnostic counters, matched-quality benchmark gate, and remaining hardware validation. No measured FPS claim.

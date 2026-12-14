@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarize, compare, hitchBreakdown, recommendation, tuningProfile } from '../../tools/Benchmark.mjs';
+import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation } from '../../tools/Benchmark.mjs';
 const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,low:f-5,p99:25,perMin:2,min:300,limit}));
 test('compares medians with observed ranges, not pooled FPS',()=>{
  const r=compare(runs([40,42,60]),runs([43,45,46]));
@@ -56,4 +56,13 @@ test('performance tuner rejects newly dropped draws or worse pressure and holds 
  assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:1}))),true).verdict,'retain-baseline');
  assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:2}))),true).verdict,'retain-baseline');
  assert.equal(recommendation(compare(a,b.map(r=>({...r,min:-1}))),true).verdict,'hold');
+});
+
+
+test('matched build recommendations require attestation and a single identified build per group',()=>{
+ const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['dev11'],candidateBuilds:['dev12']};
+ const verified={visualQualityVerified:true,matchedSettingsVerified:true,frameGenerationDisabled:true};
+ assert.equal(matchedRecommendation(result,verified).verdict,'candidate-for-confirmation');
+ for (const key of Object.keys(verified)) assert.equal(matchedRecommendation(result,{...verified,[key]:false}).verdict,'hold');
+ for(const ids of [[],[''],['a','b']]) assert.equal(matchedRecommendation({...result,candidateBuilds:ids},verified).verdict,'hold');
 });
