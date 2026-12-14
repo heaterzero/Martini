@@ -2479,7 +2479,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 5</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 6</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">

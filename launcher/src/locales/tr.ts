@@ -1110,4 +1110,11 @@ export default {
   "Invalid benchmark result.": "Invalid benchmark result.",
   "No verified benchmark profile available.": "No verified benchmark profile available.",
   "Benchmark profile imported into B. Load B to apply it.": "Benchmark profile imported into B. Load B to apply it.",
+  "Unsplit": "Unsplit",
+  "Up to 2 groups": "Up to 2 groups",
+  "Up to 3 groups": "Up to 3 groups",
+  "Command translation workers": "Command translation workers",
+  "CPU workers translating guest GPU commands. Auto keeps the runtime default. Compare nearby values on the same city route; more is not always faster. Restart required.": "CPU workers translating guest GPU commands. Auto keeps the runtime default. Compare nearby values on the same city route; more is not always faster. Restart required.",
+  "CPU submission strategy": "CPU submission strategy",
+  "Auto uses the runtime policy. Unsplit avoids extra submissions; two or three allow dependency-safe early groups. Restart required.": "Auto uses the runtime policy. Unsplit avoids extra submissions; two or three allow dependency-safe early groups. Restart required.",
 }

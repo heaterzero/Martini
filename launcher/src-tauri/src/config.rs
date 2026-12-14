@@ -92,6 +92,8 @@ pub struct LaunchOptions {
     pub mip_bias: Option<f32>,
     pub texture_stability: String,
     pub pipeline_workers: String,
+    pub translator_workers: String,
+    pub submission_strategy: String,
     pub history_guard: String,
     pub pressure_recovery: String,
     pub rr_guide_age: String,
@@ -139,6 +141,8 @@ impl Default for LaunchOptions {
             mip_bias: None,
             texture_stability: "off".into(),
             pipeline_workers: "auto".into(),
+            translator_workers: "auto".into(),
+            submission_strategy: "auto".into(),
             history_guard: "auto".into(),
             pressure_recovery: "auto".into(),
             rr_guide_age: "auto".into(),
@@ -401,6 +405,8 @@ impl Config {
             matches!(options.pipeline_workers.as_str(), "auto" | "1" | "2" | "3"),
             "Choose Auto or 1 to 3 pipeline workers"
         );
+        ensure!(matches!(options.translator_workers.as_str(), "auto" | "1" | "2" | "4" | "6" | "8" | "10" | "12" | "16"), "Invalid command translation worker count");
+        ensure!(matches!(options.submission_strategy.as_str(), "auto" | "unsplit" | "two" | "three"), "Invalid CPU submission strategy");
         ensure!(matches!(options.history_guard.as_str(), "auto" | "on" | "off"), "Invalid temporal history policy");
         ensure!(matches!(options.pressure_recovery.as_str(), "auto" | "on" | "off"), "Invalid memory recovery policy");
         ensure!(matches!(options.rr_guide_age.as_str(), "auto" | "1" | "2" | "4"), "Invalid RR guide age");
@@ -606,6 +612,15 @@ mod tests {
         let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();
         assert_eq!(cfg.launch.texture_stability, "off");
         assert_eq!(cfg.launch.pipeline_workers, "auto");
+        assert_eq!(cfg.launch.translator_workers, "auto");
+        assert_eq!(cfg.launch.submission_strategy, "auto");
+        cfg.launch.translator_workers = "32".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.translator_workers = "6".into();
+        cfg.launch.submission_strategy = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.submission_strategy = "two".into();
+        cfg.validate().unwrap();
         assert_eq!(cfg.launch.history_guard, "auto");
         assert_eq!(cfg.launch.pressure_recovery, "auto");
         assert_eq!(cfg.launch.rr_guide_age, "auto");

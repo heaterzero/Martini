@@ -5010,8 +5010,17 @@ fn relay_scan_stops_at_first_unfinished_flight_in_queue_order() {
 /// 64 KiB piece; the compare hashes the whole piece for each and stores
 /// the hash, so the second of them may find it stored already and not
 /// flag it.
-fn flagged_pieces(flags: &[(usize, u32, bool)]) -> std::collections::HashSet<(usize, u32)> {
-    flags.iter().filter(|f| f.2).map(|f| (f.0, f.1)).collect()
+fn flagged_pieces(flags: impl IntoIterator<Item = (usize, u32, bool)>) -> std::collections::HashSet<(usize, u32)> {
+    flags.into_iter().filter(|f| f.2).map(|f| (f.0, f.1)).collect()
+}
+
+#[test]
+fn flagged_piece_iterator_keeps_overlapping_flagged_ranges() {
+    let flags = [(1, 8, true), (1, 8, false), (2, 8, false), (1, 9, false), (2, 9, true)];
+    let got = flagged_pieces(flags);
+    assert_eq!(got.len(), 2);
+    assert!(got.contains(&(1, 8)) && got.contains(&(2, 9)));
+    assert!(flagged_pieces([]).is_empty());
 }
 
 /// The most host lists in the air before the submitting thread waits for
@@ -5071,23 +5080,31 @@ fn closed_in_line(closed: &[Closed]) -> impl Iterator<Item = (usize, usize, usiz
 /// still in the air declared it is said (`crate::shadow::RACE` 0), and
 /// ranges that were released twice are counted (1) either way.
 fn release(flight: &Flight) {
-    let mut all: Vec<Declared> = flight.back.clone();
-    for (shadow, ranges, _) in &flight.closed {
-        match all.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-            Some((_, list)) => {
-                for range in ranges {
-                    if list.contains(range) {
-                        let number = flight.number;
-                        crate::shadow::race(1, || format!("flight {number}: {range:x?} both written and closed, or closed twice"));
-                    } else {
-                        list.push(*range);
+    // No extra card-copy ranges: the original declarations already contain
+    // exactly the ranges to release. Avoid cloning every Arc and range vector.
+    let mut merged;
+    let all: &[Declared] = if flight.closed.is_empty() {
+        &flight.back
+    } else {
+        merged = flight.back.clone();
+        for (shadow, ranges, _) in &flight.closed {
+            match merged.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
+                Some((_, list)) => {
+                    for range in ranges {
+                        if list.contains(range) {
+                            let number = flight.number;
+                            crate::shadow::race(1, || format!("flight {number}: {range:x?} both written and closed, or closed twice"));
+                        } else {
+                            list.push(*range);
+                        }
                     }
                 }
+                None => merged.push((shadow.clone(), ranges.clone())),
             }
-            None => all.push((shadow.clone(), ranges.clone())),
         }
-    }
-    for (shadow, ranges) in &all {
+        &merged
+    };
+    for (shadow, ranges) in all {
         shadow.copy_back_done(ranges);
     }
     #[cfg(feature = "diagnostics")]
@@ -7101,16 +7118,17 @@ fn relay_worker() {
 fn relay_hand_back(back: &[Declared]) {
     let _zone = larp_tracy::zone!("relay: hand back what shaders wrote");
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
             continue;
         }
-        let mut spans: Vec<(usize, usize)> = Vec::new();
+        spans.clear();
         join_ranges(&mut spans, declared.iter().copied());
         for &(from, to) in &spans {
             shadow.relay_compared(from, to - from);
         }
-        work.extend(spans.into_iter().map(|(from, to)| (shadow.clone(), from, to)));
+        work.extend(spans.iter().copied().map(|(from, to)| (shadow.clone(), from, to)));
     }
     if work.is_empty() {
         return;
@@ -7432,6 +7450,29 @@ fn push_declared_range<T>(
     }
 }
 
+/// Merge whole declaration lists in first-seen order, retaining the first
+/// list verbatim and ignoring subsequent exact duplicates. Never merge merely
+/// overlapping ranges here: those are still distinct flight declarations.
+fn merge_declared_ranges<T>(
+    out: &mut Vec<(T, Vec<(usize, usize)>)>,
+    by_key: &mut FastMap<usize, usize>,
+    key: usize,
+    make: impl FnOnce() -> T,
+    ranges: &[(usize, usize)],
+) {
+    if let Some(&idx) = by_key.get(&key) {
+        let all = &mut out[idx].1;
+        for &range in ranges {
+            if !all.contains(&range) {
+                all.push(range);
+            }
+        }
+    } else {
+        by_key.insert(key, out.len());
+        out.push((make(), ranges.to_vec()));
+    }
+}
+
 /// The ranges the shaders of `runs` may write, per host copy, as declared.
 /// One list's lock at a time: a submission may name a list twice.
 fn declared_writes(runs: &[&HostList]) -> Vec<Declared> {
@@ -7513,21 +7554,23 @@ fn hand_back(back: &[Declared]) {
     // touch are joined: what lies between two was not given to shaders
     // (the snapshot does not hold it).
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
             // Done before (`Host::card_back`).
             continue;
         }
-        let mut sorted = declared.clone();
-        sorted.sort_unstable();
-        let mut spans: Vec<(usize, usize)> = Vec::new();
-        for (from, to) in sorted {
-            match spans.last_mut() {
-                Some(last) if from <= last.1 => last.1 = last.1.max(to),
-                _ => spans.push((from, to)),
+        spans.clear();
+        spans.extend_from_slice(declared);
+        spans.sort_unstable();
+        spans.dedup_by(|next, prev| {
+            if next.0 > prev.1 {
+                return false;
             }
-        }
-        work.extend(spans.into_iter().map(|(from, to)| (shadow.clone(), from, to)));
+            prev.1 = prev.1.max(next.1);
+            true
+        });
+        work.extend(spans.iter().copied().map(|(from, to)| (shadow.clone(), from, to)));
     }
     #[cfg(feature = "diagnostics")]
     let scanning = std::time::Instant::now();
@@ -9309,10 +9352,10 @@ impl Host {
         // the queue is held, which the line's lock must not be taken under.
         let air = self
             .flights(crate::queues::COMPUTE, 0, |flights, waited| {
-                let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
-                let latest = live.last()?.0;
+                let live = || flights.iter().filter(move |f| f.0 > waited);
+                let latest = live().next_back()?.0;
                 let mut named: Option<FastSet<usize>> = Some(FastSet::default());
-                for (_, t) in &live {
+                for (_, t) in live() {
                     match (t, named.as_mut()) {
                         (Some(t), Some(n)) => n.extend(
                             t.held.iter().chain(t.reads.keys()).chain(t.writes.keys()).chain(t.steps.keys()).chain(t.card.iter()).copied(),
@@ -9856,17 +9899,12 @@ impl Host {
             let differs = unsafe { std::slice::from_raw_parts(differs as *const u32, dwords) };
             let mut seen = std::collections::HashSet::new();
             for plan in plans {
-                let flags: Vec<(usize, u32, bool)> = plan
-                    .ranges
-                    .iter()
-                    .flat_map(|r| {
-                        (0..r.span.pieces).map(move |p| {
-                            let flagged = !r.compared || differs.get((r.at + p) as usize).is_none_or(|&d| d != 0);
-                            (std::sync::Arc::as_ptr(&r.shadow) as usize, r.span.first + p, flagged)
-                        })
+                let fetched = flagged_pieces(plan.ranges.iter().flat_map(|r| {
+                    (0..r.span.pieces).map(move |p| {
+                        let flagged = !r.compared || differs.get((r.at + p) as usize).is_none_or(|&d| d != 0);
+                        (std::sync::Arc::as_ptr(&r.shadow) as usize, r.span.first + p, flagged)
                     })
-                    .collect();
-                let fetched = flagged_pieces(&flags);
+                }));
                 for r in &plan.ranges {
                     let copy = std::sync::Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
@@ -10074,7 +10112,6 @@ impl Host {
                 }
                 // Pieces (copy, number) the compare flagged, with their ticket.
                 let mut tickets: std::collections::HashMap<(usize, u32), u32> = std::collections::HashMap::new();
-                let mut flags: Vec<(usize, u32, bool)> = Vec::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
@@ -10092,26 +10129,23 @@ impl Host {
                             }
                             tickets.insert((copy, r.span.first + p), entry);
                         }
-                        flags.push((copy, r.span.first + p, flag != 0));
                     }
                 }
-                let fetched = flagged_pieces(&flags);
                 let mut seen = std::collections::HashSet::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
                         let piece = r.span.first + p;
-                        if !fetched.contains(&(copy, piece)) {
+                        // Tickets exist for every flagged piece, including one
+                        // flagged by a different overlapping range in this plan.
+                        let Some(&k) = tickets.get(&(copy, piece)) else {
                             continue;
-                        }
+                        };
                         let (lo, hi) = r.shadow.card_piece(&r.span, p);
                         if lo >= hi || !seen.insert((copy, lo, hi)) {
                             continue;
                         }
                         let from = inflight_piece_from(&r.span, p);
-                        let Some(&k) = tickets.get(&(copy, piece)) else {
-                            return false;
-                        };
                         if lo < from || (hi - from) as u64 > INFLIGHT_SLOT {
                             return false;
                         }
@@ -10169,7 +10203,7 @@ impl Host {
         let landing = std::time::Instant::now();
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::RelayLand);
         {
-            let flights: Vec<&Flight> = items
+            let flights: smallvec::SmallVec<[&Flight; 8]> = items
                 .iter()
                 .filter_map(|l| match l {
                     Late::Run(flight) => Some(flight),
@@ -10196,24 +10230,24 @@ impl Host {
                         last_notes(&runs)
                     ));
                 }
-                let plans: Vec<&CardPlan> = flights.iter().filter_map(|f| f.card.as_ref()).collect();
+                let plans: smallvec::SmallVec<[&CardPlan; 8]> = flights.iter().filter_map(|f| f.card.as_ref()).collect();
                 self.relay_card_back(&plans, fetch);
-                let mut back: Vec<Declared> = Vec::new();
-                for flight in &flights {
-                    for (shadow, ranges) in &flight.back {
-                        match back.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-                            Some((_, all)) => {
-                                for range in ranges {
-                                    if !all.contains(range) {
-                                        all.push(*range);
-                                    }
-                                }
-                            }
-                            None => back.push((shadow.clone(), ranges.clone())),
+                if let [flight] = flights.as_slice() {
+                    // declared_writes already groups this flight by shadow.
+                    relay_hand_back(&flight.back);
+                } else {
+                    let mut back: Vec<Declared> = Vec::new();
+                    let mut by_shadow = FastMap::default();
+                    for flight in &flights {
+                        for (shadow, ranges) in &flight.back {
+                            // Keep exact ranges and first-seen shadow order. Each
+                            // flight's original declarations are still released separately.
+                            let key = std::sync::Arc::as_ptr(shadow) as usize;
+                            merge_declared_ranges(&mut back, &mut by_shadow, key, || shadow.clone(), ranges);
                         }
                     }
+                    relay_hand_back(&back);
                 }
-                relay_hand_back(&back);
                 // Only now, and flight by flight: a range another flight
                 // in the air declared too stays closed to refreshes.
                 for flight in &flights {
@@ -10587,7 +10621,7 @@ impl Host {
             return None;
         }
         let line = line();
-        let flights: Vec<(u64, Option<&Touch>)> = line
+        let flights: smallvec::SmallVec<[(u64, Option<&Touch>); 8]> = line
             .line
             .iter()
             .filter_map(|item| match item {
@@ -18310,6 +18344,27 @@ mod lazy_touch_and_submit_tests {
             }
             None => out.push((key, vec![range])),
         }
+    }
+
+    #[test]
+    fn merged_declaration_batches_match_linear_reference_including_empty_and_duplicate_ranges() {
+        let mut out = Vec::new();
+        let mut keys = FastMap::default();
+        let mut expected: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut seed = 39u64;
+        for i in 0..1024 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let key = ((seed >> 24) % 53) as usize;
+            let a = ((seed >> 32) % 12) as usize * 64;
+            let ranges = [(a, a + 64), (a, a + 64), (a, a + 128)];
+            let ranges = &ranges[..i % 4];
+            match expected.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, all)) => for &r in ranges { if !all.contains(&r) { all.push(r); } },
+                None => expected.push((key, ranges.to_vec())),
+            }
+            merge_declared_ranges(&mut out, &mut keys, key, || key, ranges);
+        }
+        assert_eq!(out, expected);
     }
 
     #[test]

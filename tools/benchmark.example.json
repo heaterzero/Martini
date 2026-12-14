@@ -50,16 +50,20 @@
     "prepareMode": "full",
     "rrGuideAge": "auto",
     "frameTiming": true,
-    "gpuTiming": false
+    "gpuTiming": false,
+    "translatorWorkers": "auto",
+    "submissionStrategy": "auto"
   },
   "candidateProfile": {
     "textureStability": "streaming",
     "historyGuard": "on",
     "pressureRecovery": "on",
-    "pipelineWorkers": "2",
+    "pipelineWorkers": "auto",
     "prepareMode": "full",
     "rrGuideAge": "auto",
     "frameTiming": true,
-    "gpuTiming": false
+    "gpuTiming": false,
+    "translatorWorkers": "6",
+    "submissionStrategy": "auto"
   }
 }

@@ -10,6 +10,8 @@ export function recoveryPreset(): Partial<LaunchOptions> {
     historyGuard: 'on',
     pressureRecovery: 'on',
     pipelineWorkers: 'auto',
+    translatorWorkers: 'auto',
+    submissionStrategy: 'auto',
     prepareMode: 'full',
     cardBudget: null,
     streamBudget: null,

@@ -49,6 +49,8 @@ export interface LaunchOptions {
   mipBias: number | null
   textureStability: 'off' | 'streaming' | 'strict' | 'balanced' | 'soft'
   pipelineWorkers: 'auto' | '1' | '2' | '3'
+  translatorWorkers: 'auto' | '1' | '2' | '4' | '6' | '8' | '10' | '12' | '16'
+  submissionStrategy: 'auto' | 'unsplit' | 'two' | 'three'
   historyGuard: 'auto' | 'on' | 'off'
   pressureRecovery: 'auto' | 'on' | 'off'
   rrGuideAge: 'auto' | '1' | '2' | '4'

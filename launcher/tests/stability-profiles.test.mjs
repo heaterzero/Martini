@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { validateProfile, decodeProfile, decodeBenchmarkProfile } from '../src/stabilityProfiles.ts'
-const valid={textureStability:'strict',historyGuard:'on',pressureRecovery:'auto',pipelineWorkers:'2',prepareMode:'full',rrGuideAge:'2',frameTiming:true,gpuTiming:false}
-test('only the eight validated policy values are stored and restored',()=>{
+const valid={textureStability:'strict',historyGuard:'on',pressureRecovery:'auto',pipelineWorkers:'2',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',rrGuideAge:'2',frameTiming:true,gpuTiming:false}
+test('only the ten validated policy values are stored and restored',()=>{
   const p=validateProfile({...valid, paths:{gameDir:'wrong'},disableNativeMods:true, resolution:'123'})
   assert.deepEqual(p,valid)
   assert.deepEqual(decodeProfile(JSON.stringify(p)),valid)
+})
+test('old local slots migrate to automatic scheduling but old benchmark profiles cannot assert a measured CPU policy',()=>{
+  const { translatorWorkers, submissionStrategy, ...old }=valid
+  assert.deepEqual(decodeProfile(JSON.stringify(old)),valid)
+  assert.equal(validateProfile(old),null)
+  assert.equal(validateProfile({...valid,translatorWorkers:'0'}),null)
+  assert.equal(validateProfile({...valid,submissionStrategy:'4'}),null)
 })
 test('reject corrupt, partial, unknown and invalid slots',()=>{
   for(const p of [null,[],{}, {...valid,textureStability:'bogus'}, {...valid,frameTiming:'true'}, {...valid,pipelineWorkers:'0'}]) assert.equal(validateProfile(p),null)

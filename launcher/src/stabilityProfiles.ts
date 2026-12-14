@@ -7,6 +7,8 @@ const choices = {
   historyGuard: ['auto', 'on', 'off'],
   pressureRecovery: ['auto', 'on', 'off'],
   pipelineWorkers: ['auto', '1', '2', '3'],
+  translatorWorkers: ['auto', '1', '2', '4', '6', '8', '10', '12', '16'],
+  submissionStrategy: ['auto', 'unsplit', 'two', 'three'],
   prepareMode: ['full', 'balanced', 'fast'],
   rrGuideAge: ['auto', '1', '2', '4'],
 } as const
@@ -29,11 +31,16 @@ export function validateProfile(value: unknown): StabilityProfile | null {
 }
 export function decodeProfile(raw: string | null): StabilityProfile | null {
   if (raw == null) return null
-  try { return validateProfile(JSON.parse(raw)) } catch { return null }
+  try {
+    const value = JSON.parse(raw)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    // Older local slots used the runtime's automatic scheduling.
+    return validateProfile({ translatorWorkers: 'auto', submissionStrategy: 'auto', ...value })
+  } catch { return null }
 }
 
 /** An offline benchmark may choose a profile, but cannot silently write settings.
- * Only the eight allowlisted launch controls cross the import boundary. */
+ * Only the ten allowlisted launch controls cross the import boundary. */
 export function decodeBenchmarkProfile(raw: string): StabilityProfile | null {
   if (raw.length > 1024 * 1024) return null
   try {

@@ -13,6 +13,8 @@ export function stabilityPreset(hardware: Hardware | undefined): Partial<LaunchO
     pressureRecovery: 'on',
     prepareMode: 'full',
     pipelineWorkers: cores <= 8 ? '1' : 'auto',
+    translatorWorkers: 'auto',
+    submissionStrategy: 'auto',
     streamBudget: null,
     cardBudget: null,
     keptMipsMb: null,

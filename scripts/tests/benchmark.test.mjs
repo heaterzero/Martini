@@ -33,11 +33,13 @@ test('recommendations require visual verification and non-overlapping FPS ranges
 });
 
 test('measured tuning exports only a single varied policy from matching builds and verified comparisons',()=>{
- const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',prepareMode:'full',rrGuideAge:'auto',frameTiming:true,gpuTiming:false};
+ const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',rrGuideAge:'auto',frameTiming:true,gpuTiming:false};
  const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['a'],candidateBuilds:['a']};
  const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
  assert.deepEqual(tuningProfile(result,manifest),{version:1,verdict:'candidate-for-confirmation',profile:manifest.candidateProfile});
  assert.equal(tuningProfile(result,{...manifest,profileMeasurementsVerified:false}),null);
+ assert.deepEqual(tuningProfile(result,{...manifest,candidateProfile:{...profile,translatorWorkers:'6'}})?.profile,{...profile,translatorWorkers:'6'});
+ assert.equal(tuningProfile(result,{...manifest,candidateProfile:{...profile,translatorWorkers:'6',submissionStrategy:'two'}}),null);
  assert.equal(tuningProfile(result,{...manifest,candidateProfile:{...manifest.candidateProfile,gpuTiming:true}}),null);
  assert.equal(tuningProfile(result,{...manifest,candidateProfile:profile}),null);
  assert.equal(tuningProfile({...result,candidateBuilds:['b']},manifest),null);

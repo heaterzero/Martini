@@ -598,6 +598,21 @@ fn prepare_command_for_adapter(
     if launch.pipeline_workers != "auto" {
         child.env("LARP_IN_WORLD_PIPELINE_WORKERS", &launch.pipeline_workers);
     }
+    // CPU scheduling trials affect gameplay only. Auto preserves inherited
+    // expert overrides; dependency checks remain in the runtime planner.
+    if kind == Kind::Play {
+        if launch.translator_workers != "auto" {
+            child.env("LARP_THIN_THREADS", &launch.translator_workers);
+        }
+        match launch.submission_strategy.as_str() {
+            "unsplit" => { child.env("LARP_SEND_AS_PREPARED", "off"); }
+            "two" | "three" => {
+                child.env("LARP_SEND_AS_PREPARED", "1");
+                child.env("LARP_SEND_AS_PREPARED_PARTS", if launch.submission_strategy == "two" { "2" } else { "3" });
+            }
+            _ => {}
+        }
+    }
     if let Some(bias) = launch.mip_bias {
         child.env("LARP_MIP_BIAS", bias.to_string());
     }
@@ -3111,6 +3126,33 @@ mod tests {
     }
 
     #[test]
+    fn cpu_scheduling_overrides_are_play_only_and_auto_inherits() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        for key in ["LARP_THIN_THREADS", "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS"] {
+            let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+            assert!(!child.get_envs().any(|(k, _)| k == key));
+        }
+        cfg.launch.translator_workers = "6".into();
+        cfg.launch.submission_strategy = "two".into();
+        let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+        assert_eq!(child_env(&child, "LARP_THIN_THREADS"), Some("6".as_ref()));
+        assert_eq!(child_env(&child, "LARP_SEND_AS_PREPARED"), Some("1".as_ref()));
+        assert_eq!(child_env(&child, "LARP_SEND_AS_PREPARED_PARTS"), Some("2".as_ref()));
+        let child = prepare_command_for_adapter(&cfg, root, Kind::Shaders, None).unwrap();
+        for key in ["LARP_THIN_THREADS", "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS"] {
+            assert!(!child.get_envs().any(|(k, _)| k == key));
+        }
+        cfg.launch.submission_strategy = "unsplit".into();
+        let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+        assert_eq!(child_env(&child, "LARP_SEND_AS_PREPARED"), Some("off".as_ref()));
+        cfg.launch.submission_strategy = "three".into();
+        let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+        assert_eq!(child_env(&child, "LARP_SEND_AS_PREPARED_PARTS"), Some("3".as_ref()));
+    }
+
+    #[test]
     fn balanced_matches_play_manifest_inputs_without_play_side_effects() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -3394,6 +3436,7 @@ mod tests {
     const OPTIONAL_OVERRIDES: &[&str] = &[
         "LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL", "LARP_IN_WORLD_PIPELINE_WORKERS",
         "LARP_RR_FRESH_FRAMES", "LARP_LOG_FRAME_SAMPLES", "LARP_CARD_TIMES",
+        "LARP_THIN_THREADS", "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS",
     ];
 
     /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
