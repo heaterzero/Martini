@@ -90,6 +90,8 @@ pub struct LaunchOptions {
     pub dlss_int8: String,
     pub rt: String,
     pub mip_bias: Option<f32>,
+    pub texture_stability: String,
+    pub pipeline_workers: String,
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
@@ -130,6 +132,8 @@ impl Default for LaunchOptions {
             dlss_int8: "off".into(),
             rt: "hardware".into(),
             mip_bias: None,
+            texture_stability: "off".into(),
+            pipeline_workers: "auto".into(),
             subrender_workers: 8,
             lazy_pipelines: false,
             prepare_mode: "full".into(),
@@ -380,6 +384,14 @@ impl Config {
             "Choose a supported game language"
         );
         ensure!(
+            matches!(options.texture_stability.as_str(), "off" | "streaming" | "balanced" | "soft"),
+            "Choose a supported texture stability mode"
+        );
+        ensure!(
+            matches!(options.pipeline_workers.as_str(), "auto" | "1" | "2" | "3"),
+            "Choose Auto or 1 to 3 pipeline workers"
+        );
+        ensure!(
             options.mip_bias.is_none_or(f32::is_finite),
             "Mip bias must be a finite number"
         );
@@ -576,6 +588,22 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stability_legacy_config_and_validation() {
+        let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();
+        assert_eq!(cfg.launch.texture_stability, "off");
+        assert_eq!(cfg.launch.pipeline_workers, "auto");
+        assert_eq!(cfg.launch.mip_bias, Some(-0.25));
+        cfg.launch.texture_stability = "balanced".into();
+        cfg.launch.pipeline_workers = "2".into();
+        cfg.validate().unwrap();
+        cfg.launch.pipeline_workers = "4".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.pipeline_workers = "1".into();
+        cfg.launch.texture_stability = "unknown".into();
+        assert!(cfg.validate().is_err());
+    }
+
     use super::*;
 
     #[test]

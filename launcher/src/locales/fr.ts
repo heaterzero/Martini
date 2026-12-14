@@ -1,6 +1,12 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Texture stability": "Stabilité des textures",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "Le chargement vérifie les niveaux de détail. Les modes Équilibré et Doux limitent aussi la netteté et réinitialisent l’historique aux changements de plan.",
+  "Streaming": "Chargement",
+  "Soft": "Doux",
+  "Background shader workers": "Threads de shaders en arrière-plan",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "En jeu, réduire le nombre de threads libère du temps processeur pour le rendu, mais peut retarder les nouveaux shaders.",
   "Automatic controller layout": "Configuration automatique de la manette",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapte les touches du clavier à pied à la configuration de la manette dans le jeu. Désactivez cette option pour utiliser directement vos raccourcis.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Les commandes ont été modifiées sur le disque. Votre modification n’a pas été enregistrée. Rechargez les commandes et réessayez.",

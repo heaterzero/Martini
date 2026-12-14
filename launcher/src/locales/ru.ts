@@ -1,5 +1,11 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Texture stability": "Стабильность текстур",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "Подгрузка проверяет уровни детализации. Сбалансированный и мягкий режимы также ограничивают резкость и сбрасывают историю при смене плана.",
+  "Streaming": "Подгрузка",
+  "Soft": "Мягкий",
+  "Background shader workers": "Фоновые потоки шейдеров",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "Чем меньше потоков во время игры, тем больше времени ЦП остаётся на отрисовку, но новые шейдеры могут запаздывать.",
   "Automatic controller layout": "Автоматическая раскладка геймпада",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",

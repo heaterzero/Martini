@@ -1,4 +1,10 @@
 export default {
+  "Texture stability": "Doku kararlılığı",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "Akış, yüklenen ayrıntı düzeylerini denetler. Dengeli ve Yumuşak ayrıca keskinleştirmeyi sınırlar ve kamera kesmelerinde geçmişi sıfırlar.",
+  "Streaming": "Akış",
+  "Soft": "Yumuşak",
+  "Background shader workers": "Arka plandaki gölgelendirici iş parçacıkları",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "Oyun sırasında daha az iş parçacığı, görüntü işleme için daha fazla işlemci zamanı bırakır ancak yeni gölgelendiricileri geciktirebilir.",
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",

@@ -582,6 +582,10 @@ fn prepare_command_for_adapter(
     } else if let Ok(Some(dir)) = crate::mods::extra_dir(config) {
         child.env("LARP_MODS_DIR", dir);
     }
+    child.env("VODKA_TEXTURE_STABILITY", &launch.texture_stability);
+    if launch.pipeline_workers != "auto" {
+        child.env("LARP_IN_WORLD_PIPELINE_WORKERS", &launch.pipeline_workers);
+    }
     if let Some(bias) = launch.mip_bias {
         child.env("LARP_MIP_BIAS", bias.to_string());
     }
@@ -3065,6 +3069,24 @@ mod tests {
     }
 
     #[test]
+    fn fork_modes_reach_play_and_balanced_shader_preparation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        cfg.launch.prepare_mode = "balanced".into();
+        let child = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(child_env(&child, "VODKA_TEXTURE_STABILITY"), Some("off".as_ref()));
+        assert!(!child.get_envs().any(|(key, _)| key == "LARP_IN_WORLD_PIPELINE_WORKERS"));
+        cfg.launch.texture_stability = "balanced".into();
+        cfg.launch.pipeline_workers = "2".into();
+        for kind in [Kind::Play, Kind::Shaders] {
+            let child = prepare_command_for_adapter(&cfg, root, kind, None).unwrap();
+            assert_eq!(child_env(&child, "VODKA_TEXTURE_STABILITY"), Some("balanced".as_ref()));
+            assert_eq!(child_env(&child, "LARP_IN_WORLD_PIPELINE_WORKERS"), Some("2".as_ref()));
+        }
+    }
+
+    #[test]
     fn balanced_matches_play_manifest_inputs_without_play_side_effects() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -3345,7 +3367,9 @@ mod tests {
     }
 
     /// These overrides pass through unless the user explicitly selects a mode.
-    const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+    const OPTIONAL_OVERRIDES: &[&str] = &[
+        "LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL", "LARP_IN_WORLD_PIPELINE_WORKERS",
+    ];
 
     /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
     /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.

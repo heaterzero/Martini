@@ -1,6 +1,12 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Texture stability": "紋理穩定性",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "串流會檢查已載入的細節層級。平衡與柔和模式也會限制銳化並在鏡頭切換後重設歷史記錄。",
+  "Streaming": "串流",
+  "Soft": "柔和",
+  "Background shader workers": "背景著色器執行緒數",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "遊戲時減少執行緒可為算繪留出更多 CPU 時間，但可能延遲新著色器的載入。",
   "Automatic controller layout": "自動套用控制器配置",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",

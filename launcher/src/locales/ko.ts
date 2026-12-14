@@ -1,6 +1,12 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Texture stability": "텍스처 안정성",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "스트리밍은 불러온 세부 단계를 검사합니다. 균형 및 부드럽게 모드는 선명도도 제한하고 장면 전환 시 기록을 초기화합니다.",
+  "Streaming": "스트리밍",
+  "Soft": "부드럽게",
+  "Background shader workers": "백그라운드 셰이더 스레드",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "플레이 중 스레드 수를 줄이면 렌더링에 더 많은 CPU 시간을 쓰지만 새 셰이더가 지연될 수 있습니다.",
   "Automatic controller layout": "컨트롤러 레이아웃 자동 적용",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "도보 이동 시 키보드 조작을 게임 내 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 키를 그대로 사용합니다.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "디스크의 키 설정이 변경되어 수정 사항을 저장하지 못했습니다. 키 설정을 다시 불러온 후 다시 시도하세요.",

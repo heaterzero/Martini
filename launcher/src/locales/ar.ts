@@ -1,4 +1,10 @@
 export default {
+  "Texture stability": "ثبات الخامات",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "يتحقق البث من مستويات التفاصيل المحملة. يحد الوضعان المتوازن والناعم أيضًا من الحدة ويعيدان ضبط السجل عند تغير اللقطة.",
+  "Streaming": "البث",
+  "Soft": "ناعم",
+  "Background shader workers": "خيوط معالجة المظللات في الخلفية",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "تقليل عدد الخيوط أثناء اللعب يتيح للمعالج وقتًا أطول للرسم، لكنه قد يؤخر المظللات الجديدة.",
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",

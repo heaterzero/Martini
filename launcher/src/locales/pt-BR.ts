@@ -1,4 +1,10 @@
 export default {
+  "Texture stability": "Estabilidade de texturas",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "O carregamento verifica os níveis de detalhe. Equilibrado e Suave também limitam a nitidez e reiniciam o histórico em cortes de câmera.",
+  "Streaming": "Carregamento",
+  "Soft": "Suave",
+  "Background shader workers": "Threads de shaders em segundo plano",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "Menos threads durante o jogo deixam mais tempo de CPU para renderização, mas podem atrasar novos shaders.",
   "Automatic controller layout": "Layout automático do controle",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta os comandos do teclado a pé ao layout do controle no jogo. Desative para usar diretamente as teclas que você atribuiu.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "As atribuições de teclas foram alteradas no disco. Sua alteração não foi salva. Recarregue as atribuições e tente novamente.",

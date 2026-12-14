@@ -47,6 +47,8 @@ export interface LaunchOptions {
   dlssInt8: string
   rt: string
   mipBias: number | null
+  textureStability: 'off' | 'streaming' | 'balanced' | 'soft'
+  pipelineWorkers: 'auto' | '1' | '2' | '3'
   subrenderWorkers: number
   lazyPipelines: boolean
   prepareMode: 'full' | 'balanced' | 'fast'

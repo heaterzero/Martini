@@ -1,4 +1,10 @@
 export default {
+  "Texture stability": "Stabilność tekstur",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "Strumieniowanie sprawdza poziomy szczegółów. Tryby Zrównoważony i Miękki ograniczają też wyostrzanie i zerują historię po zmianie ujęcia.",
+  "Streaming": "Strumieniowanie",
+  "Soft": "Miękki",
+  "Background shader workers": "Wątki shaderów w tle",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "Mniej wątków w grze daje procesorowi więcej czasu na renderowanie, ale może opóźniać nowe shadery.",
   "Automatic controller layout": "Automatyczny układ kontrolera",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",

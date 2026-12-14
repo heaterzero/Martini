@@ -1,5 +1,11 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Texture stability": "纹理稳定性",
+  "Streaming checks loaded detail levels. Balanced and Soft also limit sharpening and reset history after cuts.": "流式加载会检查已加载的细节层级。均衡和柔和模式还会限制锐化并在切换镜头后重置历史记录。",
+  "Streaming": "流式加载",
+  "Soft": "柔和",
+  "Background shader workers": "后台着色器线程数",
+  "During play, fewer workers leave more CPU time for rendering but may delay new shaders.": "游戏时减少线程可为渲染留出更多 CPU 时间，但可能延迟新着色器的加载。",
   "Automatic controller layout": "自动匹配手柄布局",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "使步行时的键盘操作与游戏内的手柄布局一致。关闭后将直接使用你设置的按键绑定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁盘上的按键绑定已更改。你的修改未保存。请重新加载后再试。",
