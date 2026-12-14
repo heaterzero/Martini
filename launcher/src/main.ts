@@ -1367,6 +1367,10 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
+      ${row(t('Performance mode'), t('Automatic keeps visual preferences. Adaptive FPS can reduce DLSS quality one step; Manual is for exact comparisons.'),
+        renderSegmentedHtml('option', 'performanceMode', config.launch.performanceMode ?? 'automatic', [
+          { value: 'automatic', label: 'Automatic' }, { value: 'adaptive', label: 'Adaptive FPS' }, { value: 'manual', label: 'Manual' },
+        ], isBusyProcess()))}
       ${row(
         t('Console profile'),
         t('Series S uses less video memory. Series X shows more detail.'),
@@ -1604,6 +1608,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
   const dim = getFieldDimState(field.key)
 
   let desc = dim.disabled && dim.offHint ? dim.offHint : field.description
+  if (config.launch.performanceMode !== 'manual' && AUTO_MANAGED_KEYS.has(field.key)) desc += ' ' + t('Managed automatically at launch. Editing switches to Manual.')
   let extraAction = ''
 
   if (field.key === 'dsInput' && val === 'native') {
@@ -2421,43 +2426,6 @@ function drawSettingsTabContent(): void {
   if (settingsTab === 'graphics') {
     replaceContent(host, `
       <div class="flat-rows">
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">${tx('Recommended stability settings')}</span>
-            <p class="setting-desc">${tx('Applies Streaming, history and memory protection, Full shader preparation, hardware-based workers and automatic budgets and mip bias. Uses Series S below 11 GiB. Keeps resolution, frame generation, controls and mods.')}</p>
-          </div>
-          <div class="setting-control-cell">
-            <button type="button" class="btn sm primary" data-action="apply-stability-preset" ${!stabilityPreset(hardware) || modsLocked() || setupBusy ? 'disabled' : ''}>${icons.spark}<span>${tx('Apply recommended settings')}</span></button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">${tx('Stability comparison profiles')}</span>
-            <p class="setting-desc">${tx('Save or restore thirteen stability policy controls in two local slots. Keep adaptive texture quality off during matched-quality benchmarks. Paths, mods and game settings stay unchanged.')}</p>
-          </div>
-          <div class="setting-control-cell stability-slots">
-            ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">${tx('Benchmark-selected stability profile')}</span>
-            <p class="setting-desc">${tx('Import a verified benchmark-result.json into slot B, replacing that slot only. Load B explicitly to try the selected policies. No game settings or paths change on import.')}</p>
-          </div>
-          <div class="setting-control-cell">
-            <input type="file" id="benchmark-profile-file" accept=".json,application/json" hidden data-benchmark-profile="1">
-            <button type="button" class="btn sm" data-action="import-benchmark-profile" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Import into B')}</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">${tx('Crash isolation')}</span>
-            <p class="setting-desc">${tx('For the next diagnostic run: disables native mods and MFG-Unlocker, enables GPU crash details and resets experimental memory and shader overrides. Keeps save paths and resolution. Turn Frame Generation off separately in Upscaling. Restore your preferred settings manually after testing.')}</p>
-          </div>
-          <div class="setting-control-cell">
-            <button type="button" class="btn sm" data-action="apply-crash-isolation" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Apply crash isolation')}</button>
-          </div>
-        </div>
         ${graphicsTabFields.map(renderFieldByKey).join('')}
       </div>
       <div class="adv-section">
@@ -2494,7 +2462,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('Wine version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 11</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 13</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
@@ -2582,6 +2550,48 @@ function drawSettingsTabContent(): void {
     .join('')
 
   let sections = ''
+  if (!words.length) {
+    sections += `<details class="card adv-disclosure">
+      <summary><span class="card-title">${tx('Developer diagnostics & profiles')}</span></summary>
+      <div class="flat-rows">        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Recommended stability settings')}</span>
+            <p class="setting-desc">${tx('Switches to Manual and applies the conservative hardware-based preset. Use Automatic instead for everyday play.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm primary" data-action="apply-stability-preset" ${!stabilityPreset(hardware) || modsLocked() || setupBusy ? 'disabled' : ''}>${icons.spark}<span>${tx('Apply recommended settings')}</span></button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Stability comparison profiles')}</span>
+            <p class="setting-desc">${tx('Save or restore thirteen stability policy controls in two local slots. Loading switches to Manual. Keep adaptive texture quality off during matched-quality benchmarks. Paths, mods and game settings stay unchanged.')}</p>
+          </div>
+          <div class="setting-control-cell stability-slots">
+            ${(['A', 'B'] as const).map(slot => `<div><button type="button" class="btn sm" data-action="stability-save-${slot}">${tx('Save')} ${slot}</button> <button type="button" class="btn sm" data-action="stability-load-${slot}">${tx('Load')} ${slot}</button></div>`).join('')}
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Benchmark-selected stability profile')}</span>
+            <p class="setting-desc">${tx('Import a verified benchmark-result.json into slot B, replacing that slot only. Load B explicitly to try the selected policies. No game settings or paths change on import.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <input type="file" id="benchmark-profile-file" accept=".json,application/json" hidden data-benchmark-profile="1">
+            <button type="button" class="btn sm" data-action="import-benchmark-profile" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Import into B')}</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('Crash isolation')}</span>
+            <p class="setting-desc">${tx('Switches to Manual for the next diagnostic run: disables native mods and MFG-Unlocker, enables GPU crash details and resets experimental memory and shader overrides. Keeps save paths and resolution. Turn Frame Generation off separately in Upscaling. Restore your preferred settings manually after testing.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm" data-action="apply-crash-isolation" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Apply crash isolation')}</button>
+          </div>
+        </div>
+      </div></details>`
+  }
   if (engineHtml) {
     sections += `
       <div class="adv-section">
@@ -3589,7 +3599,13 @@ async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
  * Settings Mutation & Presets
  * ============================================================================ */
 
+const AUTO_MANAGED_KEYS = new Set<keyof LaunchOptions>([
+  'textureStability', 'historyGuard', 'pressureRecovery', 'pipelineWorkers', 'translatorWorkers',
+  'submissionStrategy', 'prepareMode', 'streamBudget', 'cardBudget', 'keptMipsMb', 'adaptiveQuality', 'tlasCache',
+])
+
 function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean | number | null): void {
+  if (AUTO_MANAGED_KEYS.has(key)) config.launch.performanceMode = 'manual'
   Object.assign(config.launch, { [key]: value })
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? t('Resolution') : t(field?.label ?? key)
@@ -4080,6 +4096,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'stability-save-A':
     case 'stability-save-B': {
       if (modsLocked() || setupBusy) break
+      if (config.launch.performanceMode !== 'manual') { setNotice(t('Choose Manual before saving a comparison profile.'), true); break }
       const profile = validateProfile(config.launch)
       if (!profile) { setNotice(t('Invalid stability profile'), true); break }
       try {
@@ -4095,12 +4112,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         const profile = decodeProfile(localStorage.getItem(`vodka.stability.profile.v1.${name.slice(-1)}`))
         if (!profile) { setNotice(t('No valid stability profile in this slot.'), true); break }
         const previous = { ...config.launch }
-        Object.assign(config.launch, profile)
+        Object.assign(config.launch, profile, { performanceMode: 'manual' })
         try { await saveConfig(t('Stability profile loaded.')) }
         catch (error) {
           for (const key of Object.keys(profile) as (keyof typeof profile)[]) {
             if (config.launch[key] === profile[key]) Object.assign(config.launch, { [key]: previous[key] })
           }
+          if (config.launch.performanceMode === 'manual') config.launch.performanceMode = previous.performanceMode
           setNotice(error, true)
         }
         refreshSettingsViewPreservingFocus()
@@ -4112,7 +4130,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       const preset = name === 'apply-crash-isolation' ? recoveryPreset() : stabilityPreset(hardware)
       if (!preset || modsLocked() || setupBusy) break
       const previous = { ...config.launch }
-      Object.assign(config.launch, preset)
+      Object.assign(config.launch, preset, { performanceMode: 'manual' })
       try {
         await saveConfig(t(name === 'apply-crash-isolation' ? 'Crash isolation applied. Turn Frame Generation off in Upscaling before testing.' : 'Recommended settings applied.'))
       } catch (error) {
@@ -4120,6 +4138,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         for (const key of Object.keys(preset) as (keyof LaunchOptions)[]) {
           if (config.launch[key] === preset[key]) Object.assign(config.launch, { [key]: previous[key] })
         }
+        if (config.launch.performanceMode === 'manual') config.launch.performanceMode = previous.performanceMode
         setNotice(error, true)
       }
       refreshSettingsViewPreservingFocus()

@@ -82,6 +82,13 @@ const pairChoices = (...values: string[]): [string, string][] => values.map(v =>
 
 export const launchFields: LaunchFieldMeta[] = [
   {
+    key: 'performanceMode',
+    label: 'Performance mode',
+    description: 'Automatic manages runtime stability and worker settings. Adaptive FPS also permits one DLSS quality step and temporary texture relief under sustained pressure. Manual retains every custom setting.',
+    control: 'segmented',
+    choices: [['automatic', 'Automatic'], ['adaptive', 'Adaptive FPS'], ['manual', 'Manual']],
+  },
+  {
     key: 'console',
     label: 'Console Profile',
     description: 'Series S uses less video memory. Series X shows more detail.',
@@ -537,6 +544,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
 
 /** Player-facing primary Graphics tab fields (in clean player priority order). */
 export const graphicsTabFields: string[] = [
+  'performanceMode',
   'console',
   'display_mode',
   'hdr',
@@ -546,8 +554,6 @@ export const graphicsTabFields: string[] = [
   'vsync',
   'frame_rate',
   'texture_detail',
-  'textureStability',
-  'adaptiveQuality',
   'anisotropyFloor',
   'gamma',
   'first_person',
@@ -593,6 +599,8 @@ export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir'
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [
+  'textureStability',
+  'adaptiveQuality',
   'dlssPreset',
   'dlssInt8',
   'upscaler_sharpener',

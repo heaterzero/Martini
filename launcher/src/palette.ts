@@ -51,7 +51,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       fg: '#f5f2ee',
       'fg-muted': '#a89f96',
       'fg-subtle': '#736a62',
-      accent: '#b74a67',
+      accent: '#8b2029',
       'accent-fg': '#ffffff',
       ok: '#4ade80',
       warn: '#fbbf24',

@@ -206,7 +206,7 @@ select:disabled {
   line-height: 0.86;
   letter-spacing: -0.02em;
   text-transform: none;
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .wordmark-by {
@@ -438,7 +438,7 @@ html[dir="rtl"] .nav-item {
 }
 
 .page-title b {
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
   font-weight: 800;
 }
 
@@ -633,7 +633,7 @@ html[dir="rtl"] .nav-item {
 
 .link-btn:hover:not(:disabled) {
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .input,
@@ -879,7 +879,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 }
 
 .callout-icon {
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .callout-text {
@@ -1252,7 +1252,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 }
 
 .sync-pill.is-busy {
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .setting-row {

@@ -78,6 +78,7 @@ mod ds_input {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
+    pub performance_mode: String,
     pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
@@ -127,9 +128,29 @@ pub struct LaunchOptions {
     pub mfg_unlocker: PathBuf,
 }
 
+impl LaunchOptions {
+    /// Apply only to the launch snapshot, never the saved manual preferences.
+    pub(crate) fn apply_performance_mode(&mut self, logical_cores: usize) {
+        if self.performance_mode == "manual" { return; }
+        self.texture_stability = "streaming".into();
+        self.history_guard = "on".into();
+        self.pressure_recovery = "on".into();
+        self.pipeline_workers = if logical_cores <= 8 { "1" } else { "auto" }.into();
+        self.translator_workers = "auto".into();
+        self.submission_strategy = "auto".into();
+        self.prepare_mode = "full".into();
+        self.stream_budget = None;
+        self.card_budget = None;
+        self.kept_mips_mb = None;
+        self.adaptive_quality = self.performance_mode == "adaptive";
+        self.tlas_cache = false;
+    }
+}
+
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
+            performance_mode: "automatic".into(),
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
@@ -403,6 +424,7 @@ impl Config {
             SUPPORTED_GAME_LANGUAGES.contains(&options.game_language.as_str()),
             "Choose a supported game language"
         );
+        ensure!(matches!(options.performance_mode.as_str(), "automatic" | "adaptive" | "manual"), "Invalid performance mode");
         ensure!(
             matches!(options.texture_stability.as_str(), "off" | "streaming" | "strict" | "balanced" | "soft"),
             "Choose a supported texture stability mode"
@@ -614,6 +636,31 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn performance_modes_preserve_quality_and_manual_preferences() {
+        use super::*;
+        let saved = LaunchOptions { console: "series-x".into(), resolution: "1920x1080".into(),
+            stream_budget: Some(2048), texture_stability: "strict".into(), ..Default::default() };
+        let mut automatic = saved.clone();
+        automatic.apply_performance_mode(8);
+        assert_eq!(automatic.console, saved.console);
+        assert_eq!(automatic.resolution, saved.resolution);
+        assert_eq!(automatic.texture_stability, "streaming");
+        assert_eq!(automatic.pipeline_workers, "1");
+        assert_eq!(automatic.stream_budget, None);
+        assert!(!automatic.adaptive_quality);
+        assert_eq!(saved.stream_budget, Some(2048));
+        let mut adaptive = saved.clone();
+        adaptive.performance_mode = "adaptive".into();
+        adaptive.apply_performance_mode(16);
+        assert!(adaptive.adaptive_quality);
+        assert_eq!(adaptive.pipeline_workers, "auto");
+        let mut manual = saved;
+        manual.performance_mode = "manual".into();
+        let before = manual.clone();
+        manual.apply_performance_mode(4);
+        assert_eq!(manual, before);
+    }
     #[test]
     fn stability_legacy_config_and_validation() {
         let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();

@@ -58,3 +58,7 @@ See [STABILITY-DEV11.md](STABILITY-DEV11.md) for the opt-in live texture governo
 ## Dev 12
 
 See [STABILITY-DEV12.md](STABILITY-DEV12.md) for the exact runtime changes, opt-in grouped-copy experiment, diagnostic counters, matched-quality benchmark gate, and remaining hardware validation. No measured FPS claim.
+
+## Dev 13
+
+See [STABILITY-DEV13.md](STABILITY-DEV13.md) for dark red styling, default automatic launch policies, the opt-in one-step native FPS governor, relocated diagnostic controls and validation limits. Use Manual for matched-quality comparisons.

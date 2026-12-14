@@ -15605,7 +15605,9 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        let card_busy = card_clock_line(frames, ms);
+        crate::overlay::perf::second(card_busy, copy_mb);
+        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count);
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);

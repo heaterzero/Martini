@@ -34,7 +34,9 @@
   --fg: #f5f2ee;
   --fg-muted: #a89f96;
   --fg-subtle: #736a62;
-  --accent: #b74a67;
+  --accent: #8b2029;
+  /* Dark red fills; warm, readable accent ink on the charcoal canvas. */
+  --accent-ink: color-mix(in srgb, var(--accent) 38%, #ff9675);
   --accent-fg: #ffffff;
   --ok: #4ade80;
   --warn: #fbbf24;
@@ -130,3 +132,5 @@
   --warn: #b8b8b8;
   --danger: #ffffff;
 }
+
+:root:not([data-theme="ember"])[data-theme] { --accent-ink: var(--accent); }

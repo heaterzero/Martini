@@ -226,7 +226,7 @@ html[dir="rtl"] .console-empty {
   place-items: center;
   width: 20px;
   height: 20px;
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .titlebar-mark svg {
@@ -252,7 +252,7 @@ html[dir="rtl"] .console-empty {
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .win-controls {
@@ -346,7 +346,7 @@ html[dir="rtl"] .console-empty {
 }
 
 .nav-item[aria-selected="true"] > svg {
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .nav-item[aria-selected="true"]::before {
@@ -2300,7 +2300,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 }
 
 .preset-check {
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
   opacity: 0;
   transition: opacity var(--dur) var(--ease);
 }
@@ -2538,7 +2538,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 .rail-update-btn.has-update {
   border-color: color-mix(in srgb, var(--accent) 48%, transparent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
   font-weight: 600;
 }
 
@@ -2767,7 +2767,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 
 .kb-pill-key:hover {
   background: var(--surface-hover);
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
 }
 
 .kb-pill-remove {
@@ -2829,7 +2829,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink, var(--accent));
   white-space: nowrap;
 }
 

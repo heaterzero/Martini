@@ -17,6 +17,7 @@
 
 mod stability;
 mod quality_governor;
+mod adaptive_fps;
 mod submitzones;
 mod submitahead;
 pub mod framewaits;

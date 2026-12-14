@@ -74,6 +74,52 @@ const DEFAULT: u32 = u32::MAX;
 /// output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
+// Stores the manual base scale while a one-step automatic reduction is requested.
+// Zero means no override; a different manual selection invalidates it.
+static ADAPTIVE_BASE: AtomicU32 = AtomicU32::new(0);
+
+fn adaptive_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_FPS").as_deref() == Ok("1"))
+}
+
+fn adaptive_blocked() -> bool {
+    crate::rr::asked() || crate::dlssfg::asked() != 0 || crate::dlssfg::generated_each() != 0
+        || crate::xefg::on() || crate::xefg::presents() || crate::framewarp::active()
+}
+
+/// Sample the existing native present and queued-work counters, once per second.
+/// A reset is requested only through the already installed title hook.
+pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64) {
+    if !adaptive_enabled() { return; }
+    static GOVERNOR: OnceLock<Mutex<crate::adaptive_fps::Governor>> = OnceLock::new();
+    let Ok(mut governor) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
+    let base = ASKED_SCALE.load(Relaxed);
+    let scale = f32::from_bits(base);
+    let mut reduced = ADAPTIVE_BASE.load(Relaxed) == base;
+    if reduced && adaptive_blocked() {
+        let taken = TAKEN.load(Relaxed);
+        if taken == NOT_TAKEN || upscaler_of(taken) != DLSS
+            || crate::adaptive_fps::lower(scale) != Some(f32::from_bits(taken as u32)) {
+            let _ = ADAPTIVE_BASE.compare_exchange(base, 0, Relaxed, Relaxed);
+            reduced = false;
+        }
+    }
+    let eligible = live() && !adaptive_blocked() && asked_upscaler() == DLSS
+        && upscaler() == DLSS && BUDGETED_OUTPUT.get().is_some()
+        && resolved_scale(scale, crate::console::current(), DLSS, BUDGETED_OUTPUT.get().copied()) == scale
+        && crate::adaptive_fps::lower(scale).is_some()
+        && TAKEN.load(Relaxed) == asked_for()
+        && dropped == 0 && (0.75..=2.5).contains(&seconds);
+    let sample = eligible.then(|| (fps, busy, 1.0 / crate::frame::clock_interval().as_secs_f64()));
+    if let Some(next) = governor.observe(std::time::Instant::now(), base, reduced, sample) {
+        // Do not overwrite a newer F10 selection.
+        if ASKED_SCALE.load(Relaxed) == base && asked_upscaler() == DLSS && !adaptive_blocked() {
+            ADAPTIVE_BASE.store(if next { base } else { 0 }, Relaxed);
+            tracing::info!(reduced = next, fps, busy, "adaptive FPS: transient DLSS quality request; saved quality unchanged");
+        }
+    }
+}
 
 /// What the title is answered with: the scale's bits, the upscaler above
 /// them ([`UPSCALER_SHIFT`]); nothing until the title first asks.
@@ -179,7 +225,17 @@ fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u
 
 fn asked_for() -> u64 {
     let upscaler = asked_upscaler();
-    let scale = f32::from_bits(ASKED_SCALE.load(Relaxed));
+    let base = ASKED_SCALE.load(Relaxed);
+    let mut scale = f32::from_bits(base);
+    if upscaler == DLSS && ADAPTIVE_BASE.load(Relaxed) == base
+        && let Some(lower) = crate::adaptive_fps::lower(scale) {
+        // If RR/FG starts, freeze an already-applied reduction but do not
+        // initiate a new adaptive reset. Explicit user changes still win.
+        let taken = TAKEN.load(Relaxed);
+        let already_applied = taken != NOT_TAKEN && upscaler_of(taken) == DLSS
+            && f32::from_bits(taken as u32) == lower;
+        if !adaptive_blocked() || already_applied { scale = lower; }
+    }
     let scale = resolved_scale(scale, crate::console::current(), upscaler, BUDGETED_OUTPUT.get().copied());
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
 }
@@ -196,7 +252,7 @@ fn native_fallback(taken: u64) -> bool {
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
     let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | XESS)).unwrap_or(DEFAULT);
-    ASKED_UPSCALER.store(which, Relaxed);
+    if ASKED_UPSCALER.swap(which, Relaxed) != which { ADAPTIVE_BASE.store(0, Relaxed); }
 }
 
 /// `upscaler` ([`DLSS`] or [`FSR`]) cannot answer in this run: why, for
@@ -211,7 +267,8 @@ pub fn missing(upscaler: u32, why: &str) {
 /// [`render_size`]); from any thread, taken at the title's frame
 /// reset.
 pub fn ask_scale(scale: f64) {
-    ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+    let bits = (scale as f32).to_bits();
+    if ASKED_SCALE.swap(bits, Relaxed) != bits { ADAPTIVE_BASE.store(0, Relaxed); }
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and

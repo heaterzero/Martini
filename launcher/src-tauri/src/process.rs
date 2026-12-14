@@ -587,7 +587,8 @@ fn prepare_command_for_adapter(
         .env("VODKA_HISTORY_GUARD", &launch.history_guard)
         .env("VODKA_PRESSURE_RECOVERY", &launch.pressure_recovery)
         .env("VODKA_ADAPTIVE_QUALITY", if kind == Kind::Play && launch.adaptive_quality { "1" } else { "0" })
-        .env("VODKA_TLAS_CACHE", if kind == Kind::Play && launch.tlas_cache { "1" } else { "0" });
+        .env("VODKA_TLAS_CACHE", if kind == Kind::Play && launch.tlas_cache { "1" } else { "0" })
+        .env("VODKA_ADAPTIVE_FPS", if kind == Kind::Play && launch.performance_mode == "adaptive" { "1" } else { "0" });
     if launch.rr_guide_age != "auto" {
         child.env("LARP_RR_FRESH_FRAMES", &launch.rr_guide_age);
     }
@@ -1252,6 +1253,9 @@ impl Runner {
         // change this launch, preserving the saved choices for that PC.
         let mut config = config;
         let nvidia = crate::hardware::detect().vendor_id == Some(0x10de);
+        if kind != Kind::Profile {
+            config.launch.apply_performance_mode(std::thread::available_parallelism().map_or(1, usize::from));
+        }
         ensure!(
             kind != Kind::Profile || nvidia,
             "NVIDIA profile requires an NVIDIA GPU."
@@ -3099,6 +3103,21 @@ mod tests {
         }
         assert!(!cfg.paths.data_dir.exists());
         assert!(!cfg.paths.game_dir.join("bindings.ini").exists());
+    }
+
+    #[test]
+    fn adaptive_fps_environment_is_only_enabled_for_adaptive_play() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut cfg = shader_config(root);
+        for mode in ["automatic", "adaptive", "manual"] {
+            cfg.launch.performance_mode = mode.into();
+            for kind in [Kind::Play, Kind::Shaders] {
+                let child = prepare_command(&cfg, root, kind).unwrap();
+                let expected = if mode == "adaptive" && kind == Kind::Play { "1" } else { "0" };
+                assert_eq!(child_env(&child, "VODKA_ADAPTIVE_FPS"), Some(expected.as_ref()));
+            }
+        }
     }
 
     #[test]

@@ -52,7 +52,7 @@ function detecting(tab, saved) {
   Object.assign(app, {
     tab, probe, config: { paths: { dataDir: 'A' }, launch: {} }, savingCount: 0,
     invoke(command) { assert.equal(command, 'hardware_info'); return probe.promise },
-    updateChrome() {}, updateFactsBar() {}, el() {},
+    updateChrome() {}, updateFactsBar() {}, el() {}, isBusyProcess: () => false,
     updateQuickGraphics() { app.html = app.renderQuickGraphicsInner() },
     drawSettingsTabContent() { app.html = app.renderTitleSettingRow(app.definitions.get('frame_generator')) },
     renderSegmentedHtml(_kind, key, _current, _options, disabled) {

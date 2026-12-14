@@ -35,6 +35,7 @@ export interface Paths {
 }
 
 export interface LaunchOptions {
+  performanceMode: 'automatic' | 'adaptive' | 'manual'
   console: string
   resolution: string
   skipIntro: boolean
