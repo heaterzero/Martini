@@ -2412,7 +2412,10 @@ fn guarded_kept_limit(target: u64, cap: Option<u64>, level: u32, enabled: bool) 
     match level {
         0 => normal,
         1 => normal - normal / 4,
-        _ => normal / 2,
+        2 => normal / 2,
+        3 => normal / 4,
+        // Level 4 requires allocation refusals, not merely card usage.
+        _ => 0,
     }
 }
 
@@ -3248,20 +3251,25 @@ thread_local! {
 /// Uploaded levels can be read on the card after their command list
 /// is submitted. Apply the exchanges in order under one lock per batch
 /// (larpcity/larp#5698), without deferring a mark past a later upload.
-pub(crate) fn sent(handles: &[u64]) {
-    if handles.is_empty() {
+pub(crate) fn sent(shows: &[(u64, Arc<Hosted>)]) {
+    if shows.is_empty() {
         return;
     }
-    with_mips(|m| {
-        for &handle in handles {
-            if let Ok(r) = record(m, handle)
-                && let Some(l) = r.loaded.as_mut()
-                && let Some((_, _, shown)) = &r.shown
-            {
-                l.readback.submitted(shown);
-            }
+    with_mips(|m| sent_in(m, shows, |hosted| hosted.made().is_some()));
+}
+
+fn sent_in(m: &mut Mips, shows: &[(u64, Arc<Hosted>)], made: impl Fn(&Hosted) -> bool) {
+    // A handle may already name a newer queued replacement. A CPU
+    // reader must keep the exact resource whose copy was submitted.
+    // The generation in record() rejects a freed/recycled handle.
+    for (handle, submitted) in shows {
+        if let Ok(r) = record(m, *handle)
+            && let Some(l) = r.loaded.as_mut()
+            && made(submitted)
+        {
+            l.readback.submitted(submitted);
         }
-    });
+    }
 }
 
 /// A reader's plain image of title level `level` of loaded handle
@@ -4082,7 +4090,9 @@ mod kept_limit_tests {
         let target = 7680 << 20;
         assert_eq!(guarded_kept_limit(target, None, 0, true), 320 << 20);
         assert_eq!(guarded_kept_limit(target, None, 1, true), 240 << 20);
-        assert_eq!(guarded_kept_limit(target, None, 4, true), 160 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 2, true), 160 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 3, true), 80 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 4, true), 0);
         assert_eq!(guarded_kept_limit(target, None, 4, false), 320 << 20);
         assert_eq!(guarded_kept_limit(target, Some(512 << 20), 4, true), 512 << 20);
         assert_eq!(guarded_kept_limit(target, Some(0), 4, true), 0);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarize, compare, hitchBreakdown, recommendation } from '../../tools/Benchmark.mjs';
+import { summarize, compare, hitchBreakdown, recommendation, tuningProfile } from '../../tools/Benchmark.mjs';
 const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,low:f-5,p99:25,perMin:2,min:300,limit}));
 test('compares medians with observed ranges, not pooled FPS',()=>{
  const r=compare(runs([40,42,60]),runs([43,45,46]));
@@ -30,4 +30,18 @@ test('recommendations require visual verification and non-overlapping FPS ranges
  assert.equal(recommendation(compare(runs([30,31,32]),runs([35,36,37],90)),true).verdict,'hold');
  const bad=runs([35,36,37]).map(r=>({...r,p99:50}));
  assert.equal(recommendation(compare(runs([30,31,32]),bad),true).verdict,'retain-baseline');
+});
+
+test('measured tuning exports only a single varied policy from matching builds and verified comparisons',()=>{
+ const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',prepareMode:'full',rrGuideAge:'auto',frameTiming:true,gpuTiming:false};
+ const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['a'],candidateBuilds:['a']};
+ const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
+ assert.deepEqual(tuningProfile(result,manifest),{version:1,verdict:'candidate-for-confirmation',profile:manifest.candidateProfile});
+ assert.equal(tuningProfile(result,{...manifest,profileMeasurementsVerified:false}),null);
+ assert.equal(tuningProfile(result,{...manifest,candidateProfile:{...manifest.candidateProfile,gpuTiming:true}}),null);
+ assert.equal(tuningProfile(result,{...manifest,candidateProfile:profile}),null);
+ assert.equal(tuningProfile({...result,candidateBuilds:['b']},manifest),null);
+ assert.equal(tuningProfile({...result,baselineBuilds:[''],candidateBuilds:['']},manifest),null);
+ assert.equal(tuningProfile({...result,...compare(runs([30,31,32]),runs([31,32,33]))},manifest),null);
+ assert.deepEqual(tuningProfile({...result,...compare(runs([35,36,37]),runs([30,31,32]))},manifest)?.profile,profile);
 });

@@ -2,7 +2,7 @@ import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { stabilityPreset } from './stabilityPreset'
 import { recoveryPreset } from './recoveryPreset'
-import { decodeProfile, validateProfile } from './stabilityProfiles'
+import { decodeProfile, validateProfile, decodeBenchmarkProfile } from './stabilityProfiles'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
@@ -522,7 +522,7 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
     let text = t('GPU failure (0x{0})', gpuCode.toUpperCase())
     if (reason) text += ' · ' + reason
     if (details) text += '. ' + [t('Settings'), t('Advanced'), t(details.label)].join(' → ') + '. ' + t(details.description)
-    return { text, actions: [{ ...logs, primary: true }] }
+    return { text, actions: [{ ...logs, primary: true }, ...(kind === 'play' ? [{ label: t('Configure crash isolation'), action: 'notice-open-graphics' }] : [])] }
   }
   const missingFixes = setupChecks.filter(isBulkSetupFix)
   const warnings = setupChecks.filter(c => (c.status === 'bad' || c.status === 'warn') && !c.fix)
@@ -952,7 +952,7 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-stability-preset"]')) {
     btn.disabled = !stabilityPreset(hardware) || modsLocked() || !!setupBusy
   }
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-crash-isolation"]')) {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-crash-isolation"], [data-action="import-benchmark-profile"]')) {
     btn.disabled = modsLocked() || !!setupBusy
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-process]')) {
@@ -2426,6 +2426,16 @@ function drawSettingsTabContent(): void {
         </div>
         <div class="setting-row">
           <div class="setting-info">
+            <span class="setting-label">${tx('Benchmark-selected stability profile')}</span>
+            <p class="setting-desc">${tx('Import a verified benchmark-result.json into slot B, replacing that slot only. Load B explicitly to try the selected policies. No game settings or paths change on import.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <input type="file" id="benchmark-profile-file" accept=".json,application/json" hidden data-benchmark-profile="1">
+            <button type="button" class="btn sm" data-action="import-benchmark-profile" ${modsLocked() || setupBusy ? 'disabled' : ''}>${tx('Import into B')}</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
             <span class="setting-label">${tx('Crash isolation')}</span>
             <p class="setting-desc">${tx('For the next diagnostic run: disables native mods and MFG-Unlocker, enables GPU crash details and resets experimental memory and shader overrides. Keeps save paths and resolution. Turn Frame Generation off separately in Upscaling. Restore your preferred settings manually after testing.')}</p>
           </div>
@@ -2469,7 +2479,7 @@ function drawSettingsTabContent(): void {
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 4</bdi></p>
+            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)} · Stability Dev 5</bdi></p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
@@ -4049,6 +4059,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       break
     }
+    case 'import-benchmark-profile':
+      if (!modsLocked() && !setupBusy) el<HTMLInputElement>('benchmark-profile-file')?.click()
+      break
     case 'stability-save-A':
     case 'stability-save-B': {
       if (modsLocked() || setupBusy) break
@@ -4598,7 +4611,19 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
-    if (target.dataset.mod && target instanceof HTMLInputElement) {
+    if (target.dataset.benchmarkProfile && target instanceof HTMLInputElement) {
+      const file = target.files?.[0]
+      target.value = ''
+      if (!file || modsLocked() || setupBusy) return
+      if (file.size > 1024 * 1024) { setNotice(t('Invalid benchmark result.'), true); return }
+      void file.text().then(raw => {
+        if (modsLocked() || setupBusy) return
+        const profile = decodeBenchmarkProfile(raw)
+        if (!profile) { setNotice(t('No verified benchmark profile available.'), true); return }
+        localStorage.setItem('vodka.stability.profile.v1.B', JSON.stringify(profile))
+        setNotice(t('Benchmark profile imported into B. Load B to apply it.'))
+      }).catch(error => setNotice(error, true))
+    } else if (target.dataset.mod && target instanceof HTMLInputElement) {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))
       const checked = target.checked
       void changeMods(() => setMod(action, checked))

@@ -1362,4 +1362,11 @@ export default {
   "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.": "Records title frame intervals in launcher.log for Frame-Report.html. Turn off for normal play.",
   "Temporal history protection": "Temporal history protection",
   "VRAM recovery protection": "VRAM recovery protection",
+  "Configure crash isolation": "Configure crash isolation",
+  "Benchmark-selected stability profile": "Benchmark-selected stability profile",
+  "Import a verified benchmark-result.json into slot B, replacing that slot only. Load B explicitly to try the selected policies. No game settings or paths change on import.": "Import a verified benchmark-result.json into slot B, replacing that slot only. Load B explicitly to try the selected policies. No game settings or paths change on import.",
+  "Import into B": "Import into B",
+  "Invalid benchmark result.": "Invalid benchmark result.",
+  "No verified benchmark profile available.": "No verified benchmark profile available.",
+  "Benchmark profile imported into B. Load B to apply it.": "Benchmark profile imported into B. Load B to apply it.",
 }

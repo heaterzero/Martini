@@ -242,3 +242,26 @@ fn per_look_limits_include_abandoned_placements_but_exclude_unsupported_formats(
     );
     assert_eq!(tries, 6 + COMPACT_MOST_REFUSED);
 }
+
+#[test]
+fn readback_publication_uses_the_submitted_resource_not_the_current_handle() {
+    let (mut m, old, handles) = fixture(1, true);
+    let handle = handles[0];
+    let first = Hosted::for_compaction_test(8);
+    let latest = Hosted::for_compaction_test(9);
+    record(&mut m, handle).unwrap().shown.as_mut().unwrap().2 = latest.clone();
+    // The recorded replacement is not yet submitted. A failed resource
+    // allocation cannot replace the last readable source either.
+    super::super::sent_in(&mut m, &[(handle, first.clone())], |_| false);
+    assert!(record(&mut m, handle).unwrap().loaded.as_ref().unwrap().readback.on_card(&old));
+    super::super::sent_in(&mut m, &[(handle, first.clone())], |_| true);
+    assert!(record(&mut m, handle).unwrap().loaded.as_ref().unwrap().readback.on_card(&first));
+    super::super::sent_in(&mut m, &[(handle, latest.clone())], |_| true);
+    assert!(record(&mut m, handle).unwrap().loaded.as_ref().unwrap().readback.on_card(&latest));
+    // A stale generation must not update a reused index.
+    let (index, generation) = parts(handle).unwrap();
+    m.slots[index as usize].generation = generation + 1;
+    let next = handle_of(index, generation + 1);
+    super::super::sent_in(&mut m, &[(handle, old)], |_| true);
+    assert!(record(&mut m, next).unwrap().loaded.as_ref().unwrap().readback.on_card(&latest));
+}

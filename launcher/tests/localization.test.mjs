@@ -543,9 +543,10 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
       const { text, actions } = notice(prefix + reason + '.')
       assert.ok(text.includes(t('GPU failure (0x{0})', '887A0005')) && text.includes(reason), code)
       assert.ok(text.includes(t(details.label)) && text.includes(t(details.description)), code)
-      assert.equal(actions.length, 1)
+      assert.equal(actions.length, 2)
       assert.equal(actions[0].action, 'open-logs')
       assert.equal(actions[0].primary, true)
+      assert.equal(actions[1].action, 'notice-open-graphics')
     }
   }
   await setLanguage('en', null)

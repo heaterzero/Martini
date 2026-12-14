@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { validateProfile } from '../launcher/src/stabilityProfiles.ts';
 
 export function summarize(runs) {
   if (!Array.isArray(runs) || runs.length < 3) throw Error('At least three measured runs are required per group.');
@@ -48,6 +49,20 @@ export function recommendation(result, qualityVerified = false) {
     return { verdict: 'candidate-for-confirmation', reason: 'Native FPS improved beyond observed repeat ranges without median pacing regressions. Confirm with another scene.' };
   return { verdict: 'hold', reason: 'No unambiguous performance improvement; repeat or investigate tradeoffs.' };
 }
+// Select exactly one experimentally varied policy. The manifest's explicit
+// confirmation is a user attestation, not a measurement of visual quality.
+// Do not emit a usable tuning profile from mixed builds or incomplete evidence.
+export function tuningProfile(result, manifest) {
+  if (manifest.profileMeasurementsVerified !== true || manifest.visualQualityVerified !== true) return null;
+  const a = validateProfile(manifest.baselineProfile), b = validateProfile(manifest.candidateProfile);
+  if (!a || !b || a.frameTiming !== b.frameTiming || a.gpuTiming !== b.gpuTiming) return null;
+  if (Object.keys(a).filter(k => a[k] !== b[k]).length !== 1) return null;
+  const builds = [...(result.baselineBuilds ?? []), ...(result.candidateBuilds ?? [])];
+  if (builds.length !== 2 || !builds[0] || builds[0] !== builds[1]) return null;
+  const verdict = recommendation(result, true).verdict;
+  if (verdict !== 'candidate-for-confirmation' && verdict !== 'retain-baseline') return null;
+  return { version: 1, verdict, profile: verdict === 'candidate-for-confirmation' ? b : a };
+}
 async function main(path) {
   if(!path) throw Error('Usage: node tools/Benchmark.mjs benchmark.json');
   const file=resolve(path), base=dirname(file), manifest=JSON.parse(await readFile(file,'utf8'));
@@ -80,6 +95,7 @@ async function main(path) {
   if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
   const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
   result.recommendation = recommendation(result, manifest.visualQualityVerified);
+  result.tuning = tuningProfile(result, manifest);
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=1});

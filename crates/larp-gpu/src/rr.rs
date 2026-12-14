@@ -12,7 +12,9 @@ pub(crate) mod gbuffer;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
-use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+use windows::Win32::Graphics::Direct3D12::{ID3D12Resource, D3D12_RESOURCE_DIMENSION, D3D12_RESOURCE_DIMENSION_TEXTURE2D};
+#[cfg(test)]
+use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE3D;
 
 use crate::host::HostList;
 
@@ -336,6 +338,9 @@ impl View {
             world_to_view[3][j] = -(position[0] * rotation[0][j] + position[1] * rotation[1][j] + position[2] * rotation[2][j]);
         }
         world_to_view[3][3] = 1.0;
+        if !world_to_view[3].iter().all(|v| v.is_finite()) {
+            return None;
+        }
         Some(View { world_to_view, view_to_world: inverse, position, scale })
     }
 }
@@ -477,6 +482,10 @@ fn fallback(why: &str) -> Option<Guides> {
     None
 }
 
+fn guide_shape(dimension: D3D12_RESOURCE_DIMENSION, slices: u16, samples: u32) -> bool {
+    dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && slices == 1 && samples == 1
+}
+
 fn prepared_texture(
     list: &HostList,
     resource: usize,
@@ -494,6 +503,9 @@ fn prepared_texture(
     };
     // SAFETY: live D3D12 resource.
     let desc = unsafe { tex.GetDesc() };
+    if !guide_shape(desc.Dimension, desc.DepthOrArraySize, desc.SampleDesc.Count) {
+        return Err(format!("{name}: expected a single-sample, non-array 2D guide"));
+    }
     if desc.Width < u64::from(least[0]) || desc.Height < least[1] {
         return Err(format!("{name} is {}x{}, smaller than render {}x{}", desc.Width, desc.Height, least[0], least[1]));
     }
@@ -655,6 +667,14 @@ pub(crate) fn gather(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_shape_rejects_incompatible_srv_dimensions() {
+        assert!(guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 1, 1));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 2, 1));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 1, 4));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE3D, 1, 1));
+    }
 
     #[test]
     fn guarded_optional_guides_match_the_gbuffer_frame() {

@@ -31,3 +31,15 @@ export function decodeProfile(raw: string | null): StabilityProfile | null {
   if (raw == null) return null
   try { return validateProfile(JSON.parse(raw)) } catch { return null }
 }
+
+/** An offline benchmark may choose a profile, but cannot silently write settings.
+ * Only the eight allowlisted launch controls cross the import boundary. */
+export function decodeBenchmarkProfile(raw: string): StabilityProfile | null {
+  if (raw.length > 1024 * 1024) return null
+  try {
+    const result = JSON.parse(raw)
+    if (result?.tuning?.version !== 1 || result.tuning.verdict !== result.recommendation?.verdict ||
+        !['candidate-for-confirmation', 'retain-baseline'].includes(result.tuning.verdict)) return null
+    return validateProfile(result.tuning.profile)
+  } catch { return null }
+}

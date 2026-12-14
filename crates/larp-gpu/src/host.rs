@@ -1817,6 +1817,17 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     }
 }
 
+/// UINT64_MAX means device removal, not retired GPU work. Never use it
+/// to release resources or skip dependencies. This process owns one device.
+pub(crate) fn checked_completion(fence: &ID3D12Fence, operation: &'static str) -> u64 {
+    // SAFETY: the caller holds a live COM fence; this is a plain query.
+    let value = unsafe { fence.GetCompletedValue() };
+    if value == u64::MAX {
+        fail(format_args!("device removed while checking {operation}"));
+    }
+    value
+}
+
 /// `VKD3D_CONFIG`, if it asks vkd3d-proton for its fault report or its
 /// breadcrumbs (`fault`, `breadcrumbs`, `breadcrumbs_sync`,
 /// `breadcrumbs_trace`: whole names between commas or semicolons, as it
@@ -4035,7 +4046,7 @@ impl HeapScatter {
             return;
         }
         // SAFETY: the signal is already on graphics before this wait.
-        if unsafe { self.fence.GetCompletedValue() } < value
+        if checked_completion(&self.fence, "heap scatter") < value
             && let Err(e) = unsafe { host.copy_queue.Wait(&self.fence, value) }
         {
             fail(format_args!("the copy queue could not wait for heap scatter ({e})"));
@@ -4972,8 +4983,23 @@ fn inflight_tickets_landed(plans: &[&CardPlan]) {
 /// first flight it has not run. A later flight never lands before an
 /// earlier one, whichever queue each ran on, and what follows a flight (its
 /// bottom-of-pipe writes, signals) never before the flight.
-fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> usize {
-    line.iter().position(|f| f.is_some_and(|(q, f)| f > completed[q])).unwrap_or(line.len())
+fn first_unfinished(line: impl IntoIterator<Item = Option<(usize, u64)>>, completed: [u64; 2]) -> Option<(usize, (usize, u64))> {
+    line.into_iter().enumerate().find_map(|(i, flight)| {
+        flight.filter(|&(q, value)| value > completed[q]).map(|f| (i, f))
+    })
+}
+
+#[test]
+fn relay_scan_stops_at_first_unfinished_flight_in_queue_order() {
+    use std::cell::Cell;
+    let visited = Cell::new(0);
+    let pending = [None, Some((0, 5)), None, Some((1, 8)), Some((0, 6))];
+    let first = first_unfinished(pending.into_iter().inspect(|_| visited.set(visited.get() + 1)), [6, 7]);
+    assert_eq!(first, Some((3, (1, 8))));
+    assert_eq!(visited.get(), 4);
+    assert_eq!(first_unfinished(pending, [6, 8]), None);
+    assert_eq!(first_unfinished([Some((1, 8)), None], [9, 7]), Some((0, (1, 8))));
+    assert_eq!(first_unfinished([], [0, 0]), None);
 }
 
 /// For one plan of copies in the card's memory, with [`late`]: `flags`
@@ -7027,21 +7053,15 @@ fn relay_worker() {
                     line = RELAY_MOVED.wait(line).unwrap_or_else(|e| e.into_inner());
                     continue;
                 }
-                let fences: Vec<Option<(usize, u64)>> = line
-                    .line
-                    .iter()
-                    .map(|l| match l {
-                        Late::Run(flight) => Some((flight.queue, flight.fence)),
-                        _ => None,
-                    })
-                    .collect();
-                // SAFETY: plain queries.
-                let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
-                let n = landable(&fences, completed);
-                if n == 0 {
-                    // The first thing is a flight the card has not run.
-                    break Err(fences[0].unwrap_or((crate::queues::GRAPHICS, 0)));
+                let completed = host.fences.each_ref().map(|f| checked_completion(f, "relay flight retirement"));
+                let first = first_unfinished(line.line.iter().map(|item| match item {
+                    Late::Run(flight) => Some((flight.queue, flight.fence)),
+                    _ => None,
+                }), completed);
+                if let Some((0, wait)) = first {
+                    break Err(wait);
                 }
+                let n = first.map_or(line.line.len(), |(i, _)| i);
                 line.settling = true;
                 let items: Vec<Late> = line.line.drain(..n).collect();
                 line.in_hand = items
@@ -7545,7 +7565,7 @@ struct PreludeSends {
     lists: Vec<Option<ID3D12CommandList>>,
     /// Loaded mip handles whose upload was deferred in `lists`; notified via
     /// `crate::mips::sent` immediately after `ExecuteCommandLists`.
-    mips_sent: Vec<u64>,
+    mips_sent: Vec<(u64, std::sync::Arc<crate::texevents::Hosted>)>,
     heap_scatter: Option<&'static HeapScatter>,
 }
 
@@ -8459,7 +8479,7 @@ impl Host {
         waited[queue] = value;
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
         // SAFETY: a plain query.
-        if unsafe { self.copy_fence.GetCompletedValue() } >= value {
+        if checked_completion(&self.copy_fence, "copy queue") >= value {
             return;
         }
         // SAFETY: our queue and the copy queue's fence, at a value whose
@@ -8918,9 +8938,9 @@ impl Host {
         // Publish the card reads only after ExecuteCommandLists, including
         // when this prelude is coalesced with a later graphics submission.
         if let Some(batch) = coalesce.as_deref_mut() {
-            batch.mips_sent.extend_from_slice(&handles);
+            batch.mips_sent.extend_from_slice(&shows);
         } else {
-            crate::mips::sent(&handles);
+            crate::mips::sent(&shows);
         }
         if ahead {
             self.card_sent(crate::queues::GRAPHICS);
@@ -10423,7 +10443,7 @@ impl Host {
         }
         let mut waited = self.waited.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: a plain query.
-        if value <= waited[queue] || unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {
+        if value <= waited[queue] || checked_completion(&self.fences[crate::queues::other(queue)], "cross-queue order") >= value {
             return false;
         }
         // SAFETY: our queue and the other queue's fence, at a value whose
@@ -10490,7 +10510,7 @@ impl Host {
             let other = crate::queues::other(queue);
             let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue];
             // SAFETY: a plain query.
-            let done = unsafe { self.fences[other].GetCompletedValue() };
+            let done = checked_completion(&self.fences[other], "submission diagnostics");
             crate::queues::sent(queue, self.signalled[other].load(Ordering::Acquire) > waited.max(done));
         }
         #[cfg(not(feature = "diagnostics"))]
@@ -10548,7 +10568,7 @@ impl Host {
             return false;
         }
         // SAFETY: a plain query.
-        let done = unsafe { self.fences[of].GetCompletedValue() };
+        let done = checked_completion(&self.fences[of], "in-flight submissions");
         latest > floor.max(done)
     }
 
@@ -10561,7 +10581,7 @@ impl Host {
         let latest = self.signalled[of].load(Ordering::Acquire);
         let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::queues::other(of)];
         // SAFETY: a plain query.
-        let done = unsafe { self.fences[of].GetCompletedValue() };
+        let done = checked_completion(&self.fences[of], "in-flight submissions");
         let floor = floor.max(done);
         if latest <= floor {
             return None;
@@ -10680,7 +10700,7 @@ impl Host {
         }
         self.tiles_waited.store(value, Ordering::Relaxed);
         // SAFETY: a plain query.
-        if unsafe { self.tiles_fence.GetCompletedValue() } >= value {
+        if checked_completion(&self.tiles_fence, "tile mappings") >= value {
             return;
         }
         // SAFETY: our queue and a fence of ours, at a value whose signal is
@@ -10807,7 +10827,7 @@ impl Host {
         };
         let Some((fence, value)) = mark else { return };
         // SAFETY: a plain query.
-        if unsafe { fence.GetCompletedValue() } >= value {
+        if checked_completion(&fence, "relay fetch") >= value {
             return;
         }
         // SAFETY: our queue and the relay's fence, at a value whose signal
@@ -16330,12 +16350,29 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
     }
 }
 
+fn is_device_loss_status(code: u32) -> bool {
+    matches!(code, 0x887A_0005 | 0x887A_0006 | 0x887A_0007 | 0x887A_0020)
+}
+
+#[test]
+fn present_failure_distinguishes_device_loss_from_nonfatal_status() {
+    for code in [0x887A_0005, 0x887A_0006, 0x887A_0007, 0x887A_0020] {
+        assert!(is_device_loss_status(code));
+    }
+    for code in [0, 0x087A_0001, 0x887A_0001, 0x887A_000A] {
+        assert!(!is_device_loss_status(code));
+    }
+}
+
 /// The result of a swap chain's Present: one other than plain success is
 /// said once for each result, since a swap chain that shows nothing says
 /// why only there.
 pub(crate) fn presented(result: windows::core::HRESULT) {
-    crate::overlay::perf::presented();
+    if is_device_loss_status(result.0 as u32) {
+        fail(format_args!("swap chain Present reported GPU failure ({:#010x})", result.0 as u32));
+    }
     if result.0 == 0 {
+        crate::overlay::perf::presented();
         return;
     }
     static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateProfile, decodeProfile } from '../src/stabilityProfiles.ts'
+import { validateProfile, decodeProfile, decodeBenchmarkProfile } from '../src/stabilityProfiles.ts'
 const valid={textureStability:'strict',historyGuard:'on',pressureRecovery:'auto',pipelineWorkers:'2',prepareMode:'full',rrGuideAge:'2',frameTiming:true,gpuTiming:false}
 test('only the eight validated policy values are stored and restored',()=>{
   const p=validateProfile({...valid, paths:{gameDir:'wrong'},disableNativeMods:true, resolution:'123'})
@@ -10,4 +10,14 @@ test('only the eight validated policy values are stored and restored',()=>{
 test('reject corrupt, partial, unknown and invalid slots',()=>{
   for(const p of [null,[],{}, {...valid,textureStability:'bogus'}, {...valid,frameTiming:'true'}, {...valid,pipelineWorkers:'0'}]) assert.equal(validateProfile(p),null)
   for(const raw of [null,'','{','null']) assert.equal(decodeProfile(raw),null)
+})
+
+test('benchmark import validates the decision and allowlisted policy fields only',()=>{
+  const result={recommendation:{verdict:'candidate-for-confirmation'}, tuning:{version:1,verdict:'candidate-for-confirmation',profile:{...valid,paths:{dataDir:'bad'}}}}
+  assert.deepEqual(decodeBenchmarkProfile(JSON.stringify(result)),valid)
+  assert.equal(decodeBenchmarkProfile(JSON.stringify({...result,recommendation:{verdict:'hold'}})),null)
+  assert.equal(decodeBenchmarkProfile(JSON.stringify({...result,tuning:{...result.tuning,version:2}})),null)
+  assert.equal(decodeBenchmarkProfile(JSON.stringify({...result,tuning:{...result.tuning,profile:{...valid,pipelineWorkers:'4'}}})),null)
+  assert.equal(decodeBenchmarkProfile('x'.repeat(1024*1024+1)),null)
+  assert.equal(decodeBenchmarkProfile('not json'),null)
 })

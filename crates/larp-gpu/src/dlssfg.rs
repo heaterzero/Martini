@@ -1150,6 +1150,12 @@ impl Presenting {
         })
     }
 
+    fn reset_timing(&mut self) {
+        self.last = None;
+        self.interval = Duration::from_micros(33_333);
+        self.step = self.interval;
+    }
+
     fn reap(&mut self) -> u64 {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
@@ -1286,8 +1292,11 @@ impl Presenting {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = crate::host::present_params();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
-        PRESENTED.fetch_add(1, Relaxed);
+        let result = unsafe { self.swap_chain.Present(sync_interval, flags) };
+        crate::host::presented(result);
+        if result.0 == 0 {
+            PRESENTED.fetch_add(1, Relaxed);
+        }
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -1469,6 +1478,7 @@ fn switch(
             p.anew = true;
             p.earlier = None;
             p.failures = 0;
+            p.reset_timing();
             if current == 0 {
                 p.refused = None;
             }
@@ -1573,6 +1583,7 @@ pub(crate) fn present(
         counter.fetch_add(1, Relaxed);
         p.anew = true;
         p.earlier = None;
+        p.reset_timing();
         false
     };
     if plain {
@@ -1805,6 +1816,7 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
 /// Streamline's frame generation off, its resources kept.
 fn streamline_off() {
     crate::streamline::dlssg(false, 1);
+    *held(&SL_WARPED) = None;
     SL_PRESENTS.store(0, Relaxed);
     SL_EACH.store(0, Relaxed);
     GENERATED_EACH.store(0, Relaxed);
@@ -1912,6 +1924,7 @@ fn streamline_frame(
     static SL_WAS_ON: AtomicBool = AtomicBool::new(false);
     let off = |earlier: &mut Option<View>, counter: &AtomicU64, reason: &'static str| {
         counter.fetch_add(1, Relaxed);
+        *held(&SL_WARPED) = None;
         SL_PRESENTS.store(0, Relaxed);
         *earlier = None;
         if SL_WAS_ON.swap(false, Relaxed) {
@@ -2120,7 +2133,7 @@ fn streamline_frame(
         SL_PRESENTS.store(0, Relaxed);
         SKIP_PREVIOUS.store(true, Relaxed);
         let result = crate::streamline::dlssg_rearm(requested);
-        // Only allow estimated presentations after a successful off call.
+        // Suppress watchdog retries during the post-rearm grace interval.
         REARM_GRACE.store(if result.is_some() { grace } else { 0 }, Relaxed);
         result
     };
@@ -2228,7 +2241,7 @@ fn streamline_frame(
             // The next eligible evaluation must not reuse the pre-rearm view.
             *earlier = None;
             // During stuck retries keep reporting only observed presentations.
-            let outcome = if rearm(active_count, 0).is_some() {
+            let outcome = if rearm(active_count, POST_REARM_GRACE).is_some() {
                 "DLSS-G re-enable scheduled"
             } else {
                 "DLSS-G re-arm failed"
@@ -2273,6 +2286,9 @@ fn streamline_frame(
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
 pub(crate) fn before_resize() {
+    // Inputs and warped output refer to the previous render extent.
+    forget_inputs();
+    *held(&SL_WARPED) = None;
     if crate::streamline::active() && SL_EACH.load(Relaxed) != 0 {
         // Off for the resize (DLSS-G presents on a thread of its own while
         // on); the next frame with inputs turns it on again.
@@ -2294,6 +2310,7 @@ pub(crate) fn before_resize() {
     p.earlier = None;
     p.wait();
     p.refused = None;
+    p.reset_timing();
 }
 
 /// The thread that shows the pictures that wait, each at its time.
