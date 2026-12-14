@@ -15196,6 +15196,8 @@ struct Meter {
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
     interval_steps: Vec<u32>,
+    log_frame_samples: bool,
+    interval_drops: u64,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -15216,6 +15218,8 @@ impl Meter {
             presented: None,
             intervals: Vec::new(),
             interval_steps: Vec::new(),
+            log_frame_samples: std::env::var("LARP_LOG_FRAME_SAMPLES").as_deref() == Ok("1"),
+            interval_drops: 0,
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -15231,7 +15235,19 @@ impl Meter {
     /// one time to the next.
     fn intervals_line(&mut self) {
         let times = &mut self.intervals;
+        let dropped = std::mem::take(&mut self.interval_drops);
         if times.len() >= 2 {
+            // One optional batch per report. Keep order and microsecond precision
+            // before sorting. Consumers validate length and sum against the
+            // standard report that follows. No per-present I/O or extra timer.
+            if self.log_frame_samples {
+                tracing::info!(
+                    "frame report v1: dropped={} hitch_ms={} samples_us={:?}",
+                    dropped,
+                    hitch_threshold_us() / 1000,
+                    times,
+                );
+            }
             let steps = &mut self.interval_steps;
             frame_report::sort_for_summary(times, steps);
             let at = |sorted: &[u32], share: f64| {
@@ -15297,6 +15313,7 @@ impl Meter {
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
                     draws = frame_draws,
+                    texture_pressure = crate::cardmem::pressure_level(),
                     making = crate::pipeline::making(),
                     "hitch: frame interval exceeded threshold"
                 );
@@ -15350,6 +15367,7 @@ impl Meter {
         let [copy_ms, copy_mb] = [0, 1].map(|i| prep[i] as f64 / [1e3, 1e6][i] / frames);
         let [back_ms, back_mb] = [0, 1].map(|i| back[i] as f64 / [1e3, 1e6][i] / frames);
         let dropped_count = crate::draw::take_dropped();
+        self.interval_drops = self.interval_drops.saturating_add(dropped_count);
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect_count = crate::list::take_indirect();
