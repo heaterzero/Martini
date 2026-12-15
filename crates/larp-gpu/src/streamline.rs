@@ -1004,11 +1004,33 @@ pub(crate) struct Tag<'a> {
     pub extent: Extent,
 }
 
+/// Tag extents describe a nonempty rectangle inside the actual resource.
+/// Widen before addition so invalid offsets cannot wrap in release builds.
+fn valid_tag_extent(extent: Extent, width: u64, height: u32) -> bool {
+    extent.width != 0 && extent.height != 0
+        && u64::from(extent.left) + u64::from(extent.width) <= width
+        && u64::from(extent.top) + u64::from(extent.height) <= u64::from(height)
+}
+
 /// Tags frame `frame`'s depth, motion vectors and (if there is one) its
 /// HUD-less picture on `list`, which runs before its present: Streamline
 /// copies each there.
 pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vectors: Tag, hudless: Option<Tag>, distortion: Option<Tag>) -> bool {
     let Some(api) = api() else { return false };
+    for t in [Some(&depth), Some(&vectors), hudless.as_ref(), distortion.as_ref()].into_iter().flatten() {
+        // SAFETY: a live texture of ours. Reject invalid inputs rather than
+        // tagging an empty or out-of-bounds extent for generation.
+        let desc = unsafe { t.texture.GetDesc() };
+        if !valid_tag_extent(t.extent, desc.Width, desc.Height) {
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, Relaxed) {
+                tracing::warn!(frame, width = t.extent.width, height = t.extent.height,
+                    resource_width = desc.Width, resource_height = desc.Height,
+                    "Streamline: invalid input tag extent; skipping generation for this frame (said once)");
+            }
+            return false;
+        }
+    }
     let Some(token) = token(api, frame) else { return false };
     let resource = |t: &Tag| {
         // SAFETY: a live texture of ours.
@@ -1343,6 +1365,19 @@ mod tests {
         assert!(dlssg_result_ok(RESULT_WARN_OUT_OF_VRAM));
         assert!(!dlssg_result_ok(24)); // eErrorExceptionHandler
         assert!(!dlssg_result_ok(1));
+    }
+
+    #[test]
+    fn tag_extent_must_be_nonempty_and_inside_the_resource() {
+        use super::{Extent, valid_tag_extent};
+        let extent = Extent { top: 0, left: 0, width: 1920, height: 1080 };
+        assert!(valid_tag_extent(extent, 1920, 1080));
+        assert!(valid_tag_extent(Extent { left: 1, width: 1919, ..extent }, 1920, 1080));
+        assert!(!valid_tag_extent(Extent { width: 0, ..extent }, 1920, 1080));
+        assert!(!valid_tag_extent(Extent { height: 0, ..extent }, 1920, 1080));
+        assert!(!valid_tag_extent(Extent { left: 1, ..extent }, 1920, 1080));
+        assert!(!valid_tag_extent(Extent { top: 1, ..extent }, 1920, 1080));
+        assert!(!valid_tag_extent(Extent { left: u32::MAX, ..extent }, 1920, 1080));
     }
 
     #[test]

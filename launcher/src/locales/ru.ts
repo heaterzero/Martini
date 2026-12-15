@@ -1,5 +1,7 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Earlier unhandled exception:": "Предыдущее необработанное исключение:",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Графический драйвер или компонент генерации кадров сообщил о необработанном нарушении доступа до точки останова игры. Первопричина не установлена.",
   "Apply FSR preset": "Применить профиль FSR",
   "Check setup again after changing the runner or paths.": "Проверьте конфигурацию снова после смены слоя совместимости или путей.",
   "Check the runner in System before playing.": "Проверьте слой совместимости в разделе «Система» перед игрой.",

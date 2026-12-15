@@ -1,4 +1,6 @@
 export default {
+  "Earlier unhandled exception:": "Önceki işlenmeyen özel durum:",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Bir grafik sürücüsü veya kare oluşturma bileşeni, oyunun kesme noktasından önce işlenmeyen bir erişim ihlali bildirdi. Temel neden belirlenmedi.",
   "Apply FSR preset": "FSR ön ayarını uygula",
   "Check setup again after changing the runner or paths.": "Uyumluluk katmanını veya yolları değiştirdikten sonra kurulumu yeniden kontrol edin.",
   "Check the runner in System before playing.": "Oynamadan önce Sistem sekmesinden uyumluluk katmanını kontrol edin.",

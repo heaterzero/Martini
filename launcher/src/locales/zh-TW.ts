@@ -1,6 +1,8 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Earlier unhandled exception:": "先前未處理的例外：",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "圖形驅動程式或畫格生成元件在遊戲中斷點之前回報了未處理的存取違規。尚未確定根本原因。",
   "Apply FSR preset": "套用 FSR 預設",
   "Check setup again after changing the runner or paths.": "變更相容層或路徑後請重新檢查設定。",
   "Check the runner in System before playing.": "開始遊戲前請在「系統」中檢查相容層。",

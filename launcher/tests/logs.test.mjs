@@ -132,6 +132,14 @@ test('crash copy is escaped, conditional on confidence, ordered and honest about
   assert.doesNotMatch(unknown, /<code|0x|driver\.dll|null/)
 })
 
+test('crash card preserves and escapes earlier fault alongside terminal status', () => {
+  const html = renderCrashCard({ ...crash, exitCode: 0x80000003, earlierFault: '0xC0000005 at <driver>&' })
+  assert.match(html, /Earlier unhandled exception:/)
+  assert.match(html, /0xC0000005 at &lt;driver&gt;&amp;/)
+  assert.match(html, /0x80000003/)
+  assert.doesNotMatch(renderCrashCard(crash), /Earlier unhandled exception:/)
+})
+
 test('a crash is announced once outside Play and never announced again after viewing the card', () => {
   const elements = {}
   globalThis.document = { getElementById: id => elements[id] }

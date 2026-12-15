@@ -1,6 +1,8 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Earlier unhandled exception:": "이전 처리되지 않은 예외:",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "그래픽 드라이버 또는 프레임 생성 구성 요소가 게임 중단점 이전에 처리되지 않은 액세스 위반을 보고했습니다. 근본 원인은 확인되지 않았습니다.",
   "Apply FSR preset": "FSR 프리셋 적용",
   "Check setup again after changing the runner or paths.": "호환성 계층이나 경로를 변경한 후 설정을 다시 확인하세요.",
   "Check the runner in System before playing.": "플레이하기 전에 시스템에서 호환성 계층을 확인하세요.",

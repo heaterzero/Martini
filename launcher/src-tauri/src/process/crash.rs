@@ -1,5 +1,5 @@
 //! The Play card uses the same child-scoped evidence as the legacy exit notice.
-use super::{Diagnostics, Kind, StartupError, fault_site, loader_failure_header, trapped_import};
+use super::{Diagnostics, Kind, StartupError, earlier_unhandled, fault_site, loader_failure_header, trapped_import};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -15,6 +15,9 @@ pub(crate) struct Crash {
     pub(super) id: &'static str,
     exit_code: Option<u32>,
     faulting_module: Option<String>,
+    /// An earlier unhandled exception, distinct from the terminal site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earlier_fault: Option<String>,
     likely_cause: &'static str,
     next_steps: Vec<&'static str>,
     confidence: Confidence,
@@ -52,6 +55,7 @@ struct Evidence<'a> {
     panic: bool,
     archive: bool,
     watchdog: bool,
+    graphics_fault_before_breakpoint: bool,
 }
 
 struct Rule(
@@ -93,6 +97,7 @@ const RULES: &[Rule] = &[
     Rule("frame-gen", |e| e.code == ACCESS && matches!(e.module, Some("nvwgf2umx.dll" | "sl.interposer.dll" | "mfgunlocker.dll")), Likely, "The crash occurred in a graphics driver or frame generation component.", &[FRAME_GEN, SYSTEM]),
     Rule("access", |e| e.code == ACCESS, Unknown, "The game tried to access invalid memory. The cause is unknown.", &[LOGS, SYSTEM]),
     Rule("instruction", |e| e.code == 0xc000_001d, Unknown, "The processor encountered an invalid instruction.", &[SYSTEM, "Include your CPU model in the report."]),
+    Rule("graphics-fault-before-breakpoint", |e| e.graphics_fault_before_breakpoint, Likely, "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.", &[FRAME_GEN, LOGS, SYSTEM]),
     Rule("breakpoint", |e| e.code == 0x8000_0003, Unknown, "The game stopped at a breakpoint or a failed internal check.", &[LOGS, VERIFY]),
     Rule("cpp", |e| e.code == 0xe06d_7363, Unknown, "The game or one of its components could not handle a C++ exception.", &[LOGS, UPDATE]),
     Rule("dxr", |e| e.code == 78, Likely, "The game could not use hardware ray tracing.", &[SYSTEM]),
@@ -121,8 +126,15 @@ pub(super) fn classify(
         name.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     });
+    let earlier = earlier_unhandled(diagnostics, code, tail);
+    let graphics_fault_before_breakpoint = hex == 0x8000_0003
+        && module.is_some_and(|name| name.starts_with("larp-image-") && name.ends_with(".dll"))
+        && earlier.is_some_and(|(code, module, _)| {
+            code == ACCESS && matches!(module, "nvwgf2umx.dll" | "sl.interposer.dll" | "mfgunlocker.dll")
+        });
     let evidence = Evidence {
         code: hex,
+        graphics_fault_before_breakpoint,
         module,
         header: lower_header.strip_prefix("larp: ").unwrap_or(&lower_header),
         import,
@@ -154,6 +166,9 @@ pub(super) fn classify(
         id,
         exit_code,
         faulting_module: module.map(str::to_owned),
+        earlier_fault: earlier.map(|(code, module, offset)| {
+            format!("0x{code:08X} at {module}+0x{offset:x}")
+        }),
         likely_cause,
         next_steps,
         confidence,
@@ -229,6 +244,38 @@ mod tests {
             .id,
             "watchdog"
         );
+    }
+
+    #[test]
+    fn driver_fault_before_breakpoint_keeps_both_sites_and_exit_status() {
+        let driver = "larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x528d58 (read 0xffffffffffffffff: outside the address space)";
+        let breakpoint = "larp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x22106e0";
+        let result = card(0x8000_0003, &[driver, "Worker thread pacer timed out", breakpoint], Some(0x10de));
+        assert_eq!(result.id, "graphics-fault-before-breakpoint");
+        assert_eq!(result.exit_code, Some(0x8000_0003));
+        assert_eq!(result.faulting_module.as_deref(), Some("larp-image-b99f876b74d4a77f.dll"));
+        assert_eq!(result.earlier_fault.as_deref(), Some("0xC0000005 at nvwgf2umx.dll+0x528d58"));
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["earlierFault"], "0xC0000005 at nvwgf2umx.dll+0x528d58");
+        for quoted in [driver.replace("unhandled", "first-chance"), format!("title said: {driver}"), driver.replace("528d58", "xyz")] {
+            let result = card(0x8000_0003, &[&quoted, breakpoint], None);
+            assert_eq!(result.id, "breakpoint");
+            assert!(result.earlier_fault.is_none());
+        }
+        let result = card(ACCESS, &[driver], Some(0x10de));
+        assert_eq!(result.id, "frame-gen");
+        assert!(result.earlier_fault.is_none());
+    }
+
+    #[test]
+    fn earlier_fault_does_not_override_unrelated_terminal_code() {
+        let driver = "larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x528d58";
+        let terminal = "larp: unhandled exception 0xc000001d at other.dll+0x10";
+        let result = card(0xc000_001d, &[driver, terminal], None);
+        assert_eq!(result.id, "instruction");
+        assert_eq!(result.exit_code, Some(0xc000_001d));
+        assert_eq!(result.faulting_module.as_deref(), Some("other.dll"));
+        assert!(result.earlier_fault.is_some());
     }
 
     #[test]

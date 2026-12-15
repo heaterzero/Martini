@@ -111,6 +111,9 @@ pub(super) struct Diagnostics {
     pub(super) worker_conflict: bool,
     /// The latest runtime fault header and any following title output.
     pub(super) fault: Vec<String>,
+    /// First parsed unhandled exception from this Play child's stderr.
+    /// Kept independently so terminal error classification remains intact.
+    pub(super) first_unhandled: Option<(u32, String, u64)>,
     pub(super) terminal: Option<StartupError>,
     pub(super) image_error: Option<crash::ImageError>,
     pub(super) terminal_backtrace: bool,
@@ -171,6 +174,12 @@ impl Diagnostics {
             self.panic = Some(line.text[at..].trim().to_owned());
         }
         let trimmed = lower.trim();
+        if kind == Kind::Play && self.first_unhandled.is_none()
+            && let Some((code, module, offset)) = unhandled_site(trimmed)
+            && module.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            self.first_unhandled = Some((code, module.to_owned(), offset));
+        }
         let import_trap = kind == Kind::Play && trapped_import(&line.text).is_some();
         let gpu_failure = trimmed.starts_with("larp: host gpu failure:");
         if import_trap

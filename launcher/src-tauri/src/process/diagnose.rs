@@ -78,7 +78,14 @@ pub(super) fn diagnose_exit(
     let code = guest_code(&tail).or_else(|| report.exit.code());
     let diagnostics = &report.diagnostics;
     // Keep the original diagnosis in launcher.log even when the UI offers recovery.
-    let message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
+    let mut message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
+    if kind == Kind::Play && !report.exit.success()
+        && let Some((first_code, module, offset)) = earlier_unhandled(diagnostics, code, &tail)
+    {
+        message.push_str(&format!(
+            " Earlier unhandled exception: 0x{first_code:08X} at {module}+0x{offset:x}. The terminal status is retained; this does not establish the root cause."
+        ));
+    }
     let startup = diagnostics.startup_error(kind, code, &tail);
     let crash = (kind == Kind::Play && !report.exit.success())
         .then(|| crash::classify(code, diagnostics, &tail, startup, vendor));
@@ -102,25 +109,49 @@ pub(super) fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> Stri
     )
 }
 
-/// Match only the last unhandled exception header, never a caller or a
-/// first-chance exception. The loader prints optional details after the site.
-pub(super) fn fault_site(lower: &str, code: u32) -> Option<(&str, u64)> {
-    let header = lower.lines().rev().find_map(|line| {
-        let line = line.trim();
-        line.strip_prefix("larp: ")
-            .unwrap_or(line)
-            .strip_prefix("unhandled exception ")
-    })?;
+/// Parse a genuine loader exception header, not a first-chance exception,
+/// stack frame, or quoted title message. The input is ASCII-lowercased.
+pub(super) fn unhandled_site(line: &str) -> Option<(u32, &str, u64)> {
+    let line = line.trim();
+    let header = line.strip_prefix("larp: ").unwrap_or(line)
+        .strip_prefix("unhandled exception ")?;
     let (reported, location) = header.split_once(" at ")?;
-    if u32::from_str_radix(reported.strip_prefix("0x")?, 16).ok()? != code {
-        return None;
-    }
+    let code = u32::from_str_radix(reported.strip_prefix("0x")?, 16).ok()?;
     let token = location.split_whitespace().next()?;
     let (module, offset) = token.rsplit_once("+0x")?;
     if token.len() > 120 || module.is_empty() || !offset.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    Some((module, u64::from_str_radix(offset, 16).ok()?))
+    Some((code, module, u64::from_str_radix(offset, 16).ok()?))
+}
+
+/// Match only the last unhandled exception header, never a caller or a
+/// first-chance exception. Do not fall back to an older matching header.
+pub(super) fn fault_site(lower: &str, code: u32) -> Option<(&str, u64)> {
+    let header = lower.lines().rev().find(|line| {
+        let line = line.trim();
+        line.strip_prefix("larp: ").unwrap_or(line).starts_with("unhandled exception ")
+    })?;
+    let (reported, module, offset) = unhandled_site(header)?;
+    (reported == code).then_some((module, offset))
+}
+
+/// Return the earlier observed site when it differs from the terminal site.
+/// Do not confuse a recorded fault with the OS process exit status.
+pub(super) fn earlier_unhandled<'a>(
+    diagnostics: &'a Diagnostics,
+    code: Option<i32>,
+    tail: &str,
+) -> Option<(u32, &'a str, u64)> {
+    let (first_code, module, offset) = diagnostics.first_unhandled.as_ref()?;
+    let lower = tail.to_ascii_lowercase();
+    let latest = code.and_then(|raw| fault_site(&lower, raw as u32));
+    if code.map(|raw| raw as u32) == Some(*first_code)
+        && latest == Some((module.as_str(), *offset))
+    {
+        return None;
+    }
+    Some((*first_code, module.as_str(), *offset))
 }
 
 pub(super) fn commit_failure(lower: &str) -> bool {

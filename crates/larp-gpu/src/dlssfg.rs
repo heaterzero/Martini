@@ -190,8 +190,8 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
 
 /// The most frames DLSS generates to one of the title's, the highest
 /// Streamline has said with its frame generation on (0: not said yet).
-/// [`prepare`] asks before the swap chain is made, when Streamline may not
-/// know. Only ever raised ([`raise_most`]), while an explicit driver step-down
+/// [`prepare`] uses a conservative cap; only the presentation path queries
+/// Streamline after the swap chain exists. Only ever raised ([`raise_most`]), while an explicit driver step-down
 /// cap (`streamline::stepped_down_max`) acts as a hard ceiling.
 static DLSS_MOST: AtomicU32 = AtomicU32::new(0);
 
@@ -470,8 +470,30 @@ fn available_dlss() -> Result<u32, String> {
     if crate::streamline::mfg_unlocker_loaded() {
         return Ok(MOST_GENERATED);
     }
-    // One until Streamline says more ([`DLSS_MOST`]).
-    Ok(crate::streamline::dlssg_state().map_or(1, |(_, _, most)| most.clamp(1, MOST_GENERATED)))
+    // Do not call slDLSSGGetState from startup: Streamline requires this
+    // query to be synchronized with the presentation thread. Start at 2x
+    // until the presentation path discovers the actual limit.
+    Ok(1)
+}
+
+/// Probe capability after a successful direct Present, with the host's
+/// presenter lock held. Do not consume active FG presentation counters or
+/// query while another generator owns presentation. Active DLSS-G already
+/// polls in streamline_frame, so this is only for the initial idle case.
+pub(crate) fn probe_dlss_after_present() {
+    if !crate::streamline::active() || !can(Generator::Dlss)
+        || chosen() != Generator::Dlss || running().is_some()
+        || SL_EACH.load(Relaxed) != 0 || DLSS_MOST.load(Relaxed) != 0
+    {
+        return;
+    }
+    static PROBED: Once = Once::new();
+    PROBED.call_once(|| {
+        if let Some((_, _, most)) = crate::streamline::dlssg_state() {
+            raise_most(&DLSS_MOST, most);
+            tracing::info!(most_generated = most, "DLSS frame generation: initial capability queried after Present");
+        }
+    });
 }
 
 /// The most frames FSR generates to one of the title's, or why it is not

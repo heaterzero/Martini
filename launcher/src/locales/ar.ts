@@ -1,4 +1,6 @@
 export default {
+  "Earlier unhandled exception:": "الاستثناء السابق غير المعالَج:",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "أبلغ برنامج تشغيل الرسومات أو مكوّن توليد الإطارات عن انتهاك وصول غير معالَج قبل نقطة توقف اللعبة. لم يُحدَّد السبب الأساسي.",
   "Apply FSR preset": "تطبيق إعداد FSR المسبق",
   "Check setup again after changing the runner or paths.": "افحص الإعداد مجدداً بعد تغيير طبقة التوافق أو المسارات.",
   "Check the runner in System before playing.": "افحص طبقة التوافق في النظام قبل اللعب.",

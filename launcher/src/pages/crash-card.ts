@@ -18,6 +18,7 @@ export function renderCrashCard(crash: Crash): string {
       <h2 id="crash-title" dir="auto">${title}</h2>
       <button type="button" class="notice-close" id="dismiss-crash" aria-label="${tx('Dismiss')}">${icons.close}</button>
     </div>
+    ${crash.earlierFault ? `<p>${tx('Earlier unhandled exception:')} <code dir="ltr">${esc(crash.earlierFault)}</code></p>` : ''}
     <ol>${crash.nextSteps.map(step => `<li><bdi>${tx(step)}</bdi></li>`).join('')}</ol>
     <div class="console-actions">
       <button type="button" class="btn sm primary" data-action="copy-diagnostics">${icons.copy}<span>${tx('Copy report')}</span></button>

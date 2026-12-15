@@ -1,4 +1,6 @@
 export default {
+  "Earlier unhandled exception:": "Wcześniejszy nieobsłużony wyjątek:",
+  "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Sterownik graficzny lub komponent generowania klatek zgłosił nieobsłużone naruszenie dostępu przed punktem przerwania gry. Nie ustalono przyczyny źródłowej.",
   "Apply FSR preset": "Zastosuj profil FSR",
   "Check setup again after changing the runner or paths.": "Sprawdź konfigurację ponownie po zmianie warstwy zgodności lub ścieżek.",
   "Check the runner in System before playing.": "Sprawdź warstwę zgodności w zakładce System przed rozpoczęciem gry.",

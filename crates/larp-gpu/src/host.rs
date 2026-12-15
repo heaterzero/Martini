@@ -16555,8 +16555,12 @@ impl Host {
                 }
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
-                presented(p.swap_chain.Present(sync_interval, flags));
+                let result = p.swap_chain.Present(sync_interval, flags);
+                presented(result);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                if !xefg && result.0 == 0 {
+                    crate::dlssfg::probe_dlss_after_present();
+                }
                 if xefg {
                     crate::xefg::after_present();
                 }
