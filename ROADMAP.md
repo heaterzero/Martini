@@ -2,8 +2,8 @@
 
 ## Release status
 
-- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): current public Windows release.
-- [v0.3.0 Signature candidate](https://github.com/heaterzero/Martini/actions/runs/49545667743): Windows CI and packaging passed; hands-on UI/GPU and upgrade validation remain outstanding. Not publicly released.
+- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): previous public Windows release, retained for comparison.
+- [v0.3.0 Signature testing alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha): Windows CI and packaging passed; hands-on UI/GPU and upgrade validation remain outstanding. Known launcher and shader-check issues are documented in the release notes.
 - [Consolidated stability and quality audit](https://github.com/heaterzero/Martini/tree/martini-consolidated-audit): separate development branch; review in progress, not part of the Signature candidate.
 
 ## Development policy

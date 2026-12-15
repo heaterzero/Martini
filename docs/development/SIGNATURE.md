@@ -1,6 +1,10 @@
 # Martini v0.3.0 — Signature candidate
 
-Status: **CI passed; not publicly released.** December 15, 2026.
+Status: **CI passed; published testing alpha.** December 15, 2026.
+
+- [Permanent Windows x64 download](https://github.com/heaterzero/Martini/releases/download/v0.3.0-alpha/Martini-0.3.0-Alpha-Windows-x64.zip) · [SHA256SUMS.txt](https://github.com/heaterzero/Martini/releases/download/v0.3.0-alpha/SHA256SUMS.txt) · [Release notes](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha)
+- Portable ZIP SHA-256: `ad90a0542fa7abead8a26a8aba171e0b04d8d33a74eabaceb12d95b4374f986d`.
+- [Publication verification](https://github.com/heaterzero/Martini/actions/runs/49556041060)
 
 - Candidate commit: [`3d7e28e2a90dc32a83bdb367861f51d756a03348`](https://github.com/heaterzero/Martini/tree/3d7e28e2a90dc32a83bdb367861f51d756a03348)
 - [Successful Windows validation and portable packaging](https://github.com/heaterzero/Martini/actions/runs/49545667743)
@@ -18,8 +22,8 @@ Refined launcher shell, compact controls, Martini wordmark and icon, title bar/v
 
 ## Install and test
 
-Download the temporary CI artifact only for testing, extract its outer archive, and compare `Get-FileHash -Algorithm SHA256 -LiteralPath .\Martini-0.3.0-Alpha-Windows-x64.zip` with the included `SHA256SUMS.txt`. Extract the inner ZIP into a separate writable directory. Retain the bundled shaders and back up saves, mods, bindings and settings before testing. Open `vodka-launcher.exe`; the compatibility filenames are intentional. Select legally obtained game files and use the launcher to install the required runtime dependencies.
+Download the permanent release ZIP and matching checksum, and compare `Get-FileHash -Algorithm SHA256 -LiteralPath .\Martini-0.3.0-Alpha-Windows-x64.zip` with the included `SHA256SUMS.txt`. Extract the ZIP into a separate writable directory. Retain the bundled shaders and back up saves, mods, bindings and settings before testing. Open `vodka-launcher.exe`; the compatibility filenames are intentional. Select legally obtained game files and use the launcher to install the required runtime dependencies.
 
 Check launcher layouts and motion settings, setup and shader preparation, saves/mods/settings migration, then matched Series S/X scenes with FG off and supported rendering features separately. Report reproducible issues with build ID, driver, hardware, settings and sanitized logs. Executable rename, dedicated Performance Center and the later consolidated audit changes are not included in this candidate.
 
-The current [public download remains v0.2.0](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha). Do not switch permanent downloads until a real published v0.3.0 archive and checksum are verified.
+The [v0.2.0 public release](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha) remains available. v0.3.0 is now a public testing alpha, not a finished redesign. Known issues include subtle motion and a reported shader-pack mismatch warning; the consolidated audit is separate.
