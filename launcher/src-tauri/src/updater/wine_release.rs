@@ -1,12 +1,12 @@
-//! Wine-only release notification. No archive download or installation.
+//! Martini-only release notification. No archive download or installation.
 use super::{GitHubRelease, SemVer, UpdateInfo, parse_semver};
 use anyhow::{Context, Result, ensure};
 use std::{io::Read, time::Duration};
 
-/// Public Wine version, separate from the upstream runtime ABI metadata.
+/// Public Martini version, separate from the upstream runtime ABI metadata.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-alpha");
-const API: &str = "https://api.github.com/repos/heaterzero/Wine/releases?per_page=100";
-const PAGE: &str = "https://github.com/heaterzero/Wine/releases";
+const API: &str = "https://api.github.com/repos/heaterzero/Martini/releases?per_page=100";
+const PAGE: &str = "https://github.com/heaterzero/Martini/releases";
 const LIMIT: usize = 4 * 1024 * 1024;
 
 // Accept only our documented tag and package convention. No upstream tags,
@@ -27,11 +27,11 @@ fn package(tag: &str) -> Option<(SemVer, String)> {
         "rc" => "-RC",
         _ => return None,
     };
-    Some((parse_semver(version)?, format!("Wine-{core}{label}-Windows-x64.zip")))
+    Some((parse_semver(version)?, format!("Martini-{core}{label}-Windows-x64.zip")))
 }
 
 fn select(releases: &[GitHubRelease], installed: &str) -> Result<UpdateInfo> {
-    let current = parse_semver(installed).context("Invalid installed Wine version")?;
+    let current = parse_semver(installed).context("Invalid installed Martini version")?;
     let (release, latest, size) = releases.iter().filter_map(|r| {
         if r.draft { return None; }
         let (version, filename) = package(&r.tag_name)?;
@@ -45,7 +45,7 @@ fn select(releases: &[GitHubRelease], installed: &str) -> Result<UpdateInfo> {
         let size = find(&filename)?;
         find("SHA256SUMS.txt")?;
         Some((r, version, size))
-    }).max_by(|a,b| a.1.cmp(&b.1)).context("No eligible Wine Windows release is published")?;
+    }).max_by(|a,b| a.1.cmp(&b.1)).context("No eligible Martini Windows release is published")?;
     Ok(UpdateInfo {
         current_version: installed.to_owned(),
         latest_version: release.tag_name[1..].to_owned(),
@@ -56,23 +56,23 @@ fn select(releases: &[GitHubRelease], installed: &str) -> Result<UpdateInfo> {
         asset_url: None, // Browser review only. Never invoke the inherited installer.
         asset_size: Some(size),
         checksums_url: None,
-        source: "GitHub — Wine".to_owned(),
+        source: "GitHub — Martini".to_owned(),
     })
 }
 
 pub fn check() -> Result<UpdateInfo> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent(format!("Wine-Launcher/{VERSION}"))
+        .user_agent(format!("Martini-Launcher/{VERSION}"))
         .timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let response = client.get(API)
         .header("Accept", "application/vnd.github+json")
-        .send().context("Could not check Wine releases on GitHub")?;
-    ensure!(response.status().is_success(), "Wine update check returned HTTP {}", response.status());
+        .send().context("Could not check Martini releases on GitHub")?;
+    ensure!(response.status().is_success(), "Martini update check returned HTTP {}", response.status());
     let mut body = Vec::new();
     response.take((LIMIT + 1) as u64).read_to_end(&mut body)?;
-    ensure!(body.len() <= LIMIT, "Wine release response is too large");
+    ensure!(body.len() <= LIMIT, "Martini release response is too large");
     let releases: Vec<GitHubRelease> = serde_json::from_slice(&body)?;
     select(&releases, VERSION)
 }
@@ -89,14 +89,15 @@ mod tests {
     }
 
     #[test]
-    fn only_wine_published_archives_with_checksums_count() {
+    fn only_martini_published_archives_with_checksums_count() {
         let releases = [
-            fixture("v0.1.0-alpha", false, "Wine-0.1.0-Alpha-Windows-x64.zip", true),
-            fixture("v0.2.0-alpha", false, "Wine-0.2.0-Alpha-Windows-x64.zip", true),
-            fixture("v9.0.0-alpha", true, "Wine-9.0.0-Alpha-Windows-x64.zip", true),
+            fixture("v0.1.0-alpha", false, "Martini-0.1.0-Alpha-Windows-x64.zip", true),
+            fixture("v0.2.0-alpha", false, "Martini-0.2.0-Alpha-Windows-x64.zip", true),
+            fixture("v9.0.0-alpha", true, "Martini-9.0.0-Alpha-Windows-x64.zip", true),
             fixture("v8.0.0-alpha", false, "vodka-win64.zip", true),
-            fixture("v7.0.0-alpha", false, "Wine-7.0.0-Alpha-Windows-x64.zip", false),
-            fixture("v6.0.0-unsafe", false, "Wine-6.0.0-Unsafe-Windows-x64.zip", true),
+            fixture("v8.1.0-alpha", false, "Wine-8.1.0-Alpha-Windows-x64.zip", true),
+            fixture("v7.0.0-alpha", false, "Martini-7.0.0-Alpha-Windows-x64.zip", false),
+            fixture("v6.0.0-unsafe", false, "Martini-6.0.0-Unsafe-Windows-x64.zip", true),
         ];
         let info = select(&releases, "0.1.1-alpha").unwrap();
         assert!(info.update_available);
@@ -111,8 +112,8 @@ mod tests {
     #[test]
     fn stable_versions_sort_above_alpha_and_tags_cannot_escape_the_repo() {
         let releases = [
-            fixture("v0.2.0-alpha", false, "Wine-0.2.0-Alpha-Windows-x64.zip", true),
-            fixture("v0.2.0", false, "Wine-0.2.0-Windows-x64.zip", true),
+            fixture("v0.2.0-alpha", false, "Martini-0.2.0-Alpha-Windows-x64.zip", true),
+            fixture("v0.2.0", false, "Martini-0.2.0-Windows-x64.zip", true),
         ];
         assert_eq!(select(&releases, "0.2.0-alpha").unwrap().latest_version, "0.2.0");
         for tag in ["v01.2.0-alpha", "v0.2-alpha", "v0.2.0-", "v0.2.0-alpha/../../", "v0.2.0+dev", "v0.2.0-unknown"] {

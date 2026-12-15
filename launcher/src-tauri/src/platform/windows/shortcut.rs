@@ -31,9 +31,9 @@ use ::windows::{
 };
 use anyhow::{Context, Result, ensure};
 
-pub(crate) const NAME: &str = "Wine.lnk";
-pub(crate) const ALTERNATE: Option<&str> = Some("Wine (quick play).lnk");
-const PLAY: &str = "Play Wine";
+pub(crate) const NAME: &str = "Martini.lnk";
+pub(crate) const ALTERNATE: Option<&str> = Some("Martini (quick play).lnk");
+const PLAY: &str = "Play Martini";
 
 fn with_link<T>(action: impl FnOnce(&IShellLinkW, &IPersistFile) -> Result<T>) -> Result<T> {
     struct Apartment;
@@ -229,12 +229,12 @@ fn shell_link_has_the_launcher_icon_and_working_directory() {
 #[test]
 fn equivalent_local_spelling_does_not_accept_a_different_hardlink_path() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Wine fixture.exe");
+    let path = dir.path().join("Martini fixture.exe");
     let other = dir.path().join("unrelated.exe");
     std::fs::write(&path, b"fixture").unwrap();
     std::fs::hard_link(&path, &other).unwrap();
     assert!(same_install_path(&path, &std::fs::canonicalize(&path).unwrap()));
     assert!(!same_install_path(&path, &other));
-    assert!(!same_install_path(&path, Path::new("Wine fixture.exe")));
+    assert!(!same_install_path(&path, Path::new("Martini fixture.exe")));
     assert!(!same_install_path(&path, &dir.path().join("missing.exe")));
 }

@@ -1,23 +1,23 @@
-name: Wine Dev20 - Windows validation and portable build
+name: Martini v0.2.0 - Windows validation and portable build
 
 on:
   push:
-    branches: [wine-dev20, 'wine-dev20-*']
+    branches: [martini-v0.2.0, 'martini-v0.2.0-*']
   pull_request:
-    branches: [wine-dev20]
+    branches: [martini-v0.2.0]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: wine-dev20-${{ github.workflow }}-${{ github.ref }}
+  group: martini-v020-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   windows:
-    # Development artifacts are private; never publish releases automatically.
-    if: github.event.repository.private
+    # Build only in the owner's canonical repository. Do not publish releases automatically.
+    if: github.repository == 'heaterzero/Martini'
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -67,7 +67,7 @@ jobs:
           if ($entry.Count -ne 1 -or $entry[0].Substring(0,64).ToLowerInvariant() -cne $actual) { throw 'Portable archive SHA-256 mismatch.' }
           # The existing verifier requires a portable marker. Create it only
           # in a temporary extracted copy, without modifying the release ZIP.
-          $stage = Join-Path $env:RUNNER_TEMP ('wine-verify-' + [guid]::NewGuid().ToString('N'))
+          $stage = Join-Path $env:RUNNER_TEMP ('martini-verify-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
           $exe = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'vodka.exe')
           if ($exe.Count -ne 1) { throw 'Expected one packaged runtime executable.' }
@@ -80,15 +80,15 @@ jobs:
         run: |
           python -B -m unittest discover -s linux/tests -p test_package.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Linux archive helper regression tests failed.' }
-      - name: Export Wine-branded release archive
+      - name: Export Martini-branded release archive
         run: |
-          .\scripts\export-wine-alpha.ps1
+          .\scripts\export-martini-alpha.ps1
       - uses: actions/upload-artifact@v4
         if: success() && github.event_name != 'pull_request'
         with:
-          name: Wine-Dev20-${{ github.sha }}-Windows-x64
+          name: Martini-v0.2.0-${{ github.sha }}-Windows-x64
           path: |
-            dist/wine-release/Wine-0.2.0-Alpha-Windows-x64.zip
-            dist/wine-release/SHA256SUMS.txt
+            dist/martini-release/Martini-0.2.0-Alpha-Windows-x64.zip
+            dist/martini-release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
