@@ -1,5 +1,7 @@
 # Wine 0.7.3 — Dev 19 integration candidate
 
+**HANDOFF CHECKPOINT:** Read `TEST-RESULTS-DEV19.md` and `PORT-RESULTS-DEV19.md` first. This archive uses the exact upstream history and retains the previous partial Windows launcher port. The original notes below describe the earlier Dev19 candidate; the newer checkpoint rules override them. Automatic graphics-profile reuse and indexed fast scheduling are held. The revised Series X trial-only thresholds are 15 GiB dedicated, 14 GiB budget and 30 GiB OS-visible RAM. The offline calibration tool reports present-interval proxy results, including complete intervals at reporting boundaries; schema 3 output is advisory and not installable. No gameplay performance has been measured.
+
 Windows x64 source development kit; no compiled fork executable included. This integrates the supplied VODKA 0.7.3 source snapshot with Wine Dev 18. The upstream changelog is retained in full, with its upstream-only performance measurements and attribution. The imported snapshot is a local Git commit, not an assertion of its official upstream commit ID. The supplied Windows ZIP was inspected as a reference; no stock executable or unverified runtime was substituted for a Wine build.
 
 ## What changed

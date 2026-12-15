@@ -4,6 +4,10 @@ Branding modified December 14, 2026. Wine is an independent fork of VODKA by sku
 
 The branch `fork/stability` extends `fork/frametimes`, which starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
 
+## Dev 19 handoff checkpoint: exact ancestry and evidence safety
+
+This is a partial port, not a complete implementation of the handoff. See `PORT-RESULTS-DEV19.md` and `TEST-RESULTS-DEV19.md`. The previous Wine Windows launcher remains; the upstream modular migration and hardware validation are pending. Automatic graphics profile reuse and dependency fast decisions are disabled pending validation.
+
 ## Dev 19: VODKA 0.7.3 integration and evidence correctness
 
 Read [STABILITY-DEV19.md](STABILITY-DEV19.md) first for the merged upstream runtime, retained Windows Wine launcher, optional Neural Rendering, corrected calibration, validation and limitations. Prior Dev guides describe historical behavior.

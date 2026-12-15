@@ -102,7 +102,7 @@ function makeReader(){
       if(pending.fgOrNr!==null)run.bad++;
       pending.fgOrNr=runtime[1]==='1';return;
     }
-    if(/(?:DLSS|FSR|XeSS) frame generation: (?:running|on[,;]|context made)|frame generation by .* at the start/i.test(s))run.fgConflict=true;
+    if(/(?:DLSS|FSR|XeSS) frame generation: (?:running|paused|on[,;]|context made)|frame generation by .* at the start/i.test(s))run.fgConflict=true;
     const trial=s.match(/^\[launcher\] Wine Dev18 calibration: context=([a-f0-9]{64}) adapter=([a-f0-9:]{70}) candidate=([a-z0-9-]+) target=(30|45|60)\s*$/);
     if(trial){
       if(run.windows.length||run.graphicsTrial)run.bad++;
@@ -218,6 +218,46 @@ function aggregate(run,skip=0,seconds=Infinity){
     kept:windows.every(w=>w.tails)?total(w=>w.tails.kept):null,
     min,pressure,low,p99,drops,limit,exact,bad:run.bad};
 }
+// Diagnostic present-interval proxy, not an authenticated game-frame stream.
+// Include every complete observed interval intersecting [from,to); never
+// proportionally divide an interval or an aggregate dropped-command count.
+function measureRoute(run,skip,seconds){
+  const from=Math.round(skip*1e6),to=Math.round((skip+seconds)*1e6);
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||run.bad||run.elapsed<to)
+    throw Error('Incomplete route timing.');
+  const touching=run.windows.filter(w=>w.end>from&&w.start<to);
+  if(!touching.length||touching[0].start>from||touching.at(-1).end<to)
+    throw Error('Missing route coverage.');
+  const values=[];let start=null,end=null,previous=touching[0].start,limit=null,min=Infinity,pressure=0;
+  for(const w of touching){
+    if(w.start!==previous||!w.raw||w.raw.dropped!==0||w.fgOrNr!==false||!w.memory.length||!w.pressure.length||
+       w.memory.some(v=>!Number.isFinite(v)||v<0)||w.pressure.some(v=>!Number.isFinite(v)||v<0))
+      throw Error('Unsafe or missing evidence in an overlapping route window (FG/NR, drops, memory or timing).');
+    if(!Number.isSafeInteger(w.raw.limit)||w.raw.limit<=0||(limit!==null&&w.raw.limit!==limit))
+      throw Error('Missing or inconsistent hitch threshold.');
+    limit=w.raw.limit;min=Math.min(min,...w.memory);pressure=Math.max(pressure,...w.pressure);
+    let at=w.start;
+    for(const dt of w.raw.values){
+      if(!Number.isSafeInteger(dt)||dt<=0||!Number.isSafeInteger(at+dt))throw Error('Invalid frame interval.');
+      const next=at+dt;
+      if(at<to&&next>from){start??=at;end=next;values.push(dt);}
+      at=next;
+    }
+    if(at!==w.end)throw Error('Inconsistent timing window.');
+    previous=w.end;
+  }
+  if(run.fgConflict||values.length<100||start===null||end===null||start>from||end<to)
+    throw Error('Incomplete route timing or contradictory FG evidence.');
+  const us=end-start,sorted=[...values].sort((a,b)=>a-b),k=Math.ceil(values.length/100);
+  const hitches=values.filter(dt=>dt>=limit*1000).length;
+  return {start,end,requestedStart:from,requestedEnd:to,edgeBeforeUs:from-start,edgeAfterUs:end-to,
+    frames:values.length,duration:us/1e6,fps:values.length*1e6/us,
+    low:k*1e6/sorted.slice(-k).reduce((a,b)=>a+b,0),p99:sorted[Math.round((sorted.length-1)*.99)]/1000,
+    p95:sorted[Math.round((sorted.length-1)*.95)]/1000,worst:sorted.at(-1)/1000,
+    hitches,perMin:hitches*60e6/us,min,pressure,drops:0,limit,exact:true,bad:0,
+    measurementKind:'title-present-interval-proxy',values};
+}
+
 </script>
 <script>
 'use strict';

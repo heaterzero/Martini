@@ -1419,7 +1419,7 @@ impl Runner {
             ));
             if let Some(plan) = &config.launch.auto_plan {
                 if std::env::var("VODKA_DEV18_GRAPHICS_TRIAL").as_deref() == Ok("auto") && plan.trial.is_none() {
-                    output.note("Wine calibration: no eligible current profile; using ordinary Automatic.");
+                    output.note("Wine calibration: automatic graphics profile reuse is disabled in this checkpoint; using ordinary Automatic.");
                 }
                 if let Some(trial) = plan.trial {
                     output.note(format!("Wine Dev18 trial: {} / {} / {} seed; fixed upscaler scale, 60 cap, runtime support checks apply; no live quality learning. Confirm actual applied state in runtime log.", trial.name(), plan.console, plan.quality));

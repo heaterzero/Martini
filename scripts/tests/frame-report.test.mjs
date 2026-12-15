@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 const html = readFileSync(new URL('../../tools/Frame-Report.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="engine">([\s\S]*?)<\/script>/)[1];
-const {loadLog, aggregate} = vm.runInNewContext(code + '\n;({loadLog, aggregate})', {TextDecoder});
+const {loadLog, aggregate, measureRoute} = vm.runInNewContext(code + '\n;({loadLog, aggregate, measureRoute})', {TextDecoder});
 const read = text => loadLog(new Blob([text]));
 const build = '[stderr] 2026-12-14T02:17:05.654Z INFO larp: vodka build build="VODKA-BUILD-ID:0585b4086b34-20261214002053;"';
 const play = '[launcher] Play • D:\\test\\vodka.exe\r\n'+build+'\r\n';
@@ -93,4 +93,32 @@ test('graphics calibration markers are bounded to their actual run',async()=>{
  assert.equal(a.graphicsClean,true);assert.equal(a.graphicsTrial.context,context);assert.equal(b.graphicsTrial,undefined);
  const [bad]=await read(play+trial+trial+line(200,5000000)+end);assert.equal(bad.bad,1);
  const [mismatch]=await read(play+trial+line(200,5000000)+end.replace('baseline','rr'));assert.equal(mismatch.bad,1);
+});
+
+
+function routeLog({dropAt=-1,missingAt=-1,pause=false}={}){
+  const samples=Array(201).fill(25000);
+  return play+(pause?'DLSS frame generation: paused for frame reason="test"\n':'')+
+    Array.from({length:32},(_,i)=>
+      'Wine calibration runtime: fg_or_nr=0\n'+
+      (i===missingAt?'':'card memory summary min_headroom_mb=500 level=0\n')+
+      `frame report v1: dropped=${i===dropAt?1:0} hitch_ms=65 samples_us=[${samples.join(',')}]\n`+
+      line(201,5025000,25,25)).join('');
+}
+test('continuous 90s route includes exact raw intervals across reporting boundaries',async()=>{
+  const [s]=await read(routeLog());
+  assert.equal(aggregate(s,30,90).duration,85.425);
+  const a=measureRoute(s,30,90);
+  assert.equal(a.duration,90);assert.equal(a.frames,3600);assert.equal(a.fps,40);
+  assert.equal(a.low,40);assert.equal(a.p99,25);assert.equal(a.edgeBeforeUs,0);assert.equal(a.edgeAfterUs,0);
+});
+test('partial route windows do not conceal drops, missing memory, or paused FG',async()=>{
+  for(const options of [{dropAt:5},{missingAt:5},{pause:true}]){
+    const [s]=await read(routeLog(options));
+    assert.throws(()=>measureRoute(s,30.01,110),/Unsafe|contradictory/);
+  }
+  const [s]=await read(routeLog());
+  const a=measureRoute(s,30.01,110);
+  assert.equal(a.edgeBeforeUs,10000);assert.equal(a.edgeAfterUs,15000);
+  assert.equal(a.duration,110.025);assert.equal(a.frames,4401);
 });

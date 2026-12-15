@@ -76,9 +76,9 @@ impl GraphicsTrial {
             Self::SeriesX => {
                 let gib = 1u64 << 30;
                 matches!(vendor, Some(0x10de | 0x1002 | 0x8086))
-                    && vram.is_some_and(|n| n >= 31*gib/2)
+                    && vram.is_some_and(|n| n >= 15*gib)
                     && budget.is_some_and(|n| n >= 14*gib)
-                    && ram.is_some_and(|n| n >= 63*gib/2)
+                    && ram.is_some_and(|n| n >= 30*gib)
                     && pixels.is_some_and(|p| p > 0 && p <= 2560*1440)
             }
             // Actual SDK availability is still checked by the runtime.
@@ -342,15 +342,12 @@ fn valid_choice(choice: &GraphicsChoice, context: &GraphicsContext, target: u32,
     // FG is never a candidate for a native-FPS recommendation.
     (!matches!(trial, GraphicsTrial::Baseline | GraphicsTrial::Fg)).then_some(trial)
 }
-pub(crate) fn calibrated_choice(base: &Path, context: &GraphicsContext, target: u32) -> Option<GraphicsTrial> {
-    let choice = read_choice(&base.join("wine-graphics-calibration.json"))?;
-    let at = now();
-    let trial = valid_choice(&choice, context, target, at)?;
-    if load_graphics_rejections(base, at).ok()?.iter().any(|rejected|
-        rejected.candidate == choice.candidate && valid_choice(rejected,context,target,at).is_some()) {
-        return None;
-    }
-    Some(trial)
+pub(crate) fn calibrated_choice(_base: &Path, _context: &GraphicsContext, _target: u32) -> Option<GraphicsTrial> {
+    // Dev19 handoff checkpoint: v2 summary-only profiles cannot prove actual
+    // runtime settings, immutable per-run evidence, or crash-safe approval.
+    // Keep old data intact. Explicit trials remain available; auto must use
+    // the ordinary profile until the complete evidence contract is in place.
+    None
 }
 fn load_graphics_rejections(base: &Path, at: u64) -> anyhow::Result<Vec<GraphicsChoice>> {
     let path = base.join("wine-graphics-rejection.json");
@@ -526,12 +523,27 @@ mod tests {
         let summary = |scene: &str| serde_json::json!({"scene":scene,"baselineFpsMedian":40,"candidateFpsMedian":35,"candidateWorstRunFps":34,"candidateWorstLow":30,"candidateWorstP99":35,"baselineRuns":3,"candidateRuns":3,"candidateMinHeadroom":500,"candidateMaxPressure":0,"baselineMaxPressure":0,"candidateMaxHitches":0,"baselineMaxHitches":0});
         profile["summaries"] = serde_json::json!([summary("city"),summary("night")]);
         crate::settings::atomic_write(&temp.path().join("wine-graphics-calibration.json"),&serde_json::to_vec(&profile).unwrap()).unwrap();
-        assert_eq!(calibrated_choice(temp.path(),&context,30),Some(GraphicsTrial::SeriesX));
+        assert!(read_choice(&temp.path().join("wine-graphics-calibration.json")).is_some());
+        assert!(calibrated_choice(temp.path(),&context,30).is_none());
         quarantine_graphics(temp.path(),&context,30,GraphicsTrial::SeriesX).unwrap();
         quarantine_graphics(temp.path(),&context,30,GraphicsTrial::Draw).unwrap();
         assert!(calibrated_choice(temp.path(),&context,30).is_none());
         std::fs::write(temp.path().join("wine-graphics-rejection.json"), b"broken").unwrap();
         assert!(calibrated_choice(temp.path(),&context,30).is_none());
+    }
+    #[test]
+    fn series_x_trial_gate_uses_exact_byte_boundaries() {
+        let x = GraphicsTrial::SeriesX;
+        let (v,b,r,p) = (15*G,14*G,30*G,2560*1440);
+        let eligible = |v,b,r,p| x.eligible(Some(0x10de),Some(v),Some(b),Some(r),Some(p));
+        assert!(eligible(v,b,r,p));
+        assert!(!eligible(v-1,b,r,p));
+        assert!(!eligible(v,b-1,r,p));
+        assert!(!eligible(v,b,r-1,p));
+        assert!(!eligible(v,b,r,p+1));
+        assert!(!eligible(v,b,r,0));
+        assert!(eligible(v+1,b+1,r+1,p-1));
+        assert!(!x.eligible(None,Some(v),Some(b),Some(r),Some(p)));
     }
     #[test]
     fn graphics_trials_are_exclusive_and_memory_gated() {

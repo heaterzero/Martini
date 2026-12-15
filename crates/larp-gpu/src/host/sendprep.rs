@@ -14,7 +14,7 @@
 //! target a quarter, a quarter and a half of the batch's preparation weight.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -293,23 +293,29 @@ impl OtherWrites {
     }
 }
 
+static INDEX_DISABLED: AtomicBool = AtomicBool::new(false);
+static INDEX_CHECKED: AtomicU64 = AtomicU64::new(0);
+
 fn indexed_mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
+    if INDEX_DISABLED.load(Relaxed) { return 0; }
     *MODE.get_or_init(|| match std::env::var("VODKA_DEV18_DEP_INDEX").as_deref() {
-        Ok("1") => 1, Ok("verify") => 2, _ => 0,
+        Ok("1") => { tracing::warn!("Wine dependency fast mode held; using verification only"); 2 },
+        Ok("verify") => 2, _ => 0,
     })
 }
 
 
 impl Prefix {
     fn add_actual_writes(&mut self, more: Vec<(usize, usize, usize)>) {
+        self.other.entries.clear();
         super::join_ranges(&mut self.written, more.iter().map(|&(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, more);
-        // This path is diagnostic only. A previously built index is stale.
-        self.other.entries.clear();
+        // This path is diagnostic only. Leave the index invalidated.
     }
 
     fn take(&mut self, summaries: &[Summary]) {
+        self.other.entries.clear();
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
         super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, writes());
@@ -329,11 +335,19 @@ impl Prefix {
 /// (owner 0, a read-back or a card copy of unknown copy, is another to every
 /// copy: a copy is never at address 0).
 fn meets_other(p: &Prefix, copy: usize, from: usize, to: usize) -> bool {
-    if !p.other.entries.is_empty() {
+    // Preserve the cheap broad rejection and always return the reference
+    // decision in this candidate. Verification may disable itself, never
+    // change submission order or resource lifetimes.
+    if !super::touches(&p.written, from, to) { return false; }
+    if indexed_mode() != 0 && !p.other.entries.is_empty() {
         let fast = p.other.overlaps(copy, from, to);
-        if indexed_mode() == 1 { return fast; }
         let reference = super::touches_other(&p.written, &p.by_copy, copy, from, to);
-        if fast != reference { tracing::error!("wine dependency index mismatch; reference used"); }
+        let checked = INDEX_CHECKED.fetch_add(1, Relaxed).saturating_add(1);
+        if fast != reference && !INDEX_DISABLED.swap(true, Relaxed) {
+            tracing::error!(checked, ranges=p.by_copy.len(), fast, reference, "wine dependency index mismatch; disabled for session");
+        } else if checked.is_power_of_two() {
+            tracing::debug!(checked, "wine dependency index comparisons");
+        }
         return reference;
     }
     super::touches_other(&p.written, &p.by_copy, copy, from, to)
@@ -862,6 +876,42 @@ mod tests {
         assert!(!index.overlaps(2, 110, 111));
         index.rebuild(&[]);
         assert!(!index.overlaps(0, 0, usize::MAX));
+    }
+
+    #[test]
+    fn indexed_prefix_matches_reference_during_mutation_and_rebuild() {
+        let mut seed = 0x19c0ffee_u64;
+        let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1); (seed >> 32) as usize };
+        let mut comparisons = 0;
+        for _ in 0..500 {
+            let mut p = Prefix::default();
+            for step in 0..20 {
+                if step % 5 == 0 { p = Prefix::default(); }
+                let more: Vec<_> = (0..40).map(|_| {
+                    let start = next() % 2048;
+                    (next() % 9, start, start + next() % 48)
+                }).collect();
+                if step % 2 == 0 {
+                    p.take(&[Summary { writes: more, ..Summary::default() }]);
+                } else {
+                    p.add_actual_writes(more);
+                    assert!(p.other.entries.is_empty());
+                }
+                p.other.rebuild(&p.by_copy);
+                assert!(!p.other.entries.is_empty());
+                for _ in 0..10 {
+                    let from = next() % 2100;
+                    let to = from + next() % 64;
+                    let owner = next() % 10;
+                    let expected = super::super::touches_other(&p.written,&p.by_copy,owner,from,to);
+                    assert_eq!(p.other.overlaps(owner,from,to),expected,"seed 0x19c0ffee, comparison {comparisons}");
+                    let rest = [Summary { reads: vec![(owner,from,to,K_REFRESH)], ..Summary::default() }];
+                    assert_eq!(rest_reason(&p,&rest),expected.then_some(CUT_READ_REFRESH));
+                    comparisons += 1;
+                }
+            }
+        }
+        assert_eq!(comparisons,100_000);
     }
 
     #[test]

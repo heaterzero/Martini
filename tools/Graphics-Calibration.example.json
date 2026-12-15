@@ -1,5 +1,7 @@
 {
   "candidate": "series-x",
+  "qualityLock": true,
+  "allowQualityReduction": false,
   "matchedRouteVerified": false,
   "actualSettingsVerified": false,
   "frameGenerationDisabled": false,
