@@ -315,3 +315,11 @@ bash "$build" --check-deps
 bash "$build"
 grep -Fxq 'xwin build --locked --release --target x86_64-pc-windows-msvc -p larp' "$RECORD.cargo"
 echo 'Linux launcher checks passed.'
+
+# Renamed Windows portable payloads retain the same guarded wrapper layout.
+mkdir -p "$scratch/martini"/{linux,shader-replace}
+cp "$scripts"/{common,setup}.sh "$scratch/martini/linux/"
+touch "$scratch/martini/martini.exe"
+mapfile -d '' -t martini_layout < <(bash "$scratch/martini/linux/setup.sh" --print-layout)
+[[ ${martini_layout[0]} == "$scratch/martini/martini.exe" ]]
+reject 'selected runtime changed' env VODKA_EXPECTED_CORE="$scratch/martini/vodka.exe" bash "$scratch/martini/linux/setup.sh" --print-layout

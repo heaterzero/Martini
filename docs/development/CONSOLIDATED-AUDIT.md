@@ -55,6 +55,10 @@ Run 49558252264 passed all 190 frontend tests, 304 Rust launcher tests (7 ignore
 
 Capture each child exit code, fail if absent or inconsistent with the expected outcome, and clear it only after a negative test has successfully matched the required error and verified that no component was processed. Assert that the final negative test leaves zero exit status. Split packaging and installer fixtures into independently reported steps. No production installer behavior or failure assertion is relaxed. Confirm on a fresh Windows audit run.
 
+## Windows distribution identity
+
+The initial merged launcher build (run 49663194847, source ffb28cb) passed full Windows CI but still exported the original executable names. Keep internal build and historical upstream updater contracts intact; the fork disables that updater. The public Windows export now rewrites the exact two root ZIP names to martini.exe and martini-launcher.exe, checks every member's unchanged bytes, regenerates the archive checksum and verifies the final extracted pair against the commit build ID. Inherited Wine wrapper scripts discover either core name; native Linux publication is still unsupported. The notification-only Martini release checker accepts a recognized alpha tag that is marked Latest without changing its semantic version. Preserve the existing public tag and binary assets. Fresh CI, actual executable icon/taskbar metadata and hand-tested migration remain required. Existing explicitly selected legacy/custom cores and upstream attribution are intentionally preserved.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |

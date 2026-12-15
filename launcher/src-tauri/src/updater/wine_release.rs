@@ -35,7 +35,10 @@ fn select(releases: &[GitHubRelease], installed: &str) -> Result<UpdateInfo> {
     let (release, latest, size) = releases.iter().filter_map(|r| {
         if r.draft { return None; }
         let (version, filename) = package(&r.tag_name)?;
-        if r.prerelease != !version.pre.is_empty() { return None; }
+        // GitHub's Latest label may be set on a public alpha. Keep its
+        // actual alpha version semantics, regardless of the presentation flag.
+        // A stable-looking tag marked as a pre-release is still ambiguous.
+        if r.prerelease && version.pre.is_empty() { return None; }
         let find = |name: &str| {
             let mut found = r.assets.iter().filter(|a| a.name == name && a.size > 0);
             let asset = found.next()?;
@@ -107,6 +110,15 @@ mod tests {
         assert!(!select(&releases, "0.2.0-alpha").unwrap().update_available);
         assert!(!select(&releases, "0.3.0-alpha").unwrap().update_available);
         assert!(select(&releases[2..], "0.1.1-alpha").is_err());
+    }
+
+    #[test]
+    fn alpha_marked_latest_is_still_an_eligible_alpha() {
+        let mut latest = fixture("v0.3.0-alpha", false, "Martini-0.3.0-Alpha-Windows-x64.zip", true);
+        latest.prerelease = false;
+        let info = select(&[latest], "0.2.0-alpha").unwrap();
+        assert_eq!(info.latest_version, "0.3.0-alpha");
+        assert!(info.update_available && info.asset_url.is_none());
     }
 
     #[test]

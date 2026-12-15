@@ -47,7 +47,7 @@ CI verified all 182 stock shader replacements, 185 frontend tests, 301 enabled R
 
 1. Obtain a validated portable ZIP and its matching checksum. Verify the downloaded archive with PowerShell `Get-FileHash -Algorithm SHA256 -LiteralPath <archive-path>` and compare the result to its matching `SHA256SUMS.txt`.
 2. Extract the archive to its own writable directory, separate from your game installation. Keep the bundled replacement shaders beside the runtime.
-3. Open `vodka-launcher.exe` (the Martini launcher). The legacy executable names are intentional for compatibility.
+3. For the original published v0.3.0 ZIP linked above, open `vodka-launcher.exe`. For the updated development archive, open `martini-launcher.exe` and ensure Settings → Folders selects the adjacent `martini.exe`. Extract updates separately instead of mixing the old and new executables.
 4. Select your legally obtained game files and install the required runtime components from the launcher's runtime manager. Start with conservative graphics settings and test before enabling experimental features.
 
 Keep backups of existing saves, mods and settings before changing versions. Martini does not provide game downloads or game assets.
@@ -74,7 +74,7 @@ These are individual Dev19-era observations, not a controlled performance compar
 
 ## Development
 
-**Current source: consolidated launcher and stability update, merged into the release branch.** The [audit checkpoint `0a79617`](https://github.com/heaterzero/Martini/tree/0a79617e43c10b7547c9e878e27e413d40cb9b8b) passed [Windows test-only CI](https://github.com/heaterzero/Martini/actions/runs/49559325220): 190 frontend, 304 Rust launcher and 48 offline tooling tests passed, seven Rust tests ignored, all 182 stock replacements verified, and packaging/installer fixtures passed. The merged source includes the revised six-page launcher, motion improvements, shader mismatch diagnostics, backup/path safeguards and preparation fixes. Full portable validation of the merge and hands-on UI/GPU checks remain outstanding. Executable renaming is incomplete.
+**Current source: consolidated launcher and stability update, merged into the release branch.** The [audit checkpoint `0a79617`](https://github.com/heaterzero/Martini/tree/0a79617e43c10b7547c9e878e27e413d40cb9b8b) passed [Windows test-only CI](https://github.com/heaterzero/Martini/actions/runs/49559325220): 190 frontend, 304 Rust launcher and 48 offline tooling tests passed, seven Rust tests ignored, all 182 stock replacements verified, and packaging/installer fixtures passed. The merged source includes the revised six-page launcher, motion improvements, shader mismatch diagnostics, backup/path safeguards and preparation fixes. Full portable validation of the merge and hands-on UI/GPU checks remain outstanding. The new Windows export now stages only `martini.exe` and `martini-launcher.exe`; final build verification is pending. Older user-selected core paths are preserved.
 
 **The permanent v0.3.0 download above is unchanged** and is still the earlier Signature build, not this development update. Follow the [audit ledger](docs/development/CONSOLIDATED-AUDIT.md) and [release policy](ROADMAP.md).
 

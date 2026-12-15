@@ -15,7 +15,7 @@ Development candidate; no new native FPS uplift is claimed. [Windows CI and port
 - Revised title bar and all six launcher views, more visible animations and motion previews, with gameplay/accessibility motion suppression.
 - Added per-file shader mismatch diagnostics tied to the pinned stock fingerprint and enabled stock-pack tests.
 - Hardened preparation completion, process controls, metrics parsing, benchmark deduplication, Windows backup path handling and runtime test exit-status reporting.
-- Started Martini executable discovery/migration; final executable rename and icon validation remain open.
+- Updated the Windows archive export to ship only Martini-named executables; added payload-byte preservation and final build-ID verification. Existing user-selected paths and compatibility identifiers remain intact; native visual/icon validation remains open.
 
 [Audit CI passed](https://github.com/heaterzero/Martini/actions/runs/49559325220) for the exact pre-merge source. Full portable build and real-world testing remain outstanding. The published v0.3.0 tag, archive and checksum are not changed.
 

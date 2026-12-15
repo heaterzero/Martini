@@ -4,7 +4,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Root,
-    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedCommit,
+    [switch]$RequireMartiniNames
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -14,7 +15,13 @@ try {
     if ($marker.PSIsContainer -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid portable marker.' }
     $expected = $ExpectedCommit.Substring(0,12)
     $builds = @()
-    foreach ($name in @('vodka.exe','vodka-launcher.exe')) {
+    $names = if ($RequireMartiniNames) { @('martini.exe','martini-launcher.exe') } else { @('vodka.exe','vodka-launcher.exe') }
+    if ($RequireMartiniNames) {
+        foreach ($old in @('vodka.exe','vodka-launcher.exe','larp.exe','larp-launcher.exe')) {
+            if (Test-Path -LiteralPath (Join-Path $folder.FullName $old)) { throw "Legacy executable remains in Martini package: $old" }
+        }
+    }
+    foreach ($name in $names) {
         $file = Get-Item -LiteralPath (Join-Path $folder.FullName $name)
         if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0 -or $file.Length -gt 512MB) { throw "Invalid $name." }
         $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file.FullName))

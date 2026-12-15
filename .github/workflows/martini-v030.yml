@@ -59,6 +59,10 @@ jobs:
         run: .\scripts\verify-stock-shaders.ps1
       - name: Packaging regression checks
         run: .\scripts\tests\build-release.ps1
+      - name: Martini executable export regression checks
+        run: |
+          python -B -m unittest discover -s scripts/tests -p test_rename_portable.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Martini export tests failed.' }
       - name: Issue handling regression checks
         run: |
           node --test scripts/tests/issue-logs.test.mjs
@@ -100,6 +104,15 @@ jobs:
       - name: Export Martini-branded release archive
         run: |
           .\scripts\export-martini-alpha.ps1
+          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.3.0-Alpha-Windows-x64.zip'
+          $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
+          $stage = Join-Path $env:RUNNER_TEMP ('martini-names-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          New-Item -Path (Join-Path $stage 'vodka-portable.txt') -ItemType File -Force | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
+          if ($LASTEXITCODE -ne 0) { throw 'Final Martini executable identity check failed.' }
       - uses: actions/upload-artifact@v4
         if: success() && github.event_name != 'pull_request'
         with:

@@ -16,8 +16,10 @@ $output = Join-Path $Dist 'martini-release'
 New-Item -Path $output -ItemType Directory -Force | Out-Null
 $name = "Martini-$version-Alpha-Windows-x64.zip"
 $destination = Join-Path $output $name
-Copy-Item -LiteralPath $source -Destination $destination -Force
+# Keep legacy build-tree names for internal compatibility; publish only the
+# Martini executable pair. Verify every uncompressed member against the input.
+& python -B (Join-Path $PSScriptRoot 'rename-portable.py') $source $destination
+if ($LASTEXITCODE -ne 0) { throw 'Martini executable export failed.' }
 $copied = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($copied -cne $expected) { throw 'Martini archive checksum mismatch.' }
 Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Value "$copied  $name" -Encoding ascii
 Write-Host "Verified $destination"

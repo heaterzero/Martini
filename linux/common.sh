@@ -34,7 +34,7 @@ state_path() {
 layout() {
     local target candidate
     root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-    if [[ -f $root/vodka.exe ]]; then
+    if [[ -f $root/martini.exe || -f $root/vodka.exe ]]; then
         bin=$root
         shaders=$root/shader-replace
     else
@@ -49,10 +49,12 @@ layout() {
         shaders=$LARP_SHADER_REPLACE
     fi
     shaders=$(linux_path "$shaders")
-    [[ -f $bin/vodka.exe && -r $bin/vodka.exe ]] ||
-        die "Missing $bin/vodka.exe. Extract the complete portable ZIP or build with bash linux/build.sh."
+    core=$bin/vodka.exe
+    if [[ -f $bin/martini.exe ]]; then core=$bin/martini.exe; fi
+    [[ -f $core && -r $core ]] ||
+        die "Missing $core. Extract the complete portable ZIP or build with bash linux/build.sh."
     if [[ -n ${VODKA_EXPECTED_CORE:-} ]]; then
-        [[ $bin/vodka.exe == "$VODKA_EXPECTED_CORE" && ! -L $bin/vodka.exe ]] ||
+        [[ $core == "$VODKA_EXPECTED_CORE" && ! -L $core ]] ||
             die 'The selected runtime changed. Check the installation.'
     fi
     compiler=$bin/d3dcompiler_47.dll

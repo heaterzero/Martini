@@ -14,7 +14,7 @@ case ${1:---check} in
     # Private, read-only interface for the native launcher. No compiler required.
     --print-layout)
         layout
-        printf '%s\0%s\0' "$bin/vodka.exe" "$shaders"
+        printf '%s\0%s\0' "$core" "$shaders"
         exit 0 ;;
     --check)
         preflight
