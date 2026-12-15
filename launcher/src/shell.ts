@@ -185,6 +185,7 @@ function updateChrome(): void {
 let paletteOpener: HTMLElement | null = null
 
 function setPaletteOpen(next: boolean): void {
+  if (next) paletteOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   state.paletteOpen = next
   const frame = el('app-frame')
   if (frame) frame.inert = next
@@ -192,7 +193,6 @@ function setPaletteOpen(next: boolean): void {
   const backdrop = el('drawer-backdrop')
   const trigger = el('palette-trigger')
   const railTrigger = el('rail-appearance')
-  if (next) paletteOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   if (drawer) {
     drawer.classList.toggle('open', next)
     drawer.setAttribute('aria-hidden', String(!next))

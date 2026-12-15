@@ -9,5 +9,5 @@
 :root[data-motion="reduced"] .nav-item::before { animation: none !important; }
 :root[data-motion="reduced"] .btn-launch:not(:disabled):active { transform: none; }
 :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after,
-:root:has(.btn-launch.is-running) *, :root:has(.btn-launch.is-running) *::before, :root:has(.btn-launch.is-running) *::after { animation: none !important; transition: none !important; }
+:root:has(.btn-launch.is-playing) *, :root:has(.btn-launch.is-playing) *::before, :root:has(.btn-launch.is-playing) *::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

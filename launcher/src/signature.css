@@ -56,3 +56,9 @@
 @media (max-height: 600px) { .wordmark { padding-bottom: 10px; } .canvas-inner { padding-top: 18px; } .page-title { font-size: 24px; } }
 @container rail (max-height: 430px) { .wordmark { padding-block: 0 5px; } .wordmark-mark { width: 24px; height: 24px; } }
 @media (forced-colors: active) { .nav-item[aria-selected="true"] { outline: 1px solid Highlight; } .nav-item[aria-selected="true"]::before { background: Highlight; } }
+
+.signature-ready { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 13px; }
+.signature-ready[hidden], #signature-prepare[hidden] { display: none; }
+#signature-prepare { margin-inline-start: auto; white-space: nowrap; }
+#signature-prepare:not([hidden]) ~ .launch-group { margin-inline-start: 0; }
+@media (max-width: 820px) { #signature-prepare { font-size: 12px; padding-inline: 8px; } }

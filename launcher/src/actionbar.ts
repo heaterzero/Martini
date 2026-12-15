@@ -13,6 +13,8 @@ function actionbar(): string {
       <span class="dot" id="rail-status-dot"></span>
       <span class="rail-status-text" id="rail-status-text"></span>
     </button>
+    <span class="signature-ready" id="signature-ready" hidden><span class="dot ok"></span>${tx('Ready')}</span>
+    <button type="button" class="btn" id="signature-prepare" data-process="shaders" disabled hidden>${icons.shaders}<span>${tx('Prepare shaders')}</span></button>
     <div class="shader-progress" id="shader-progress" hidden>
       <div><span id="shader-pct" class="shader-pct">…</span><span id="shader-eta"></span></div>
       <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}">
@@ -85,8 +87,14 @@ function updateActionbar(): void {
   const label = active
     ? state.stopping ? (playing ? t('Stopping…') : t('Canceling…')) : playing ? t('Stop game') : t('Cancel')
     : state.starting ? t('Starting…') : t('Play')
-  main.innerHTML = `${active ? icons.stop : icons.play}<span>${esc(label)}</span>`
+  const content = `${active ? icons.stop : icons.play}<span>${esc(label)}</span>`
+  if (main.innerHTML !== content) main.innerHTML = content
   main.classList.toggle('is-running', active)
+  main.classList.toggle('is-playing', playing)
+  const ready = el('signature-ready')
+  if (ready) ready.hidden = active || blocked || !firstRunReady()
+  const prepare = el<HTMLButtonElement>('signature-prepare')
+  if (prepare) prepare.hidden = active || blocked || !firstRunReady()
   main.disabled = state.stopping || state.starting || (!active && (blocked || !firstRunReady()))
   main.title = !active && !firstRunReady() ? firstRunPlayHint() : ''
 
