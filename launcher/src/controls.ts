@@ -84,9 +84,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'performanceMode',
     label: 'Performance mode',
-    description: 'Automatic manages runtime stability and worker settings. Adaptive FPS also permits one DLSS quality step and temporary texture relief under sustained pressure. Manual retains every custom setting.',
-    control: 'segmented',
-    choices: [['automatic', 'Automatic'], ['adaptive', 'Adaptive FPS'], ['manual', 'Manual']],
+    description: 'Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.',
+    control: 'select',
+    choices: [['automatic', 'Automatic (Recommended)'], ['quality', 'Quality · 30 FPS'], ['balanced', 'Balanced · 45 FPS'], ['performance', 'Performance · 60 FPS'], ['manual', 'Manual']],
   },
   {
     key: 'console',

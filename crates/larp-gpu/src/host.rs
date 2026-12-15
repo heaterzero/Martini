@@ -2342,6 +2342,13 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         }
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+            if let Ok(driver) = unsafe { selected.CheckInterfaceSupport(&IDXGIDevice::IID) } {
+                crate::adaptive_fps::set_adapter_identity(format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
+                    desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
+                    desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
+            }
+        }
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
@@ -15607,7 +15614,7 @@ impl Meter {
         crate::nullviews::line(frames);
         let card_busy = card_clock_line(frames, ms);
         crate::overlay::perf::second(card_busy, copy_mb);
-        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count);
+        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws);
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);

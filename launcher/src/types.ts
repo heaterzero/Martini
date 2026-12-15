@@ -35,7 +35,7 @@ export interface Paths {
 }
 
 export interface LaunchOptions {
-  performanceMode: 'automatic' | 'adaptive' | 'manual'
+  performanceMode: 'automatic' | 'quality' | 'balanced' | 'performance' | 'adaptive' | 'manual'
   console: string
   resolution: string
   skipIntro: boolean
@@ -142,6 +142,14 @@ export interface Hardware {
   vendorId: number | null
   vramBytes: number | null
   logicalCores: number
+  budgetBytes?: number | null
+  ramBytes?: number | null
+  displayWidth?: number | null
+  displayHeight?: number | null
+  driverVersion?: string | null
+  cpu?: string | null
+  adapterIdentity?: string | null
+  deviceId?: number | null
   os: string
 }
 

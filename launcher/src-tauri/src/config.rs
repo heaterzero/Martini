@@ -79,6 +79,9 @@ mod ds_input {
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
     pub performance_mode: String,
+    /// Derived for a single operation; never saved or supplied by the frontend.
+    #[serde(skip)]
+    pub(crate) auto_plan: Option<crate::auto_profile::Plan>,
     pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
@@ -142,7 +145,7 @@ impl LaunchOptions {
         self.stream_budget = None;
         self.card_budget = None;
         self.kept_mips_mb = None;
-        self.adaptive_quality = self.performance_mode == "adaptive";
+        self.adaptive_quality = self.performance_mode == "adaptive" || crate::auto_profile::target(&self.performance_mode).is_some();
         self.tlas_cache = false;
     }
 }
@@ -151,6 +154,7 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             performance_mode: "automatic".into(),
+            auto_plan: None,
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
@@ -341,6 +345,10 @@ impl Config {
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
+                if config.launch.performance_mode == "adaptive" {
+                    config.launch.performance_mode = "performance".into();
+                    dirty = true;
+                }
                 let clamped = config.launch.subrender_workers.clamp(5, 8);
                 if clamped != config.launch.subrender_workers {
                     config.launch.subrender_workers = clamped;
@@ -424,7 +432,7 @@ impl Config {
             SUPPORTED_GAME_LANGUAGES.contains(&options.game_language.as_str()),
             "Choose a supported game language"
         );
-        ensure!(matches!(options.performance_mode.as_str(), "automatic" | "adaptive" | "manual"), "Invalid performance mode");
+        ensure!(matches!(options.performance_mode.as_str(), "automatic" | "quality" | "balanced" | "performance" | "adaptive" | "manual"), "Invalid performance mode");
         ensure!(
             matches!(options.texture_stability.as_str(), "off" | "streaming" | "strict" | "balanced" | "soft"),
             "Choose a supported texture stability mode"
@@ -648,7 +656,7 @@ mod tests {
         assert_eq!(automatic.texture_stability, "streaming");
         assert_eq!(automatic.pipeline_workers, "1");
         assert_eq!(automatic.stream_budget, None);
-        assert!(!automatic.adaptive_quality);
+        assert!(automatic.adaptive_quality);
         assert_eq!(saved.stream_budget, Some(2048));
         let mut adaptive = saved.clone();
         adaptive.performance_mode = "adaptive".into();

@@ -83,6 +83,12 @@ fn adaptive_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_FPS").as_deref() == Ok("1"))
 }
 
+fn adaptive_target() -> f64 {
+    static TARGET: OnceLock<Option<f64>> = OnceLock::new();
+    TARGET.get_or_init(|| std::env::var("VODKA_ADAPTIVE_TARGET").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| matches!(*v, 30.0 | 45.0 | 60.0)))
+        .unwrap_or_else(|| 1.0 / crate::frame::clock_interval().as_secs_f64())
+}
+
 fn adaptive_blocked() -> bool {
     crate::rr::asked() || crate::dlssfg::asked() != 0 || crate::dlssfg::generated_each() != 0
         || crate::xefg::on() || crate::xefg::presents() || crate::framewarp::active()
@@ -90,8 +96,8 @@ fn adaptive_blocked() -> bool {
 
 /// Sample the existing native present and queued-work counters, once per second.
 /// A reset is requested only through the already installed title hook.
-pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64) {
-    if !adaptive_enabled() { return; }
+pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, draws: f64) {
+    if !adaptive_enabled() || crate::adaptive_fps::persisted_veto() { return; }
     static GOVERNOR: OnceLock<Mutex<crate::adaptive_fps::Governor>> = OnceLock::new();
     let Ok(mut governor) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
     let base = ASKED_SCALE.load(Relaxed);
@@ -110,12 +116,20 @@ pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64) {
         && resolved_scale(scale, crate::console::current(), DLSS, BUDGETED_OUTPUT.get().copied()) == scale
         && crate::adaptive_fps::lower(scale).is_some()
         && TAKEN.load(Relaxed) == asked_for()
-        && dropped == 0 && (0.75..=2.5).contains(&seconds);
-    let sample = eligible.then(|| (fps, busy, 1.0 / crate::frame::clock_interval().as_secs_f64()));
+        && (0.75..=2.5).contains(&seconds);
+    if eligible && reduced && dropped != 0 {
+        governor.reject(base);
+        if ADAPTIVE_BASE.compare_exchange(base, 0, Relaxed, Relaxed).is_ok() { println!("wine-auto trial-rejected"); }
+        tracing::warn!(dropped, "adaptive FPS: reverted DLSS trial after dropped draws");
+        return;
+    }
+    let sample = (eligible && dropped == 0 && crate::pipeline::making() == 0)
+        .then(|| (fps, busy, adaptive_target(), draws));
     if let Some(next) = governor.observe(std::time::Instant::now(), base, reduced, sample) {
         // Do not overwrite a newer F10 selection.
         if ASKED_SCALE.load(Relaxed) == base && asked_upscaler() == DLSS && !adaptive_blocked() {
             ADAPTIVE_BASE.store(if next { base } else { 0 }, Relaxed);
+            if !next && governor.rejected() { println!("wine-auto trial-rejected"); }
             tracing::info!(reduced = next, fps, busy, "adaptive FPS: transient DLSS quality request; saved quality unchanged");
         }
     }
@@ -174,7 +188,12 @@ fn upscaler_of(taken: u64) -> u32 {
 /// not ready leaves the title's own ([`status`] says why).
 fn asked_upscaler() -> u32 {
     match ASKED_UPSCALER.load(Relaxed) {
-        DEFAULT => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
+        DEFAULT => {
+            static AUTO: OnceLock<bool> = OnceLock::new();
+            if *AUTO.get_or_init(|| std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")) {
+                [DLSS, FSR, XESS].into_iter().find(|&u| ready(u)).unwrap_or(OWN)
+            } else { [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN) }
+        },
         u if ready(u) => u,
         _ => OWN,
     }

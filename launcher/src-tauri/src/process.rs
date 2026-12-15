@@ -416,12 +416,17 @@ fn prepare_command_for_adapter(
     // Always override inherited adaptive FPS, including offline early returns.
     child.env(
         "VODKA_ADAPTIVE_FPS",
-        if kind == Kind::Play && config.launch.performance_mode == "adaptive" {
+        if kind == Kind::Play && (config.launch.performance_mode == "adaptive" || crate::auto_profile::target(&config.launch.performance_mode).is_some()) {
             "1"
         } else {
             "0"
         },
     );
+    child.env("VODKA_ADAPTIVE_TARGET", if kind == Kind::Play {
+        crate::auto_profile::target(&config.launch.performance_mode).unwrap_or(0).to_string()
+    } else { "0".into() });
+    child.env("VODKA_AUTO_REJECT_ADAPTER", "");
+    child.env("VODKA_HARDWARE_AUTO", if kind == Kind::Play && config.launch.auto_plan.is_some() { "1" } else { "0" });
     if kind == Kind::Profile {
         return Ok(child);
     }
@@ -543,7 +548,7 @@ fn prepare_command_for_adapter(
     } else {
         Values::new()
     };
-    let xess_fg_mult = if saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
+    let xess_fg_mult = if launch.auto_plan.is_none() && saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
     {
         match saved_settings.get("frame_generation").map(String::as_str) {
             Some("2x") => Some("2"),
@@ -558,7 +563,7 @@ fn prepare_command_for_adapter(
         if kind == Kind::Play {
             child.env("LARP_XESS_FG", mult);
         }
-    } else {
+    } else if launch.auto_plan.is_none() {
         match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
             Ok(Some(mfg)) => {
                 child.env("LARP_MFG_UNLOCKER", mfg);
@@ -570,6 +575,9 @@ fn prepare_command_for_adapter(
             Err(error) if kind == Kind::Play => return Err(error),
             _ => {}
         }
+    }
+    if kind == Kind::Play {
+        if let Some(plan) = &launch.auto_plan { plan.apply_env(&mut child); }
     }
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
@@ -978,6 +986,8 @@ impl ArchiveFailure {
 struct Diagnostics {
     /// The most recent Rust panic. Earlier panics may have been caught.
     panic: Option<String>,
+    auto_adapter: Option<String>,
+    auto_trial_rejected: bool,
     /// The latest runtime fault header and any following title output.
     fault: Vec<String>,
     terminal: Option<StartupError>,
@@ -993,6 +1003,14 @@ impl Diagnostics {
     fn observe(&mut self, kind: Kind, line: &Line, lower: &str) {
         if kind == Kind::Shaders {
             self.preparation.observe(line);
+        }
+        if kind == Kind::Play && line.source == "stdout" {
+            if let Some(id) = line.text.trim().strip_prefix("wine-auto adapter=") {
+                if id.len() == 70 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b':') {
+                    self.auto_adapter = Some(id.to_owned());
+                }
+            }
+            if line.text.trim() == "wine-auto trial-rejected" { self.auto_trial_rejected = true; }
         }
         if let Some(at) = lower.find("panicked at ") {
             self.panic = Some(line.text[at..].trim().to_owned());
@@ -1260,9 +1278,25 @@ impl Runner {
         // A portable config may have been created on an RTX machine. Only
         // change this launch, preserving the saved choices for that PC.
         let mut config = config;
-        let nvidia = crate::hardware::detect().vendor_id == Some(0x10de);
+        let hardware = crate::hardware::detect();
+        let nvidia = hardware.vendor_id == Some(0x10de);
+        if std::env::var("LARP_DEV14_ENABLE_AUTO").as_deref() == Ok("0") {
+            config.launch.performance_mode = "manual".into();
+        }
         if kind != Kind::Profile {
-            config.launch.apply_performance_mode(std::thread::available_parallelism().map_or(1, usize::from));
+            config.launch.apply_performance_mode(hardware.logical_cores);
+            if kind == Kind::Play {
+                let pixels = config.launch.resolution.split_once('x').and_then(|(w,h)| w.parse::<u64>().ok()?.checked_mul(h.parse().ok()?))
+                    .or_else(|| Some(u64::from(hardware.display_width?) * u64::from(hardware.display_height?)));
+                let mut plan = crate::auto_profile::seed(&config.launch.performance_mode, hardware.vram_bytes.map(|n| n as u64), hardware.budget_bytes, pixels);
+                if let Some(p) = &mut plan { p.learning = crate::auto_profile::learning(base, &config, &hardware, p, &root, pixels, &changes); }
+                config.launch.auto_plan = plan;
+                if let Some(plan) = &config.launch.auto_plan {
+                    config.launch.console = plan.console.into();
+                    config.launch.anisotropy_floor = plan.anisotropy.into();
+                    config.launch.use_mfg_unlocker = false;
+                }
+            }
         }
         ensure!(
             kind != Kind::Profile || nvidia,
@@ -1304,6 +1338,7 @@ impl Runner {
         };
         drop(active);
         let runner = self.clone();
+        let learning_base = base.to_path_buf();
         output.message(format!("Starting {}", kind.label()));
         thread::spawn(move || {
             output.note(format!(
@@ -1311,6 +1346,12 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if let Some(plan) = &config.launch.auto_plan {
+                output.note(format!("Wine Auto: {} native FPS target (60 cap), {}, {} seed, texture drop {}, AF {}; backend selected by runtime, RR/FG off. Saved settings unchanged.", plan.target, plan.console, plan.quality, plan.texture, plan.anisotropy));
+            }
+            if config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()).is_some_and(|l| l.veto) {
+                output.note("Wine Auto: prior failed DLSS trials may be suppressed on the matching adapter (seven-day expiry).");
+            }
             let result = runner.run(first, &config, &root, nvidia, &mut output);
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
@@ -1321,6 +1362,14 @@ impl Runner {
             let mut active = runner.active.lock().unwrap();
             output.status.active = false;
             output.status.cancelled = active.cancelled;
+            if !active.cancelled && let (Ok(report), Some(learning)) = (&result, config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()))
+                && report.exit.success() && report.diagnostics.auto_trial_rejected
+                && report.diagnostics.auto_adapter.as_deref() == Some(learning.adapter.as_str()) {
+                match crate::auto_profile::record_rejection(&learning_base, learning) {
+                    Ok(()) => output.note("Wine Auto: recorded a failed trial for this hardware and configuration."),
+                    Err(error) => output.note(format!("Wine Auto: learning not saved: {error}")),
+                }
+            }
             let message = if active.cancelled {
                 if kind == Kind::Play {
                     "Game stopped".into()
@@ -3118,19 +3167,21 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut cfg = shader_config(root);
-        for mode in ["automatic", "adaptive", "manual"] {
+        for mode in ["automatic", "quality", "balanced", "performance", "adaptive", "manual"] {
             cfg.launch.performance_mode = mode.into();
             for prepare_mode in ["fast", "full", "balanced"] {
                 cfg.launch.prepare_mode = prepare_mode.into();
                 for kind in [Kind::Play, Kind::Shaders, Kind::Profile] {
                     for warp in [None, Some(std::ffi::OsStr::new("1"))] {
                         let child = prepare_command_for_adapter(&cfg, root, kind, warp).unwrap();
-                        let expected = if mode == "adaptive" && kind == Kind::Play {
+                        let expected = if mode != "manual" && kind == Kind::Play {
                             "1"
                         } else {
                             "0"
                         };
                         assert_eq!(child_env(&child, "VODKA_ADAPTIVE_FPS"), Some(expected.as_ref()));
+                        let target = if kind == Kind::Play { crate::auto_profile::target(mode).unwrap_or(0) } else { 0 }.to_string();
+                        assert_eq!(child_env(&child, "VODKA_ADAPTIVE_TARGET"), Some(std::ffi::OsStr::new(&target)));
                     }
                 }
             }

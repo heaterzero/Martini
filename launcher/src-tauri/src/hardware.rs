@@ -5,8 +5,16 @@ use serde::Serialize;
 pub struct Hardware {
     pub gpu: Option<String>,
     pub vendor_id: Option<u32>,
-    vram_bytes: Option<usize>,
-    logical_cores: usize,
+    pub vram_bytes: Option<usize>,
+    pub budget_bytes: Option<u64>,
+    pub logical_cores: usize,
+    pub ram_bytes: Option<u64>,
+    pub display_width: Option<u32>,
+    pub display_height: Option<u32>,
+    pub driver_version: Option<String>,
+    pub adapter_identity: Option<String>,
+    pub cpu: Option<String>,
+    pub device_id: Option<u32>,
     os: String,
 }
 
@@ -17,9 +25,12 @@ pub fn detect() -> Hardware {
         Win32::{
             Graphics::Dxgi::{
                 CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
-                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6,
+                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIAdapter3, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,
+                DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
             },
-            System::SystemInformation::OSVERSIONINFOW,
+            System::{SystemInformation::{OSVERSIONINFOW, MEMORYSTATUSEX, GlobalMemoryStatusEx},
+                Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW}},
+            UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN},
         },
         core::Interface,
     };
@@ -49,8 +60,9 @@ pub fn detect() -> Hardware {
                             )
                             .ok()
                     })
-                    .filter_map(|adapter| adapter.GetDesc1().ok())
-                    .find(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
+                    .filter_map(|adapter| adapter.GetDesc1().ok().map(|desc| (adapter, desc)))
+                    .find(|(_, desc)| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
+                        && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
                         && (desc.DedicatedVideoMemory > 0 || matches!(desc.VendorId, 0x10de | 0x1002 | 0x8086)))
             })
     };
@@ -67,14 +79,38 @@ pub fn detect() -> Hardware {
     } else {
         "Windows".into()
     };
+    let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let ram_bytes = unsafe { GlobalMemoryStatusEx(&mut memory) }.ok().map(|_| memory.ullTotalPhys);
+    let dimension = |metric| u32::try_from(unsafe { GetSystemMetrics(metric) }).ok().filter(|v| *v > 0);
+    let budget_bytes = adapter.as_ref().and_then(|(a, _)| a.cast::<IDXGIAdapter3>().ok()).and_then(|a| {
+        let mut info = Default::default();
+        unsafe { a.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok().map(|_| info.Budget)
+    });
+    // DXGI returns a UMD version hint, not a guarantee of the active D3D12 driver build.
+    let driver = adapter.as_ref().and_then(|(a, _)| unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok().map(|v| v as u64));
+    let driver_version = driver.map(|v| format!("{v:016x}"));
+    let adapter_identity = adapter.as_ref().and_then(|(_, d)| driver.map(|v| format!(
+        "{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}", d.VendorId, d.DeviceId, d.SubSysId, d.Revision,
+        d.AdapterLuid.HighPart as u32, d.AdapterLuid.LowPart, v)));
+    let mut cpu_text = [0u16; 256];
+    let mut cpu_size = std::mem::size_of_val(&cpu_text) as u32;
+    let cpu = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE,
+        windows::core::w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"),
+        windows::core::w!("ProcessorNameString"), RRF_RT_REG_SZ, None,
+        Some(cpu_text.as_mut_ptr().cast()), Some(&mut cpu_size)) }.ok().ok()
+        .map(|_| String::from_utf16_lossy(&cpu_text).trim_matches('\0').trim().to_owned())
+        .filter(|s| !s.is_empty());
     Hardware {
-        gpu: adapter.as_ref().map(|desc| {
+        gpu: adapter.as_ref().map(|(_, desc)| {
             String::from_utf16_lossy(&desc.Description)
                 .trim_end_matches('\0')
                 .to_owned()
         }),
-        vendor_id: adapter.as_ref().map(|desc| desc.VendorId),
-        vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
+        vendor_id: adapter.as_ref().map(|(_, desc)| desc.VendorId),
+        device_id: adapter.as_ref().map(|(_, desc)| desc.DeviceId),
+        vram_bytes: adapter.map(|(_, desc)| desc.DedicatedVideoMemory),
+        budget_bytes, ram_bytes, driver_version, adapter_identity, cpu,
+        display_width: dimension(SM_CXSCREEN), display_height: dimension(SM_CYSCREEN),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os,
     }
@@ -85,7 +121,8 @@ pub fn detect() -> Hardware {
     Hardware {
         gpu: None,
         vendor_id: None,
-        vram_bytes: None,
+        vram_bytes: None, budget_bytes: None, ram_bytes: None,
+        display_width: None, display_height: None, driver_version: None, device_id: None, adapter_identity: None, cpu: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os: std::env::consts::OS.to_owned(),
     }

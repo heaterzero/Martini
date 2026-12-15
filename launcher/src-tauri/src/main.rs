@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auto_profile;
 mod bindings;
 mod config;
 mod cpu;

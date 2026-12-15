@@ -102,6 +102,7 @@ impl Opt {
 
     /// A number as its choice's text if one has it.
     fn number(&self, v: f64) -> String {
+        if self.def.target == Target::Upscaler && v == 4.0 { return "Automatic".into(); }
         if let Some(c) = self.def.choices.iter().find(|c| (c.value - v).abs() < 1e-4) {
             return c.text.to_owned();
         }
@@ -208,6 +209,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         // also leaves the title's upscaler unhooked
         // (`larp_gpu::dlss::wanted`).
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
+            "auto" if s.target == Target::Upscaler => Some(4.0), // ask_upscaler maps this to initialized-backend selection
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),

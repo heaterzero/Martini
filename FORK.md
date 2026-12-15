@@ -4,6 +4,10 @@ Branding modified December 14, 2026. Wine is an independent fork of VODKA by sku
 
 The branch `fork/stability` extends `fork/frametimes`, which starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
 
+## Dev 14: automatic configuration
+
+Read [STABILITY-DEV14.md](STABILITY-DEV14.md) for the five presets, conservative hardware seeds, native-FPS targets, fallback, experimental learning, icon integration, and limitations. Automatic is the default; select Manual for matched-quality benchmarking.
+
 ## Start with the texture controls
 
 Read [the stability guide](VODKA-Stability-Guide.md) for all ten priorities, provenance, test settings, backup scope and caveats. The new profiles are opt-in. Compare **Settings → Graphics → Texture stability → Streaming** with Off. Balanced and Soft add bias limits and history resets. Relaunch after changing a profile. **Advanced → Background shader workers** controls in-game background compilation.

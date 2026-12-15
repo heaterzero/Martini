@@ -271,6 +271,11 @@ function isIntelGpu(): boolean {
 }
 
 function selectedRuntimes() {
+  const smart = ['automatic', 'quality', 'balanced', 'performance'].includes(config.launch.performanceMode)
+  if (smart) return runtimePlan(packages, hardware, {
+    upscaler: 'default', generator: 'default', generation: 'off', rr: 'off',
+    int8: isNvidiaGpu() && config.launch.dlssInt8 !== 'off', unlocker: false,
+  })
   return runtimePlan(packages, hardware, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
@@ -413,6 +418,10 @@ function dlssFgStackState(): {
 
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
+  if (['automatic', 'quality', 'balanced', 'performance'].includes(config.launch.performanceMode) &&
+      ['console', 'upscaler', 'upscaler_mode', 'texture_detail', 'frame_rate', 'frame_generation', 'frame_generator', 'ray_reconstruction', 'anisotropyFloor', 'useMfgUnlocker'].includes(key)) {
+    return { disabled: true, offHint: t('Managed at launch. Select Manual to change this setting.') }
+  }
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
   }
@@ -772,7 +781,7 @@ function ingestLogMetrics(line: LogLine): void {
   if (process?.active && process.kind === 'play' && updateFrameMetrics(telemetry, text)) {
     const now = Date.now()
     if (/\bcard memory summary\b/.test(text)) observeMemory(advisor, telemetry, now)
-    else if (/\btimes between presents over\b/.test(text)) observeFrame(advisor, telemetry, Number(settingValue('frame_rate')), now)
+    else if (/\btimes between presents over\b/.test(text)) observeFrame(advisor, telemetry, config.launch.performanceMode === 'balanced' ? 45 : config.launch.performanceMode === 'performance' ? 60 : ['automatic', 'quality'].includes(config.launch.performanceMode) ? 30 : Number(settingValue('frame_rate')), now)
     updateHeroLiveReadout()
     updateTopbarLiveChip()
   }
@@ -1365,12 +1374,21 @@ function renderQuickGraphicsInner(): string {
         <div class="quick-pair">${control}</div>
       </div>`
 
+  const mode = config.launch.performanceMode
+  const presets = [
+    { value: 'automatic', label: 'Automatic (Recommended)' }, { value: 'quality', label: 'Quality · 30 FPS' },
+    { value: 'balanced', label: 'Balanced · 45 FPS' }, { value: 'performance', label: 'Performance · 60 FPS' },
+    { value: 'manual', label: 'Manual' },
+  ]
+  const presetControl = row(t('Performance mode'), t('Native FPS targets, not guarantees. Manual gives full graphics control.'),
+    `<select class="select-native" aria-label="${esc(t('Performance mode'))}" data-option="performanceMode"${isBusyProcess() ? ' disabled' : ''}>${presets.map(p => `<option value="${p.value}"${(mode === 'adaptive' ? 'performance' : mode ?? 'automatic') === p.value ? ' selected' : ''}>${esc(t(p.label))}</option>`).join('')}</select>`)
+  if (['automatic', 'quality', 'balanced', 'performance'].includes(mode)) {
+    const target = mode === 'balanced' ? 45 : mode === 'performance' ? 60 : 30
+    return `<div class="quick-grid">${presetControl}${row(t('Native FPS target'), t('Wine selects a conservative starting quality and can adapt DLSS during gameplay. RR and frame generation are off in these presets. Saved Manual choices are unchanged.'), `<strong>${target} FPS</strong>`)}${row(t('Resolution'), t('Output size; automatic quality accounts for it.'), renderResolutionSelectHtml('quick-resolution'))}</div>`
+  }
   return `
     <div class="quick-grid">
-      ${row(t('Performance mode'), t('Automatic keeps visual preferences. Adaptive FPS can reduce DLSS quality one step; Manual is for exact comparisons.'),
-        renderSegmentedHtml('option', 'performanceMode', config.launch.performanceMode ?? 'automatic', [
-          { value: 'automatic', label: 'Automatic' }, { value: 'adaptive', label: 'Adaptive FPS' }, { value: 'manual', label: 'Manual' },
-        ], isBusyProcess()))}
+      ${presetControl}
       ${row(
         t('Console profile'),
         t('Series S uses less video memory. Series X shows more detail.'),
@@ -1418,6 +1436,7 @@ function renderFactsBarInner(): string {
   const gpuShort = compactGpuName(hardware?.gpu)
   const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : ''
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
+  const ram = hardware?.ramBytes != null ? ` · ${formatBytes(hardware.ramBytes)} RAM` : ''
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : t('Not set')
   const { verified: verifiedCount, recommended, pending } = selectedRuntimes()
   const totalCount = recommended.length
@@ -1429,9 +1448,9 @@ function renderFactsBarInner(): string {
       : pending.some(p => p.mismatched.length) ? t('Repair required') : t('Missing runtimes: {0}', totalCount - verifiedCount)
 
   return `
-    <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
+    <span class="fact-item" title="${esc([hardware?.gpu, hardware?.cpu].filter(Boolean).join(' · '))}">
       <span class="dot ok"></span>
-      <span>${esc(gpuLine)}</span>
+      <span>${esc(gpuLine + ram)}</span>
     </span>
     <button type="button" class="fact-item clickable" id="fact-game" data-jump-settings="game" data-focus-path="gameDir" title="${esc(config.paths.gameDir)}">
       ${icons.folder}

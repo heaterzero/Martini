@@ -28,7 +28,7 @@ test('ordinary choices preserve automatic mode; managed overrides explicitly swi
 })
 test('everyday Graphics has a single mode selection; manual texture controls are Advanced',()=>{
   assert.equal(graphicsTabFields.filter(k=>k==='performanceMode').length,1)
-  assert.deepEqual(launchFields.find(f=>f.key==='performanceMode').choices.map(c=>c[0]),['automatic','adaptive','manual'])
+  assert.deepEqual(launchFields.find(f=>f.key==='performanceMode').choices.map(c=>c[0]),['automatic','quality','balanced','performance','manual'])
   for (const key of ['textureStability','adaptiveQuality']) {
     assert.equal(graphicsTabFields.includes(key),false)
     assert.equal(advancedEngineFields.includes(key),true)
