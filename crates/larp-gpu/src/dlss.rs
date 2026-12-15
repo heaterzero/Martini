@@ -1654,6 +1654,16 @@ fn prewarm_room(budget: u64, used: u64) -> bool {
     budget >= 10 << 30 && budget.saturating_sub(used) >= 2 << 30
 }
 
+// Only discard speculative standby SR when local headroom is critically low.
+// Active features and submitted list references are never evicted here.
+fn release_standby_for_pressure(budget: u64, used: u64) -> bool {
+    budget != 0 && budget.saturating_sub(used) < 256 * (1 << 20)
+}
+
+fn finite_motion_scale(value: f32) -> f32 {
+    if value.is_finite() && value != 0.0 { value } else { 1.0 }
+}
+
 // Only the feature changes on success. A prior refusal belongs to the
 // real SR request and must survive either outcome of this speculative one.
 impl<T> FeatureSlot<T> {
@@ -1695,7 +1705,8 @@ fn view_to_clip(planes: [f32; 2], fov: f32, aspect: f32, depth_inverted: bool) -
     } else {
         (far / (near - far), near * far / (near - far))
     };
-    Some([[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, a, -1.0], [0.0, 0.0, b, 0.0]])
+    let matrix = [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, a, -1.0], [0.0, 0.0, b, 0.0]];
+    matrix.iter().flatten().all(|v| v.is_finite()).then_some(matrix)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1718,17 +1729,18 @@ fn set_eval_common(
     map.set_resource(c"Depth", depth);
     map.set_resource(c"MotionVectors", vectors);
     map.set_resource(c"ExposureTexture", exposure.unwrap_or(std::ptr::null_mut()));
-    map.set_f32(c"Jitter.Offset.X", jitter[0]);
-    map.set_f32(c"Jitter.Offset.Y", jitter[1]);
-    map.set_f32(c"MV.Scale.X", if scale[0] == 0.0 { 1.0 } else { scale[0] });
-    map.set_f32(c"MV.Scale.Y", if scale[1] == 0.0 { 1.0 } else { scale[1] });
+    map.set_f32(c"Jitter.Offset.X", if jitter[0].is_finite() { jitter[0] } else { 0.0 });
+    map.set_f32(c"Jitter.Offset.Y", if jitter[1].is_finite() { jitter[1] } else { 0.0 });
+    map.set_f32(c"MV.Scale.X", finite_motion_scale(scale[0]));
+    map.set_f32(c"MV.Scale.Y", finite_motion_scale(scale[1]));
     map.set_i32(c"Reset", i32::from(reset));
     map.set_f32(c"Sharpness", 0.0);
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Width", render[0]);
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
     map.set_f32(c"DLSS.Pre.Exposure", sanitize_pre_exposure(pre_exposure));
     map.set_f32(c"DLSS.Exposure.Scale", 1.0);
-    map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
+    // Nominal 60 Hz interval only for a malformed timing input, not telemetry.
+    map.set_f32(c"FrameTimeDeltaInMsec", if frame_ms.is_finite() && frame_ms > 0.0 { frame_ms } else { 1000.0 / 60.0 });
 }
 
 /// The title's pre-exposure where DLSS can use it (finite and above 0),
@@ -1875,7 +1887,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let pre_exposure: f32 = read(desc, 0x194);
     let resized = crate::stability::history_guard()
         && crate::stability::output_changed(&ctx.last_output, upscale);
-    let reset = read::<u8>(desc, 0x198) != 0 || resized;
+    let invalid_temporal = ctx.fsr.is_none() && ctx.xess.is_none()
+        && (!jitter.iter().chain(scale.iter()).all(|v| v.is_finite())
+            || !frame_ms.is_finite() || frame_ms <= 0.0
+            || !pre_exposure.is_finite() || pre_exposure <= 0.0);
+    let reset = read::<u8>(desc, 0x198) != 0 || resized || invalid_temporal;
     let dispatch_flags: u32 = read(desc, 0x1AC);
     if dispatch_flags != 0 && ctx.fsr.is_none() && ctx.xess.is_none() {
         static SAID: AtomicBool = AtomicBool::new(false);
@@ -2069,8 +2085,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 list.hold(Box::new(feature));
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
-                    if !keep_sr_with_rr() {
-                        release_idle(&ctx.feature);
+                    let pressure = crate::cardmem::figures().is_some_and(|m| release_standby_for_pressure(m.budget, m.used));
+                    if !keep_sr_with_rr() || pressure {
+                        if release_idle(&ctx.feature) && pressure {
+                            tracing::debug!("DLSS: released standby SR under critical local memory pressure");
+                        }
                     } else if made && crate::enabled_by_default("LARP_RR_PREWARM_SR") {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(sr) = standby_request(request, slot.feature.is_some(), slot.refused)
@@ -2495,6 +2514,17 @@ mod tests {
         assert!(!super::prewarm_room(11 << 30, 10 << 30));
         assert!(!super::prewarm_room(11 << 30, 12 << 30));
         assert!(super::prewarm_room(11 << 30, 9 << 30));
+    }
+
+    #[test]
+    fn critical_headroom_only_discards_standby_and_invalid_motion_is_neutral() {
+        assert!(!super::release_standby_for_pressure(0, u64::MAX));
+        assert!(super::release_standby_for_pressure(8 << 30, 8 << 30));
+        assert!(super::release_standby_for_pressure(8 << 30, 9 << 30));
+        assert!(!super::release_standby_for_pressure(8 << 30, (8 << 30) - (256 << 20)));
+        for v in [0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] { assert_eq!(super::finite_motion_scale(v), 1.0); }
+        assert_eq!(super::finite_motion_scale(-2.0), -2.0);
+        assert!(super::view_to_clip([1e20, 2e20], 1.0, 1.0, false).is_none());
     }
 
     #[test]

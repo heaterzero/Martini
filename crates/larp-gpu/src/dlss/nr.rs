@@ -97,6 +97,9 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 static NEEDS_CLEANUP: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 static ACTIVE_SCALE: AtomicU32 = AtomicU32::new(0);
+// Transient memory pressure is not a driver or model incompatibility.
+static WAITING_MEMORY: AtomicBool = AtomicBool::new(false);
+const BUDGET_RETRY: Duration = Duration::from_secs(2);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
@@ -260,6 +263,9 @@ pub fn status() -> String {
     }
     let applied = f32::from_bits(ACTIVE_SCALE.load(Relaxed));
     if applied == 0.0 {
+        if WAITING_MEMORY.load(Relaxed) {
+            return "Waiting for GPU memory; will retry at the requested resolution.".into();
+        }
         return "Waiting for depth and motion vectors from DLSS, FSR or XeSS.".into();
     }
     let mut text = format!("Active at {}.", scale_name(applied));
@@ -280,6 +286,7 @@ fn suspend() {
         (current > PENDING).then_some(PENDING)
     });
     ACTIVE_SCALE.store(0, Relaxed);
+    WAITING_MEMORY.store(false, Relaxed);
 }
 
 /// Ends neural rendering for the run, saying why once.
@@ -373,16 +380,18 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT, store: bool, sample: bool)
 }
 
 fn fits_budget(memory: Option<[u64; 4]>, size: [u32; 2], work: [u32; 2]) -> bool {
-    // Lower bound for the two proxy-sized textures and full-size resolve.
-    // NGX can still refuse creation if its own allocations do not fit.
+    // Lower bound for the two proxy-sized textures and full-size resolve,
+    // plus reserve for the runtime and other GPU users. NGX can still refuse
+    // creation; this is a conservative admission check, not a model-size claim.
     let Some([budget, used, ..]) = memory else {
         return false;
     };
     let pixels = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
-    budget.saturating_sub(used)
-        >= pixels(size)
-            .saturating_mul(4)
-            .saturating_add(pixels(work).saturating_mul(8))
+    if size.contains(&0) || work.contains(&0) { return false; }
+    let needed = pixels(size).checked_mul(4)
+        .and_then(|a| pixels(work).checked_mul(8).and_then(|b| a.checked_add(b)))
+        .and_then(|a| a.checked_add(256 * (1 << 20)));
+    needed.is_some_and(|needed| budget.saturating_sub(used) >= needed)
 }
 
 fn fresh_dispatch(serial: u64, last: u64) -> bool {
@@ -395,7 +404,7 @@ fn slot_available(next: u64, finished: u64) -> bool {
 
 /// A motion vector scale as the upscalers take it: 0 says none, which is 1.
 fn scale_or_one(v: f32) -> f32 {
-    if v == 0.0 { 1.0 } else { v }
+    if v.is_finite() && v != 0.0 { v } else { 1.0 }
 }
 
 /// The part of a guide texture the frame uses, within the texture: the
@@ -725,6 +734,7 @@ struct State {
     /// the frame before this one.
     gap: bool,
     failures: u32,
+    retry_memory_at: Option<Instant>,
 }
 
 // SAFETY: host objects that are free-threaded, used by whoever holds the lock.
@@ -766,6 +776,7 @@ impl State {
             timer: timing::Timer::new(host),
             gap: true,
             failures: 0,
+            retry_memory_at: None,
         })
     }
 
@@ -1133,10 +1144,23 @@ fn evaluate(
         give_up("no fence could be made".to_owned());
         return;
     };
-    s.reap();
+    let finished = s.reap();
     if s.epoch != current {
         s.epoch = current;
         s.gap = true;
+        s.retry_memory_at = None;
+        WAITING_MEMORY.store(false, Relaxed);
+    }
+    // Bound outstanding own lists even during repeated resolution/format edits.
+    // No feature, texture or descriptor reuse before the actual fence.
+    if !slot_available(s.sent + 1, finished) {
+        BUSY.fetch_add(1, Relaxed);
+        s.gap = true;
+        return;
+    }
+    if s.retry_memory_at.is_some_and(|at| Instant::now() < at) {
+        s.gap = true;
+        return;
     }
     let applied = s.resolution.update(scale(), Instant::now());
     let aside = |s: &mut State, counter: &AtomicU64| {
@@ -1188,8 +1212,17 @@ fn evaluate(
         // are made again.
         s.retire_made();
         s.reap();
-        if !fits_budget(host.video_memory(), size, work) {
-            return give_up("Insufficient local GPU memory for Neural Rendering".to_owned());
+        let memory = crate::cardmem::fresh_figures().map(|m| [m.budget, m.used, 0, 0]);
+        if !fits_budget(memory, size, work) {
+            s.retry_memory_at = Some(Instant::now() + BUDGET_RETRY);
+            if !WAITING_MEMORY.swap(true, Relaxed) {
+                tracing::warn!(?memory, ?size, ?work, "DLSS neural rendering: insufficient local headroom; retrying without changing the requested scale");
+            }
+            return;
+        }
+        s.retry_memory_at = None;
+        if WAITING_MEMORY.swap(false, Relaxed) {
+            tracing::info!("DLSS neural rendering: local headroom recovered; retrying creation");
         }
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let textures = (|| {
@@ -1513,6 +1546,8 @@ mod tests {
         assert!(!fits_budget(None, size, size));
         assert!(!fits_budget(Some([4, 8, 0, 0]), size, size));
         assert!(fits_budget(Some([1 << 30, 0, 0, 0]), size, size));
+        assert!(!fits_budget(Some([1 << 30, 800 << 20, 0, 0]), size, size));
+        assert!(!fits_budget(Some([u64::MAX, 0, 0, 0]), [u32::MAX; 2], [u32::MAX; 2]));
     }
 
     #[test]

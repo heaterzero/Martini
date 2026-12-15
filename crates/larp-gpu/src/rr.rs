@@ -99,8 +99,10 @@ pub fn status() -> String {
     }
     let used = USED.load(Relaxed);
     let fell = FELL_BACK.load(Relaxed);
-    if used > 0 {
+    if LAST_TAKEN.load(Relaxed) == 2 {
         format!("Active ({used} upscalings, {fell} SR fallbacks).")
+    } else if used > 0 {
+        format!("SR fallback; waiting for RR ({used} RR, {fell} fallbacks).")
     } else {
         "On (waiting for G-buffer pass).".to_owned()
     }

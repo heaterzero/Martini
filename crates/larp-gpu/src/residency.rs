@@ -43,6 +43,15 @@ static PAGING: Mutex<Paging> = Mutex::new(Paging {
 /// Entries in [`Paging::pending`]: 0 lets [`gate`] and [`settle`] go by
 /// without the lock.
 static PENDING: AtomicU64 = AtomicU64::new(0);
+// Cache completed paging fences only. A large streaming burst must not
+// permanently retain every fence ever allocated.
+const MAX_FREE_FENCES: usize = 64;
+
+fn recycle(p: &mut Paging, fence: PagingFence) {
+    if p.free.len() < MAX_FREE_FENCES && fence.value < u64::MAX - 1 {
+        p.free.push(fence);
+    }
+}
 
 /// Textures made resident asynchronously, enqueues refused, CPU waits in
 /// [`settle`], queue waits put by [`gate`].
@@ -103,7 +112,7 @@ pub(crate) fn enqueue(device: &ID3D12Device, resource: &ID3D12Resource) -> bool 
     let asked = unsafe { paging_device.EnqueueMakeResident(D3D12_RESIDENCY_FLAG_NONE, &[Some(pageable)], &f.fence, value) };
     let mut p = paging();
     if let Err(e) = asked {
-        p.free.push(f);
+        recycle(&mut p, f);
         ASYNC_COUNTS[1].fetch_add(1, Ordering::Relaxed);
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Ordering::Relaxed) {
@@ -131,7 +140,7 @@ fn prune(p: &mut Paging, retired: &mut Vec<ID3D12Resource>) {
         if crate::host::checked_completion(&p.pending[i].fence, "texture residency") >= p.pending[i].value {
             let done = p.pending.swap_remove(i);
             retired.push(done.resource);
-            p.free.push(PagingFence {
+            recycle(p, PagingFence {
                 fence: done.fence,
                 value: done.value,
             });
