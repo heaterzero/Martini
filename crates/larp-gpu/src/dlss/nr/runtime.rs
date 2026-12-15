@@ -864,8 +864,13 @@ mod tests {
     #[test]
     fn missing_or_tampered_compatibility_gives_f10_guidance() {
         let root = std::env::temp_dir().join(format!("larp-nr-compat-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Windows TEMP may use an 8.3 alias or another spelling of the
+        // actual directory. Use a canonical fixture path: the production
+        // verifier deliberately refuses paths whose handle resolves elsewhere.
+        let root = std::fs::canonicalize(root).unwrap();
         let compat = root.join("dlss-nr-compat");
-        std::fs::create_dir_all(&compat).unwrap();
+        std::fs::create_dir(&compat).unwrap();
         assert!(matches!(compatibility(&root), Err(MISSING)));
         let dll = compat.join(RUNTIME);
         std::fs::write(&dll, b"not an allowlisted runtime").unwrap();
@@ -918,6 +923,9 @@ mod tests {
     fn ordinary_local_model_is_pinned_and_still_requires_a_signature() {
         let root = std::env::temp_dir().join(format!("larp-nr-path-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        // Test an ordinary local directory rather than the spelling chosen
+        // by the CI account's TEMP environment variable.
+        let root = std::fs::canonicalize(root).unwrap();
         let path = root.join(RUNTIME);
         std::fs::write(&path, b"unsigned model").unwrap();
         let direct = local_copy(&root).unwrap().unwrap();
