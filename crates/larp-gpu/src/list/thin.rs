@@ -2619,6 +2619,14 @@ mod scheduler_tests {
             [direct_ptr, back_ptr, std::ptr::null(), back_ptr]
         );
         assert!(submitted(&[gap]).is_empty());
+        // Exercise both inline bookkeeping and the large-batch heap spill.
+        let mut large = Vec::new();
+        let mut expected = Vec::new();
+        for _ in 0..20 {
+            large.extend([gap, direct_ptr, front]);
+            expected.extend([direct_ptr, back_ptr]);
+        }
+        assert_eq!(submitted(&large), expected);
     }
 
     #[test]
