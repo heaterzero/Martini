@@ -111,10 +111,9 @@ static CALIBRATING: AtomicBool = AtomicBool::new(false);
 // an in-flight recording retains its owner and existing handoff rules.
 static WORKER_SWEEP: OnceLock<usize> = OnceLock::new();
 static WORKER_CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
-
-fn worker_trial_cap(full: usize, reduced: bool) -> usize {
-    if reduced { (full / 2).max(1) } else { full }
-}
+struct WorkerTrial { search: adapt::WorkerSearch, context: (u64,u32,u32), last: std::time::Instant }
+static WORKER_TRIAL: Mutex<Option<WorkerTrial>> = Mutex::new(None);
+static WORKER_SEED_USED: AtomicBool = AtomicBool::new(false);
 
 fn set_worker_cap(cap: usize) {
     // The READY mutex makes the wakeup atomic with checking the condition.
@@ -130,15 +129,6 @@ fn worker_sweep_requested() -> bool {
         && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0")
 }
 
-#[cfg(test)]
-#[test]
-fn worker_trial_never_parks_every_worker() {
-    for n in 1..=MOST_THREADS {
-        assert!((1..=n).contains(&worker_trial_cap(n, true)));
-        assert_eq!(worker_trial_cap(n, false), n);
-    }
-}
-
 pub(crate) fn calibrating() -> bool { CALIBRATING.load(Relaxed) }
 
 fn deferring() -> bool {
@@ -151,29 +141,41 @@ pub(crate) fn frame(now: std::time::Instant) {
     if !AUTO.get().copied().unwrap_or(false) {
         return;
     }
-    let mut adapt = held(&ADAPT);
     if let Some(&full) = WORKER_SWEEP.get() {
-        // Use the existing paired, comparable-draw frame-time scorer. In this
-        // exclusive experiment both arms defer; the boolean chooses half/full.
-        if crate::pipeline::making() != 0 || crate::cardmem::temporary_texture_relief()
-            || crate::draw::dropped_now() != 0 {
-            // Invalidate a contaminated trial, fall back to full capacity.
-            *adapt = None;
+        let mut trial = held(&WORKER_TRIAL);
+        let context = crate::dlss::worker_context();
+        let valid = context.is_some() && crate::pipeline::making() == 0
+            && !crate::cardmem::temporary_texture_relief() && crate::draw::dropped_now() == 0;
+        if !valid || trial.as_ref().is_some_and(|t| Some(t.context) != context
+            || now.saturating_duration_since(t.last) > std::time::Duration::from_secs(2)) {
+            if trial.take().is_some() { println!("wine-worker invalid"); }
             CALIBRATING.store(false, Relaxed);
             set_worker_cap(full);
             return;
         }
-        let trial = adapt.get_or_insert_with(|| adapt::Adapt::new(now));
-        let verdict = trial.frame(now, crate::draw::drawn());
+        let context = context.expect("validated above");
+        let t = trial.get_or_insert_with(|| {
+            let learned = if !WORKER_SEED_USED.swap(true, Relaxed) && crate::dlss::worker_context_learnable(context) {
+                crate::adaptive_fps::learned_workers(full)
+            } else { None };
+            println!("wine-worker started");
+            if learned.is_some() { println!("wine-worker provisional"); }
+            WorkerTrial { search: adapt::WorkerSearch::new(now, full, learned), context, last: now }
+        });
+        t.last = now;
+        let result = t.search.frame(now, crate::draw::drawn());
         DEFERRING.store(true, Relaxed);
-        CALIBRATING.store(trial.calibrating(), Relaxed);
-        set_worker_cap(worker_trial_cap(full, trial.defer()));
-        if let Some(v) = verdict {
-            tracing::info!(full, selected=worker_trial_cap(full, v.defer), pairs=v.pairs,
-                ratio=v.ratio, "Wine worker calibration: half vs full translator count");
+        CALIBRATING.store(t.search.calibrating(), Relaxed);
+        set_worker_cap(t.search.cap());
+        if let Some(result) = result {
+            if let Some(selected) = result.filter(|_| crate::dlss::worker_context_learnable(context)) {
+                println!("wine-worker result full={full} selected={selected}");
+            } else { println!("wine-worker invalid"); }
+            tracing::info!(full, selected=t.search.cap(), conclusive=result.is_some(), "Wine worker calibration: bounded paired search");
         }
         return;
     }
+    let mut adapt = held(&ADAPT);
     let adapt = adapt.get_or_insert_with(|| {
         tracing::info!("deferred lists (auto): trying threads of ours and the title's own in turn");
         adapt::Adapt::new(now)

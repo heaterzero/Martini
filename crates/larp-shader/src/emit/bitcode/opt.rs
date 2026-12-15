@@ -2633,6 +2633,37 @@ impl Module {
                     *changed = true;
                     return None;
                 }
+                // Mixed integer bit masks: discard an inner operation only when
+                // every bit it affects is overwritten by the outer mask, or
+                // when every surviving bit is a constant. No FP reassociation.
+                if bits == 32 && matches!(op, Bin::And | Bin::Or)
+                    && let Some((inner,k2)) = match (ka,kb) {
+                        (None,Some(k)) => Some((a,k)), (Some(k),None) => Some((b,k)), _ => None,
+                    }
+                    && let Some(&Op::Bin(inner_op,x,y)) = self.op_of(inner)
+                    && let Some((base,k1)) = match (self.int_k(x),self.int_k(y)) {
+                        (Some((32,k)),None) => Some((y,k)), (None,Some((32,k))) => Some((x,k)), _ => None,
+                    }
+                {
+                    let constant = match (inner_op,op) {
+                        (Bin::Or,Bin::And) if k1 & k2 == k2 => true,
+                        (Bin::And,Bin::Or) if k1 & !k2 == 0 => true,
+                        _ => false,
+                    };
+                    if constant { return Some(self.k(ty,bits,k2)); }
+                    let redundant = match (inner_op,op) {
+                        (Bin::Or | Bin::Xor,Bin::And) => k1 & k2 == 0,
+                        (Bin::And,Bin::Or) => (k1 | k2) == all,
+                        (Bin::Xor,Bin::Or) => k1 & !k2 == 0,
+                        _ => false,
+                    };
+                    if redundant {
+                        let k = self.k(ty,bits,k2);
+                        self.insts[i as usize].op = Op::Bin(op,base,k);
+                        *changed = true;
+                        return None;
+                    }
+                }
                 // Reassociate constant pairs: `(x op k1) op k2 -> x op (k1 op k2)`.
                 if matches!(op, Bin::And | Bin::Or | Bin::Xor) {
                     let (inner_v, k2) = match (ka, kb) {
@@ -10658,6 +10689,27 @@ mod pr3145_tests {
         let s = stores(&m,b);
         assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,21))));
         assert!(matches!(m.op_of(s[0][1]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,0xffff_fffd))));
+        m.write();
+    }
+
+    #[test]
+    fn mixed_integer_masks_drop_only_overwritten_bits() {
+        let Kit { mut m, b, reads, writes, .. } = kit();
+        let one=m.i32(1); let x=m.call(b,reads,vec![one,one]);
+        let lo=m.i32(0xff); let hi=m.i32(0xffff_ff00); let bit=m.i32(0x100);
+        let v=m.bin(b,Bin::Or,x,hi); let a=m.bin(b,Bin::And,v,lo);
+        let v=m.bin(b,Bin::And,x,lo); let c=m.bin(b,Bin::Or,v,hi);
+        let v=m.bin(b,Bin::Xor,x,lo); let d=m.bin(b,Bin::Or,v,lo);
+        let v=m.bin(b,Bin::Or,x,hi); let e=m.bin(b,Bin::And,v,bit);
+        let v=m.bin(b,Bin::Xor,x,bit); let f=m.bin(b,Bin::And,v,bit);
+        m.call(b,writes,vec![a,c]); m.call(b,writes,vec![d,e]); m.call(b,writes,vec![f,x]);
+        m.terminate(b,Term::Ret); m.optimise(FOLD | DEAD);
+        let s=stores(&m,b);
+        assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::And,v,k)) if *v==x && m.int_k(*k)==Some((32,0xff))));
+        assert!(matches!(m.op_of(s[0][1]),Some(Op::Bin(Bin::Or,v,k)) if *v==x && m.int_k(*k)==Some((32,0xffff_ff00))));
+        assert!(matches!(m.op_of(s[1][0]),Some(Op::Bin(Bin::Or,v,k)) if *v==x && m.int_k(*k)==Some((32,0xff))));
+        assert_eq!(m.int_k(s[1][1]),Some((32,0x100)));
+        assert!(m.int_k(s[2][0]).is_none());
         m.write();
     }
 

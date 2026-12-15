@@ -59,7 +59,21 @@ impl Plan {
             .env("LARP_FRAME_RATE", "60")
             .env("LARP_FRAME_GENERATION", "off")
             .env("LARP_RR", "off").env("LARP_XESS_FG", "0");
+        // A worker experiment compares fixed visual settings, not a concurrent
+        // quality search. The ordinary Automatic mode is unchanged.
+        if worker_requested() && !self.learning.as_ref().is_some_and(|l| l.worker_mode && l.veto) {
+            child.env("VODKA_ADAPTIVE_FPS", "0");
+        }
         if let Some(learning) = &self.learning {
+            if learning.worker_mode {
+                if learning.veto { child.env("VODKA_DEV16_WORKER_SWEEP", "0"); }
+                else if let Some((full, selected)) = learning.worker_preferred {
+                    child.env("VODKA_WORKER_ADAPTER", &learning.adapter)
+                        .env("VODKA_WORKER_FULL", full.to_string())
+                        .env("VODKA_WORKER_SELECTED", selected.to_string());
+                }
+                return;
+            }
             if learning.veto { child.env("VODKA_AUTO_REJECT_ADAPTER", &learning.adapter); }
             child.env("VODKA_AUTO_EDGE_ADAPTER", &learning.adapter)
                 .env("VODKA_AUTO_REJECT_EDGES", learning.edges.to_string());
@@ -81,11 +95,26 @@ pub(crate) struct Learning {
     pub veto: bool,
     pub preferred: Option<usize>,
     pub edges: u32,
+    pub worker_mode: bool,
+    pub worker_preferred: Option<(usize, usize)>,
+    worker_title: Option<crate::settings::Values>,
+}
+fn worker_requested() -> bool {
+    std::env::var("VODKA_DEV16_WORKER_SWEEP").as_deref() == Ok("1")
+        && std::env::var_os("LARP_DEFER_LISTS").is_none()
+        && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0")
+}
+/// Mirror the runtime's bounded candidate set. Never import arbitrary caps.
+pub(crate) fn valid_worker_pair(full: usize, selected: usize) -> bool {
+    (2..=32).contains(&full) && selected != 0
+        && (selected == full || selected == full/2 || selected == full*3/4)
 }
 const TTL: u64 = 7 * 24 * 3600;
 const MAX_RECORDS: usize = 32;
 #[derive(Serialize, Deserialize)]
-struct Record { key: String, at: u64, rejections: u8, #[serde(default)] successes: Vec<Success>, #[serde(default)] edges: Vec<FailedEdge> }
+struct Record { key: String, at: u64, rejections: u8, #[serde(default)] successes: Vec<Success>, #[serde(default)] edges: Vec<FailedEdge>, #[serde(default)] worker: Option<WorkerSuccess> }
+#[derive(Serialize, Deserialize)]
+struct WorkerSuccess { full: usize, selected: usize, at: u64, sessions: u16 }
 #[derive(Serialize, Deserialize)]
 struct Success { level: usize, at: u64, sessions: u16, mean_fps: f64 }
 #[derive(Serialize, Deserialize)]
@@ -100,6 +129,8 @@ fn load(path: &Path, at: u64) -> History {
         .and_then(|_| std::fs::read(path).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if history.version != 1 || history.records.len() > MAX_RECORDS { return History::default(); }
     for r in &mut history.records {
+        if r.worker.as_ref().is_some_and(|w| !valid_worker_pair(w.full,w.selected) || w.sessions == 0
+            || at.checked_sub(w.at).is_none_or(|age| age > TTL)) { r.worker = None; }
         if r.successes.len() > 5 { r.successes.clear(); }
         if r.edges.len() > 8 { r.edges.clear(); }
         r.edges.retain(|e| valid_edge(e.bit) && e.sessions > 0 && at.checked_sub(e.at).is_some_and(|age| age <= TTL));
@@ -107,7 +138,7 @@ fn load(path: &Path, at: u64) -> History {
             && (24. ..=120.).contains(&s.mean_fps) && at.checked_sub(s.at).is_some_and(|age| age <= TTL));
     }
     history.records.retain(|r| r.key.len() == 64 && r.key.bytes().all(|b| b.is_ascii_hexdigit())
-        && (r.rejections > 0 || !r.successes.is_empty() || !r.edges.is_empty()) && at.checked_sub(r.at).is_some_and(|age| age <= TTL));
+        && (r.rejections > 0 || !r.successes.is_empty() || !r.edges.is_empty() || r.worker.is_some()) && at.checked_sub(r.at).is_some_and(|age| age <= TTL));
     history
 }
 fn stamp(path: &Path) -> Option<(u64, u64)> {
@@ -134,9 +165,14 @@ fn mod_stamps(path: &Path) -> Option<Vec<(PathBuf, (u64,u64))>> {
 }
 fn history_path(base: &Path) -> PathBuf { base.join("wine-auto-learning.json") }
 pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &crate::hardware::Hardware, plan: &Plan, root: &Path, pixels: Option<u64>, changes: &crate::settings::Values) -> Option<Learning> {
-    // Experimental environment-only changes are not part of the saved launch
-    // options. Do not reuse or contaminate ordinary automatic learning.
-    if ["VODKA_DEV16_WORKER_SWEEP", "VODKA_DEV16_HYBRID", "VODKA_DEV16_BLAS_CACHE", "LARP_DEFER_LISTS", "LARP_THIN_CORES"].iter().any(|key| std::env::var_os(key).is_some()) { return None; }
+    // Environment-only experiments are not part of the saved launch options.
+    // The worker sweep has its own history namespace; no quality learning in it.
+    let worker_mode = worker_requested();
+    if std::env::vars_os().any(|(key,_)| {
+        let key = key.to_string_lossy().to_ascii_uppercase();
+        (key.starts_with("LARP_") || key.starts_with("VODKA_"))
+            && !(worker_mode && key == "VODKA_DEV16_WORKER_SWEEP")
+    }) { return None; }
     let adapter = hardware.adapter_identity.clone()?;
     let core = stamp(&config.paths.larp_exe)?;
     let game = stamp(&config.paths.game_dir.join(crate::config::GAME_EXE))?;
@@ -154,8 +190,10 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
         if value == crate::settings::DEFAULT { title.remove(key); }
         else { title.insert(key.clone(), value.clone()); }
     }
-    let bytes = serde_json::to_vec(&(env!("VODKA_BUILD_ID"), &adapter, cpu, hardware.logical_cores,
-        hardware.ram_bytes, hardware.physical_cores, &hardware.efficiency_classes, hardware.refresh_hz, pixels, plan.scale, plan.target, core, game, mods, config, title)).ok()?;
+    let bytes = serde_json::to_vec(&(env!("VODKA_BUILD_ID"), &adapter, cpu,
+        (hardware.logical_cores, hardware.ram_bytes, hardware.physical_cores, &hardware.efficiency_classes),
+        (hardware.refresh_hz, hardware.display_width, hardware.display_height, pixels),
+        (plan.scale, plan.target, worker_mode), core, game, mods, config, &title)).ok()?;
     let key = format!("{:x}", Sha256::digest(bytes));
     let at = now();
     let history = load(&history_path(base), at);
@@ -165,7 +203,10 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
         .filter(|s| s.sessions >= 2 && s.mean_fps >= f64::from(plan.target))
         .map(|s| s.level).max());
     let edges = record.map_or(0, |r| r.edges.iter().filter(|e| e.sessions>=2).fold(0u32, |mask,e| mask | (1u32<<e.bit)));
-    Some(Learning { adapter, key, veto, preferred, edges })
+    let worker_preferred = record.filter(|_| worker_mode && !veto).and_then(|r| r.worker.as_ref())
+        .filter(|w| w.sessions >= 2).map(|w| (w.full,w.selected));
+    Some(Learning { adapter, key, veto, preferred, edges, worker_mode, worker_preferred,
+        worker_title: worker_mode.then_some(title) })
 }
 pub(crate) fn record_rejection(base: &Path, learning: &Learning) -> anyhow::Result<()> {
     record_rejection_count(base, learning, 1)
@@ -180,23 +221,42 @@ fn record_rejection_count(base: &Path, learning: &Learning, count: u8) -> anyhow
     let at = now();
     let mut history = load(&path, at);
     if let Some(r) = history.records.iter_mut().find(|r| r.key == learning.key) {
-        r.rejections = r.rejections.saturating_add(count); r.at = at; r.successes.clear();
+        r.rejections = r.rejections.saturating_add(count); r.at = at; r.successes.clear(); r.worker = None;
     } else {
-        history.records.push(Record { key: learning.key.clone(), at, rejections: count, successes: Vec::new(), edges: Vec::new() });
+        history.records.push(Record { key: learning.key.clone(), at, rejections: count, successes: Vec::new(), edges: Vec::new(), worker: None });
     }
     history.records.sort_by_key(|r| std::cmp::Reverse(r.at));
     history.records.truncate(MAX_RECORDS);
     crate::settings::atomic_write(&path, &serde_json::to_vec_pretty(&history)?)
 }
 
+/// Store at most one conclusive result per clean session. A different winner
+/// restarts the evidence count; this is not a permanent hardware verdict.
+pub(crate) fn record_worker(base: &Path, learning: &Learning, full: usize, selected: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(learning.worker_mode && valid_worker_pair(full,selected), "invalid worker calibration outcome");
+    let path = history_path(base); let at = now(); let mut history = load(&path, at);
+    let i = if let Some(i) = history.records.iter().position(|r| r.key == learning.key) { i }
+        else { history.records.push(Record { key: learning.key.clone(), at, rejections: 0, successes: Vec::new(), edges: Vec::new(), worker: None }); history.records.len()-1 };
+    let r = &mut history.records[i];
+    if r.rejections >= 2 { return Ok(()); }
+    let sessions = r.worker.as_ref().filter(|w| w.full==full && w.selected==selected).map_or(1, |w| w.sessions.saturating_add(1));
+    r.at = at; r.worker = Some(WorkerSuccess { full, selected, at, sessions });
+    history.records.sort_by_key(|r| std::cmp::Reverse(r.at)); history.records.truncate(MAX_RECORDS);
+    crate::settings::atomic_write(&path, &serde_json::to_vec_pretty(&history)?)
+}
+pub(crate) fn worker_title_matches(learning: &Learning, data: &Path) -> bool {
+    learning.worker_title.as_ref().is_some_and(|expected| crate::settings::load(data).is_ok_and(|actual| &actual == expected))
+}
+
 /// One stable interval per clean session, never count repeated log lines as sessions.
 pub(crate) fn record_outcome(base: &Path, learning: &Learning, stable: Option<(usize,f64)>, edges: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(!learning.worker_mode, "worker trials must not update graphics history");
     anyhow::ensure!(stable.is_none_or(|(level,fps)| level < 5 && fps.is_finite() && (24. ..=120.).contains(&fps)), "invalid stable window");
     let path = history_path(base);
     let at = now();
     let mut history = load(&path, at);
     let i = if let Some(i) = history.records.iter().position(|r| r.key == learning.key) { i }
-        else { history.records.push(Record { key: learning.key.clone(), at, rejections: 0, successes: Vec::new(), edges: Vec::new() }); history.records.len()-1 };
+        else { history.records.push(Record { key: learning.key.clone(), at, rejections: 0, successes: Vec::new(), edges: Vec::new(), worker: None }); history.records.len()-1 };
     let r = &mut history.records[i];
     r.at = at;
     if let Some((level,fps)) = stable {
@@ -224,7 +284,7 @@ mod tests {
     #[test]
     fn interrupted_trial_immediately_quarantines_context() {
         let tmp = tempfile::tempdir().unwrap();
-        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0 };
+        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0, worker_mode: false, worker_preferred: None, worker_title: None };
         record_outcome(tmp.path(), &l, Some((2, 35.0)), 0).unwrap();
         record_interrupted(tmp.path(), &l).unwrap();
         let h = load(&history_path(tmp.path()), now());
@@ -234,7 +294,7 @@ mod tests {
     #[test]
     fn negative_learning_is_bounded_and_expires() {
         let tmp = tempfile::tempdir().unwrap();
-        let l = Learning { adapter: "adapter".into(), key: "a".repeat(64), veto: false, preferred: None, edges: 0 };
+        let l = Learning { adapter: "adapter".into(), key: "a".repeat(64), veto: false, preferred: None, edges: 0, worker_mode: false, worker_preferred: None, worker_title: None };
         record_rejection(tmp.path(), &l).unwrap();
         record_rejection(tmp.path(), &l).unwrap();
         let path = history_path(tmp.path());
@@ -246,7 +306,7 @@ mod tests {
     #[test]
     fn stable_windows_are_retained_by_level_and_rejection_invalidates_them() {
         let tmp = tempfile::tempdir().unwrap();
-        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0 };
+        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0, worker_mode: false, worker_preferred: None, worker_title: None };
         record_outcome(tmp.path(), &l, Some((2,32.)), 1<<13).unwrap();
         record_outcome(tmp.path(), &l, Some((2,34.)), 1<<13).unwrap();
         record_outcome(tmp.path(), &l, Some((3,31.)), 0).unwrap();
@@ -258,6 +318,26 @@ mod tests {
         assert!(record_outcome(tmp.path(), &l, Some((5,40.)), 0).is_err());
         record_rejection(tmp.path(), &l).unwrap();
         assert!(load(&history_path(tmp.path()), now()).records[0].successes.is_empty());
+    }
+    #[test]
+    fn worker_learning_needs_matching_sessions_and_expires() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = Learning { adapter: "adapter".into(), key:"c".repeat(64), veto:false, preferred:None, edges:0,
+            worker_mode:true, worker_preferred:None, worker_title:None };
+        assert!(record_worker(tmp.path(), &l, 8, 0).is_err());
+        assert!(record_worker(tmp.path(), &l, 8, 7).is_err());
+        record_worker(tmp.path(), &l, 8, 4).unwrap();
+        record_worker(tmp.path(), &l, 8, 4).unwrap();
+        let h = load(&history_path(tmp.path()), now());
+        assert_eq!(h.records[0].worker.as_ref().unwrap().sessions,2);
+        record_worker(tmp.path(), &l, 8, 6).unwrap();
+        let h = load(&history_path(tmp.path()), now());
+        assert_eq!(h.records[0].worker.as_ref().unwrap().sessions,1);
+        assert!(h.records[0].successes.is_empty());
+        assert!(load(&history_path(tmp.path()), now()+TTL+1).records.is_empty());
+        record_interrupted(tmp.path(), &l).unwrap();
+        assert!(load(&history_path(tmp.path()), now()).records[0].worker.is_none());
+        assert!(record_outcome(tmp.path(), &l, Some((2,40.)),0).is_err());
     }
     #[test]
     fn seeds_are_bounded_and_targets_are_independent_of_cap() {

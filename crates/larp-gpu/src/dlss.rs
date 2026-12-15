@@ -96,6 +96,22 @@ fn adaptive_override(packed: u64, base: u32, backend: u32) -> Option<f32> {
         .then(|| f32::from_bits(packed as u32))
 }
 
+/// Fixed render context for the separate worker-count experiment. A pending
+/// title reset or RR/FG/warp invalidates comparisons; do not use guessed sizes.
+pub(crate) fn worker_context() -> Option<(u64, u32, u32)> {
+    if adaptive_blocked() || !live() { return None; }
+    let taken = TAKEN.load(Relaxed);
+    if taken == NOT_TAKEN || taken != asked_for() { return None; }
+    let (w,h) = BUDGETED_OUTPUT.get().copied()?;
+    if let Some([_,_,ow,oh]) = dispatch_sizes() && (ow,oh) != (w,h) { return None; }
+    Some((taken,w,h))
+}
+pub(crate) fn worker_context_learnable(context: (u64, u32, u32)) -> bool {
+    upscaler_of(context.0) == DLSS && dispatch_sizes().is_some_and(|[_,_,w,h]| (w,h)==(context.1,context.2))
+        && std::env::var("VODKA_AUTO_CONTEXT_SEED").ok().and_then(|v| v.parse::<f32>().ok())
+            .is_some_and(|v| v.to_bits() == context.0 as u32)
+}
+
 fn adaptive_target() -> f64 {
     static TARGET: OnceLock<Option<f64>> = OnceLock::new();
     TARGET.get_or_init(|| std::env::var("VODKA_ADAPTIVE_TARGET").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| matches!(*v, 30.0 | 45.0 | 60.0)))

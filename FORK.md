@@ -4,6 +4,10 @@ Branding modified December 14, 2026. Wine is an independent fork of VODKA by sku
 
 The branch `fork/stability` extends `fork/frametimes`, which starts at tag `v0.7.1`, commit `0585b4086b34ce767e0e2e16274ddab240ceba9a` from [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases/tag/v0.7.1). The reference Windows launcher and runtime both report `0585b4086b34-20261214002053`. This is an independent source fork. The upstream readme describes the original release.
 
+## Dev 17: bounded worker search and persistent calibration
+
+Read [STABILITY-DEV17.md](STABILITY-DEV17.md) for opt-in multi-candidate worker comparison and conditional local learning, expanded BLAS size cache with verification, integer mask folding, and validation limits.
+
 ## Dev 16: execution calibration
 
 Read [STABILITY-DEV16.md](STABILITY-DEV16.md) for experimental worker-count and placement comparisons, BLAS sizing cache, shader integer simplification, interrupted-trial quarantine, worker sweep and guided PGO. Windows validation remains pending.

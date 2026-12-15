@@ -2343,7 +2343,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
-            if let Ok(driver) = unsafe { selected.CheckInterfaceSupport(&IDXGIDevice::IID) } {
+            if let Ok(driver) = selected.CheckInterfaceSupport(&IDXGIDevice::IID) {
                 crate::adaptive_fps::set_adapter_identity(format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
                     desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
                     desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));

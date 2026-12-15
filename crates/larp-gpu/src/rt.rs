@@ -162,7 +162,7 @@ const NONE: u32 = u32::MAX;
 struct Ready {
     device: ID3D12Device5,
     tlas_sizes: Mutex<TlasSizes>,
-    blas_sizes: Mutex<BTreeMap<BlasKey, [u64; 3]>>,
+    blas_sizes: Mutex<BTreeMap<BlasBatchKey, [u64; 3]>>,
     decode: Pass,
     positions: Pass,
     /// The empty top level (built and run before anything could bind it),
@@ -3255,7 +3255,7 @@ fn host_inputs(
 
 // TLAS size queries depend on CPU-visible input fields, including whether
 // InstanceDescs is null, not the contents of that GPU address. Cache only
-// exact keys, for this Ready/device; BLAS descriptors stay on the old path.
+// exact keys, for this Ready/device; BLAS caching uses its own opt-in key.
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device5-getraytracingaccelerationstructureprebuildinfo
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TlasKey { flags: i32, count: u32, layout: i32, non_null: bool }
@@ -3271,8 +3271,8 @@ impl TlasSizes {
     }
 }
 
-// Only single-triangle-geometry BLAS descriptions; no multi-geometry allocation
-// or hash collision. GPU virtual addresses are not read by prebuild, but their
+// Bounded ordered triangle geometry descriptions; no key heap allocation or
+// hash collision. GPU virtual addresses are not read by prebuild, but their
 // nullness is significant. All other CPU-visible fields participate exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct BlasKey {
@@ -3286,6 +3286,15 @@ struct BlasKey {
     present: u8,
 }
 const BLAS_CACHE_LIMIT: usize = 2048;
+const BLAS_GEOMETRY_LIMIT: usize = 4;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BlasBatchKey([Option<BlasKey>; BLAS_GEOMETRY_LIMIT]);
+fn blas_batch_key(flags: i32, geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC]) -> Option<BlasBatchKey> {
+    if geometries.is_empty() || geometries.len() > BLAS_GEOMETRY_LIMIT { return None; }
+    let mut key = [None; BLAS_GEOMETRY_LIMIT];
+    for (slot, geom) in key.iter_mut().zip(geometries) { *slot = Some(blas_key(flags,geom)?); }
+    Some(BlasBatchKey(key))
+}
 fn blas_key(flags: i32, geom: &D3D12_RAYTRACING_GEOMETRY_DESC) -> Option<BlasKey> {
     if geom.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES { return None; }
     // SAFETY: the discriminant is TRIANGLES.
@@ -3317,18 +3326,24 @@ fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STR
         }
     }
     static BLAS_ENABLED: OnceLock<bool> = OnceLock::new();
+    static BLAS_VERIFY: OnceLock<bool> = OnceLock::new();
+    static BLAS_REJECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let blas = if *BLAS_ENABLED.get_or_init(|| std::env::var("VODKA_DEV16_BLAS_CACHE").as_deref() == Ok("1"))
+        && !BLAS_REJECTED.load(Ordering::Acquire)
         && inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
-        && inputs.NumDescs == 1 && inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY
+        && (1..=BLAS_GEOMETRY_LIMIT as u32).contains(&inputs.NumDescs)
+        && inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY
     {
         // SAFETY: both callers construct inputs via host_inputs with a live
-        // geometry slice, and the checked discriminant selects pGeometryDescs.
-        unsafe { inputs.Anonymous.pGeometryDescs.as_ref() }.and_then(|g| blas_key(inputs.Flags.0, g))
+        // geometry slice; the checked discriminant selects pGeometryDescs.
+        let ptr = unsafe { inputs.Anonymous.pGeometryDescs };
+        if ptr.is_null() { None } else {
+            blas_batch_key(inputs.Flags.0, unsafe { std::slice::from_raw_parts(ptr, inputs.NumDescs as usize) })
+        }
     } else { None };
-    if let Some(key) = blas
-        && let Ok(sizes) = ready.blas_sizes.try_lock()
-        && let Some(&[result, scratch, update]) = sizes.get(&key)
-    {
+    let cached = blas.and_then(|key| ready.blas_sizes.try_lock().ok().and_then(|sizes| sizes.get(&key).copied()));
+    let verify = *BLAS_VERIFY.get_or_init(|| std::env::var("VODKA_DEV17_BLAS_VERIFY").as_deref() == Ok("1"));
+    if let Some([result, scratch, update]) = cached && !verify && !BLAS_REJECTED.load(Ordering::Acquire) {
         return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
             ResultDataMaxSizeInBytes: result, ScratchDataSizeInBytes: scratch, UpdateScratchDataSizeInBytes: update,
         };
@@ -3342,7 +3357,13 @@ fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STR
             sizes.remember(key, [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
         }
     }
+    let actual = [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes];
+    if verify && cached.is_some_and(|sizes| sizes != actual) {
+        BLAS_REJECTED.store(true, Ordering::Release);
+        tracing::warn!(?cached, ?actual, "Wine BLAS size cache mismatch: disabled for the process; returning driver sizes");
+    }
     if let Some(key) = blas
+        && !BLAS_REJECTED.load(Ordering::Acquire)
         && info.ResultDataMaxSizeInBytes != 0
         && let Ok(mut sizes) = ready.blas_sizes.try_lock()
         && sizes.len() < BLAS_CACHE_LIMIT
@@ -3381,6 +3402,17 @@ fn single_blas_key_checks_every_triangle_field_except_address_values() {
         D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 0, StrideInBytes: 12 }, ..t },
         D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 1024, StrideInBytes: 16 }, ..t },
     ] { assert_ne!(blas_key(4, &desc(other)), Some(k)); }
+    let a = desc(t);
+    let b = desc(D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexCount: 8, ..t });
+    let key = blas_batch_key(4,&[a,b]).unwrap();
+    assert_ne!(blas_batch_key(4,&[b,a]),Some(key));
+    assert_ne!(blas_batch_key(4,&[a]),Some(key));
+    assert_ne!(blas_batch_key(5,&[a,b]),Some(key));
+    assert!(blas_batch_key(4,&[]).is_none());
+    assert!(blas_batch_key(4,&[a;5]).is_none());
+    let mut unknown = a;
+    unknown.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS;
+    assert!(blas_batch_key(4,&[a,unknown]).is_none());
 }
 
 #[cfg(test)]

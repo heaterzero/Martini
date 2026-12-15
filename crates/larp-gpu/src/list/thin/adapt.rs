@@ -103,7 +103,8 @@ impl Window {
         }
         let mean = self.ms / f64::from(self.frames);
         let uneven = if self.steps_n > 0 { self.steps / f64::from(self.steps_n) } else { 0.0 };
-        Some(mean + UNEVEN * uneven + TAIL * (self.worst - mean).max(0.0))
+        let score = mean + UNEVEN * uneven + TAIL * (self.worst - mean).max(0.0);
+        (score.is_finite() && score > 0.0).then_some(score)
     }
 }
 
@@ -114,6 +115,7 @@ pub(super) struct Verdict {
     /// Pairs compared, and of them those deferring won.
     pub(super) pairs: usize,
     pub(super) wins: usize,
+    pub(super) other_wins: usize,
     /// Median over the pairs of the score with our threads over the score
     /// without (below 1: deferring better).
     pub(super) ratio: f64,
@@ -130,13 +132,14 @@ pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
         })
         .collect();
     let wins = ratios.iter().filter(|&&r| r < 1.0 - MARGIN).count();
+    let other_wins = ratios.iter().filter(|&&r| r > 1.0 / (1.0 - MARGIN)).count();
     ratios.sort_by(f64::total_cmp);
     let n = ratios.len();
     let ratio = if n == 0 { 1.0 } else if n % 2 == 1 { ratios[n / 2] } else { (ratios[n / 2 - 1] + ratios[n / 2]) / 2.0 };
     // Most pairs, and at least half the trial's (a trial of few usable
     // pairs keeps the title's threads).
     let defer = n * 2 >= PAIRS && wins * 2 > n && ratio < 1.0 - MARGIN;
-    Verdict { defer, pairs: n, wins, ratio }
+    Verdict { defer, pairs: n, wins, other_wins, ratio }
 }
 
 #[derive(Debug)]
@@ -157,6 +160,7 @@ pub(super) struct Adapt {
     last: Option<Instant>,
     last_ms: Option<f64>,
     drawn: Option<u64>,
+    alternate_order: bool,
 }
 
 impl Adapt {
@@ -168,8 +172,10 @@ impl Adapt {
             last: None,
             last_ms: None,
             drawn: None,
+            alternate_order: false,
         }
     }
+    fn worker(now: Instant) -> Self { Self { alternate_order: true, ..Self::new(now) } }
 
     /// Whether threads of ours translate now.
     pub(super) fn defer(&self) -> bool {
@@ -215,12 +221,15 @@ impl Adapt {
                     return None;
                 }
                 let done = std::mem::take(window);
-                if *defer {
+                if let Some(first) = waiting.take() {
+                    pairs.push(if *defer { (done, first) } else { (first, done) });
+                    // Reverse the order of the next pair in worker trials to
+                    // reduce systematic time-order bias. Default mode unchanged.
+                    if !self.alternate_order { *defer = !*defer; }
+                } else {
                     *waiting = Some(done);
-                } else if let Some(on) = waiting.take() {
-                    pairs.push((on, done));
+                    *defer = !*defer;
                 }
-                *defer = !*defer;
                 *since = now;
                 self.defer = *defer;
                 if pairs.len() < PAIRS {
@@ -232,6 +241,71 @@ impl Adapt {
                 self.phase = Phase::Keeping { until: now + next };
                 Some(v)
             }
+        }
+    }
+}
+
+// Compare each challenger against the current incumbent. A tie, short window,
+// or inconsistent result is not evidence for persistent learning. The full
+// pool is always the initial incumbent; do not compare unmatched scores across trials.
+fn worker_candidates(full: usize) -> [usize; 2] {
+    let half = (full / 2).max(1);
+    let three_quarters = (full * 3 / 4).max(1);
+    [half, if three_quarters == half || three_quarters >= full { 0 } else { three_quarters }]
+}
+fn worker_winner(v: Verdict) -> Option<bool> {
+    if v.pairs < 4 || !v.ratio.is_finite() { return None; }
+    if v.wins * 3 >= v.pairs * 2 && v.ratio < 1.0 - MARGIN { Some(true) }
+    else if v.other_wins * 3 >= v.pairs * 2 && v.ratio > 1.0 / (1.0 - MARGIN) { Some(false) }
+    else { None }
+}
+
+pub(super) struct WorkerSearch {
+    full: usize,
+    incumbent: usize,
+    candidates: [usize; 2],
+    index: usize,
+    comparison: Option<Adapt>,
+    hold_until: Instant,
+    complete: bool,
+}
+impl WorkerSearch {
+    pub(super) fn new(now: Instant, full: usize, learned: Option<usize>) -> Self {
+        let candidates = worker_candidates(full);
+        let learned = learned.filter(|&n| n == full || candidates.contains(&n) && n != 0);
+        Self { full, incumbent: learned.unwrap_or(full), candidates, index:0,
+            comparison: if learned.is_none() { Some(Adapt::worker(now)) } else { None },
+            hold_until: now + Duration::from_secs(60), complete: true }
+    }
+    pub(super) fn cap(&self) -> usize {
+        if self.comparison.as_ref().is_some_and(Adapt::defer) { self.candidates[self.index] }
+        else { self.incumbent }
+    }
+    pub(super) fn calibrating(&self) -> bool { self.comparison.is_some() }
+    /// Some(Some(count)): all comparisons decisive. Some(None): completed,
+    /// inconclusive. A provisional incumbent can still be used this session.
+    pub(super) fn frame(&mut self, now: Instant, drawn: u64) -> Option<Option<usize>> {
+        if let Some(comparison) = self.comparison.as_mut() {
+            let v = comparison.frame(now, drawn)?;
+            match worker_winner(v) {
+                Some(true) => self.incumbent = self.candidates[self.index],
+                Some(false) => {},
+                None => self.complete = false,
+            }
+            self.index += 1;
+            if self.index < self.candidates.len() && self.candidates[self.index] != 0 {
+                self.comparison = Some(Adapt::worker(now));
+                return None;
+            }
+            self.comparison = None;
+            self.hold_until = now + if self.complete { hold_duration() } else { Duration::from_secs(30) };
+            Some(self.complete.then_some(self.incumbent))
+        } else {
+            if now >= self.hold_until {
+                self.incumbent = self.full; self.index = 0; self.complete = true;
+                self.comparison = Some(Adapt::worker(now));
+            }
+            None
         }
     }
 }
@@ -254,6 +328,56 @@ mod tests {
             out.extend(a.frame(*at, *drawn));
         }
         out
+    }
+
+    #[test]
+    fn worker_search_requires_decisive_pairs_and_deduplicates_small_pools() {
+        assert_eq!(worker_candidates(2), [1, 0]);
+        assert_eq!(worker_candidates(3), [1, 2]);
+        assert_eq!(worker_candidates(8), [4, 6]);
+        for full in 2..=32 {
+            let c=worker_candidates(full);
+            assert!((1..full).contains(&c[0]));
+            assert!(c[1]==0 || ((1..full).contains(&c[1]) && c[0]!=c[1]));
+        }
+        let v = Verdict { defer:true, pairs:6, wins:5, other_wins:0, ratio:0.9 };
+        assert_eq!(worker_winner(v), Some(true));
+        assert_eq!(worker_winner(Verdict { pairs:3, ..v }), None);
+        assert_eq!(worker_winner(Verdict { defer:false, wins:0, other_wins:5, ratio:1.15, ..v }), Some(false));
+        assert_eq!(worker_winner(Verdict { defer:false, wins:0, other_wins:0, ratio:1., ..v }), None);
+    }
+
+    #[test]
+    fn worker_search_trials_both_counts_and_never_claims_ties() {
+        let mut now = Instant::now();
+        let mut drawn = 0;
+        let mut search = WorkerSearch::new(now, 8, None);
+        let mut result = None;
+        for _ in 0..2500 {
+            let ms = match search.cap() { 4 => 24, 6 => 20, _ => 30 };
+            now += Duration::from_millis(ms);
+            drawn += 6000;
+            if let Some(r) = search.frame(now, drawn) { result = Some(r); break; }
+        }
+        assert_eq!(result, Some(Some(6)));
+        assert_eq!(search.cap(), 6);
+        let mut search = WorkerSearch::new(now, 8, None);
+        let mut result = None;
+        for _ in 0..2500 {
+            now += Duration::from_millis(25); drawn += 6000;
+            if let Some(r) = search.frame(now, drawn) { result = Some(r); break; }
+        }
+        assert_eq!(result, Some(None));
+        assert_eq!(search.cap(), 8);
+    }
+
+    #[test]
+    fn worker_seed_is_only_a_temporary_hold() {
+        let now = Instant::now();
+        let mut s = WorkerSearch::new(now, 8, Some(6));
+        assert!(!s.calibrating()); assert_eq!(s.cap(),6);
+        assert_eq!(s.frame(now+Duration::from_secs(61), 6000), None);
+        assert!(s.calibrating()); assert_eq!(s.cap(),4);
     }
 
     #[test]

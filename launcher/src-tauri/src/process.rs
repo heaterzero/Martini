@@ -427,6 +427,7 @@ fn prepare_command_for_adapter(
     } else { "0".into() });
     child.env("VODKA_AUTO_REJECT_ADAPTER", "");
     for key in ["VODKA_AUTO_CONTEXT_SEED", "VODKA_AUTO_LEARN_ADAPTER", "VODKA_AUTO_LEARN_SEED", "VODKA_AUTO_LEARN_LEVEL", "VODKA_AUTO_EDGE_ADAPTER", "VODKA_AUTO_REJECT_EDGES"] { child.env(key, ""); }
+    for key in ["VODKA_WORKER_ADAPTER", "VODKA_WORKER_FULL", "VODKA_WORKER_SELECTED"] { child.env(key, ""); }
     child.env("VODKA_HARDWARE_AUTO", if kind == Kind::Play && config.launch.auto_plan.is_some() { "1" } else { "0" });
     if kind == Kind::Profile {
         return Ok(child);
@@ -992,6 +993,9 @@ struct Diagnostics {
     auto_stable: Option<(usize, f64)>,
     auto_trial_pending: bool,
     auto_edges: u32,
+    worker_started: bool,
+    worker_result: Option<(usize, usize)>,
+    worker_conflict: bool,
     /// The latest runtime fault header and any following title output.
     fault: Vec<String>,
     terminal: Option<StartupError>,
@@ -1009,6 +1013,17 @@ impl Diagnostics {
             self.preparation.observe(line);
         }
         if kind == Kind::Play && line.source == "stdout" {
+            let text = line.text.trim();
+            if matches!(text, "wine-worker started" | "wine-worker provisional") { self.worker_started = true; }
+            if text == "wine-worker invalid" { self.worker_result = None; }
+            if let Some(rest) = text.strip_prefix("wine-worker result full=")
+                && let Some((full,selected)) = rest.split_once(" selected=")
+                && let (Ok(full),Ok(selected)) = (full.parse::<usize>(), selected.parse::<usize>())
+                && crate::auto_profile::valid_worker_pair(full, selected) && self.worker_started {
+                let value = (full,selected);
+                if self.worker_result.is_some_and(|r| r != value) { self.worker_conflict = true; }
+                self.worker_result = Some(value);
+            }
             if let Some(id) = line.text.trim().strip_prefix("wine-auto adapter=") {
                 if id.len() == 70 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b':') {
                     self.auto_adapter = Some(id.to_owned());
@@ -1375,7 +1390,7 @@ impl Runner {
                 output.note(format!("Wine Auto: {} native FPS target (60 cap), {}, {} seed, texture drop {}, AF {}; backend selected by runtime, RR/FG off. Saved settings unchanged.", plan.target, plan.console, plan.quality, plan.texture, plan.anisotropy));
             }
             if config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()).is_some_and(|l| l.veto) {
-                output.note("Wine Auto: prior failed DLSS trials may be suppressed on the matching adapter (seven-day expiry).");
+                output.note("Wine Auto: prior failed calibration may be suppressed for the matching context (seven-day expiry).");
             }
             let result = runner.run(first, &config, &root, nvidia, &mut output);
             if kind == Kind::Play && config.launch.auto_minimize {
@@ -1389,7 +1404,15 @@ impl Runner {
             output.status.cancelled = active.cancelled;
             if !active.cancelled && let (Ok(report), Some(learning)) = (&result, config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()))
                 && report.diagnostics.auto_adapter.as_deref() == Some(learning.adapter.as_str()) {
-                let recorded = if !report.exit.success() && report.diagnostics.auto_trial_pending {
+                let recorded = if learning.worker_mode {
+                    if !report.exit.success() && report.diagnostics.worker_started {
+                        Some(crate::auto_profile::record_interrupted(&learning_base, learning).map(|_| "Wine Auto: quarantined worker experiment after an abnormal exit; cause unknown."))
+                    } else if report.exit.success() && !report.diagnostics.worker_conflict
+                        && crate::auto_profile::worker_title_matches(learning, &config.paths.data_dir) {
+                        report.diagnostics.worker_result.map(|(full,selected)| crate::auto_profile::record_worker(&learning_base, learning, full, selected)
+                            .map(|_| "Wine Auto: recorded one conclusive worker calibration session."))
+                    } else { None }
+                } else if !report.exit.success() && report.diagnostics.auto_trial_pending {
                     // Conservative quarantine, not a claim that the optimization caused the crash.
                     Some(crate::auto_profile::record_interrupted(&learning_base, learning).map(|_| "Wine Auto: quarantined learned settings after an abnormal exit during a trial; cause unknown."))
                 } else if report.exit.success() && report.diagnostics.auto_trial_rejected {
@@ -1994,6 +2017,28 @@ mod tests {
             diagnostics.observe(kind, &line, &line.text.to_ascii_lowercase());
         }
         diagnostics
+    }
+
+    #[test]
+    fn worker_result_requires_game_stdout_start_and_valid_count() {
+        let mut d = Diagnostics::default();
+        let observe = |d: &mut Diagnostics, kind, source: &'static str, text: &str| {
+            let line = Line { source, text:text.into() };
+            d.observe(kind, &line, &text.to_ascii_lowercase());
+        };
+        observe(&mut d, Kind::Play, "stdout", "wine-worker result full=8 selected=4");
+        assert!(d.worker_result.is_none());
+        observe(&mut d, Kind::Play, "stdout", "wine-worker started");
+        observe(&mut d, Kind::Play, "stdout", "wine-worker result full=8 selected=7");
+        assert!(d.worker_result.is_none());
+        observe(&mut d, Kind::Shaders, "stdout", "wine-worker result full=8 selected=4");
+        assert!(d.worker_result.is_none());
+        observe(&mut d, Kind::Play, "stdout", "wine-worker result full=8 selected=4");
+        assert_eq!(d.worker_result,Some((8,4)));
+        observe(&mut d, Kind::Play, "stdout", "wine-worker result full=8 selected=6");
+        assert!(d.worker_conflict);
+        observe(&mut d, Kind::Play, "stdout", "wine-worker invalid");
+        assert!(d.worker_result.is_none());
     }
 
     fn diagnostics(stderr: &[&str]) -> Diagnostics {

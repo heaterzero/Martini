@@ -6,6 +6,12 @@ pub(crate) fn set_adapter_identity(identity: String) {
     println!("wine-auto adapter={identity}");
     let _ = ADAPTER.set(identity);
 }
+pub(crate) fn learned_workers(full: usize) -> Option<usize> {
+    let id = ADAPTER.get()?;
+    if std::env::var("VODKA_WORKER_ADAPTER").as_deref() != Ok(id.as_str()) { return None; }
+    if std::env::var("VODKA_WORKER_FULL").ok()?.parse::<usize>().ok()? != full { return None; }
+    std::env::var("VODKA_WORKER_SELECTED").ok()?.parse::<usize>().ok().filter(|&n| n > 0 && n <= full)
+}
 pub(crate) fn persisted_veto() -> bool {
     static VETO: OnceLock<bool> = OnceLock::new();
     *VETO.get_or_init(|| ADAPTER.get().is_some_and(|id| std::env::var("VODKA_AUTO_REJECT_ADAPTER").as_deref() == Ok(id.as_str())))
