@@ -36,6 +36,20 @@ Keep backups of existing saves, mods and settings before changing versions. Wine
 - NVIDIA RTX is the primary development configuration; AMD and other hardware require more validation. A native Linux Wine launcher is not supported in this release.
 - Wine branding, graphics controls, experimental performance profiles, keyboard/mouse and controller support, mod loading, diagnostics and inherited upscaling features. Hardware-dependent options such as Frame Generation, Ray Reconstruction and Neural Rendering remain experimental or require the appropriate GPU and runtimes.
 
+## Preliminary performance observations
+
+Developer testing on an RTX 5060 Ti at 1920 × 1080 output (1472 × 832 internal):
+
+| Metric | Observation |
+| --- | ---: |
+| Indoor native FPS | 60 FPS |
+| Outdoor gameplay | ~42–49 FPS |
+| 1% low / 0.1% low | 29 / 18 FPS |
+| Longest displayed frame | 87.7 ms |
+| VRAM usage | ~8.5 GB |
+
+These are individual Dev19-era observations, not a controlled performance comparison. See [benchmark details and limitations](docs/benchmarks/README.md).
+
 ## Development
 
 **Next milestone: proposed Wine v0.2.0 Alpha (Dev20).** Priorities include reducing CPU submission overhead, shader and pipeline stalls, texture flicker and memory pressure, and improving frame pacing and graphics feature stability. Dev20 still has outstanding regression failures; no binary for that checkpoint is being presented as released.

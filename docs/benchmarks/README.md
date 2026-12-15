@@ -1,0 +1,29 @@
+# Wine performance observations
+
+## Developer capture — December 2026
+
+These are preliminary observations from the developer's RTX 5060 Ti testing of the Dev19-era development line. They are not controlled averages, not a comparison against VODKA, and not proof of performance on other hardware or on the v0.1.1/Dev20 candidates.
+
+| Metric | Observed value |
+| --- | ---: |
+| Indoor native frame rate (developer confirmed) | 60 FPS |
+| Outdoor gameplay (approximate observed range) | 42–49 FPS |
+| Indoor displayed frame time | 16.7 ms |
+| Displayed 1% low | 29 FPS |
+| Displayed 0.1% low | 18 FPS |
+| Longest displayed frame | 87.7 ms |
+| Internal render resolution | 1472 × 832 |
+| Output resolution | 1920 × 1080 |
+| Indoor GPU utilization | 75% |
+| Indoor CPU utilization | 55% |
+| RAM usage shown | 11.8 GB |
+| VRAM usage shown | 8.5 GB |
+| DXGI budget shown | 14.9 GB |
+
+Source: developer-supplied indoor performance overlay photograph, outdoor gameplay observations, and the December 15 development brief. The indoor metrics were independently transcribed from the supplied photograph; the outdoor FPS range is approximate. Exact binary hash, route, complete settings, cache state and sampling window were not established for this observation. Outdoor Frame Generation status was not independently verified. No raw gameplay images, game files or private logs are included.
+
+## Reproducible benchmarking
+
+Compare the same save/route, driver, game version, resolution, graphics settings and cache state. Record three or more warm runs per build, separately measure cold starts, and measure native FPS with frame generation disabled before testing generated output. Report each run, median and range, frame-time percentiles, 1%/0.1% lows, severe hitches, memory usage, crashes and visual regressions. Do not claim a speedup without matched measurements.
+
+The next development goals are smoother traversal, fewer severe hitches and consistent native 60 FPS where hardware permits; these are goals, not results.
