@@ -1,6 +1,8 @@
-# Wine Dev20 performance and stability roadmap
+# Wine roadmap
 
-Implementation must be based on measured bottlenecks, not projected gains. See DEV20.md for current status.
+The first published release is [v0.1.0 Alpha](https://github.com/heaterzero/Wine/releases/tag/v0.1.0-alpha), based on Dev19. The proposed v0.2.0 Alpha is the Dev20 performance and stability work in progress; its scope and release date depend on validation.
+
+Implementation must be based on measured bottlenecks, not projected gains. See [development status](docs/development/DEV20.md) for the current checkpoint.
 
 | Priority | Work | Acceptance criteria |
 | --- | --- | --- |

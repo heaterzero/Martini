@@ -11,11 +11,11 @@ This is a source candidate, not a measured performance release. The supplied Win
 
 ## Limitations and next work
 
-Full graphics-feature transition lifecycle, device initialization fixes, critical-path tracing and scheduling overhaul, persistent PSO cache improvements, memory residency overhaul, descriptor and indirect execution repairs, advanced shader optimization, adaptive recovery and hardware benchmarks remain incomplete or unverified. See ROADMAP.md. No FPS increase or crash elimination is claimed. The new Rust changes, packaging PowerShell and Windows CI must pass Windows validation. The legacy Refoxhound branch remains distinct and its unresolved XCL licensing issue is not cleared by this import.
+Full graphics-feature transition lifecycle, device initialization fixes, critical-path tracing and scheduling overhaul, persistent PSO cache improvements, memory residency overhaul, descriptor and indirect execution repairs, advanced shader optimization, adaptive recovery and hardware benchmarks remain incomplete or unverified. See [the roadmap](../../ROADMAP.md). No FPS increase or crash elimination is claimed. The new Rust changes, packaging PowerShell and Windows CI must pass Windows validation. The legacy Refoxhound branch remains distinct and its unresolved XCL licensing issue is not cleared by this import.
 
 ## Privacy and provenance
 
-Keep the repository private. The imported Git history retains upstream history, notices, and historical material; this is not a full historical licensing or secrets audit. Do not publish until provenance, redistribution rights and history are reviewed. Existing upstream community automation is archived rather than enabled on the Wine development branch. No personal game files, diagnostic logs, credentials, saves or caches are intentionally included.
+The repository is now public. The imported Git history retains upstream notices and historical material; this is not a full historical licensing or secrets audit. Complete the provenance, redistribution-rights and history review before further distribution. The older Refoxhound lineage is distinct and must not be assumed to have cleared its licensing issues. Existing upstream community automation is archived rather than enabled on the Wine development branch. No personal game files, diagnostic logs, credentials, saves or caches are intentionally included.
 
 ## Local validation of this integration
 
@@ -23,3 +23,7 @@ Keep the repository private. The imported Git history retains upstream history, 
 - Three offline issue-log handling tests passed against the archived upstream action body, after updating the test's file path for the archive move.
 - All 182 stock replacement files independently matched the existing upstream SHA-256 manifest; the aggregate fingerprint and metadata-to-source equality were checked.
 - Windows PowerShell, Rust/MSVC compilation, new Rust regression cases, GPU execution, full frontend build, and the hosted GitHub Actions workflow were not executed in this environment. Do not treat this checkpoint as release-ready.
+
+## Windows CI update — 2026-12-15
+
+The Dev20 workflow verified all 182 stock replacements and passed packaging and issue-handling regression checks. The Neural Rendering fixture-path correction allowed the runtime tests to advance to launcher validation. The latest run stopped with six launcher failures (five shortcut checks and one crash-diagnostic expectation). Dev20 has not produced a verified release archive. See [the failed run](https://github.com/heaterzero/Wine/actions/runs/49498599151). The published v0.1.0-alpha release is the earlier Dev19 checkpoint, not Dev20. The Windows workflow currently has a private-repository execution guard, so a public-repository run will not build until that policy is explicitly reviewed and changed.
