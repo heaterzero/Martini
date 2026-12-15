@@ -1,0 +1,4 @@
+# Keep stock shader metadata byte-identical on Windows and Linux.
+shaders/replace/** text eol=lf
+ci/verified-stock-shaders/** -text
+*.dxil -text

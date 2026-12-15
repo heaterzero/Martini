@@ -1,9 +1,20 @@
-> **Wine — independent development fork · December 14, 2026**
-> Start with [the stability guide](VODKA-Stability-Guide.md) and [FORK.md](FORK.md) for the experimental profiles, tests and local frame report. The following instructions describe upstream VODKA v0.7.1.
+# Wine — Dev20
 
-# Wine
+**Private Windows graphics compatibility-layer development fork. Wine is a fork of VODKA.** Not WineHQ, and not affiliated with the upstream developers or hardware vendors.
 
-Wine is an independently modified launcher and runtime fork of VODKA by skuza, based on the Stability Dev 13 branch. It is not affiliated with VODKA upstream or the WineHQ project. The original copyright and GPL-3.0-or-later license notices are retained. See [STABILITY-DEV13.md](STABILITY-DEV13.md) for automatic performance controls, [STABILITY-DEV12.md](STABILITY-DEV12.md) for native performance experiments and [STABILITY-DEV11.md](STABILITY-DEV11.md) for the PGO workflow. Wine changes the launcher wordmark and default palette; runtime executable names and compatibility identifiers intentionally remain unchanged. The original VODKA documentation and community links below are provided for attribution and reference, not as Wine release links.
+Current source checkpoint: **0.7.3 Dev20.2 (development candidate; Windows build and GPU validation pending)**. This branch is the VODKA-based Wine development line, not the older Refoxhound/VIctory runtime. It reconstructs the supplied Dev19 local build fixes, integrates Dev20.1, and adds bounded CPU bookkeeping and pipeline scheduler changes. It does not claim the full Dev20 performance overhaul is complete.
+
+## Development and builds
+
+- [Dev20 implementation status and validation requirements](DEV20.md)
+- [Wine development roadmap](ROADMAP.md)
+- [Verified stock replacement pack](ci/README.md)
+- Windows CI: `.github/workflows/wine-dev20.yml`. Run from `wine-dev20` in Actions, or push a development commit. Artifacts are private development ZIPs, not public releases.
+- Local Windows validation: `scripts\verify-stock-shaders.ps1`, then set `VODKA_SHADER_REPLACE_DIR` to the absolute path of `ci/verified-stock-shaders` and run `scripts\check.ps1 -Scope Full`. Clear that temporary environment variable afterwards. Build using `scripts\build-release.ps1 -SkipInstaller -UseVerifiedStockShaders` from a clean checkout.
+
+Maintain existing executable and package compatibility names (`vodka.exe`, `vodka-launcher.exe`, `vodka-win64.zip`) and internal settings paths. Preserve all existing saves, mods, settings, compatible caches and licensing notices. Do not publish game files, proprietary SDK components, user data or diagnostic captures.
+
+The original upstream VODKA instructions below are retained for attribution and implementation context. They describe upstream, not a verified Wine release. Their community, release, installation and feature claims are not Wine build instructions; use the Wine-specific build steps above.
 
 ## Upstream VODKA documentation
 

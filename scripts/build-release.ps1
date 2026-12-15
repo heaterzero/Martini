@@ -28,6 +28,11 @@ Shared <commit12>-<yyyyMMddHHmmss> identity. Required for a fresh -WithLinux bui
 With -SkipBuild the staged Windows executables provide the identity.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
+.PARAMETER UseVerifiedStockShaders
+Uses the exact verified stock replacement pack instead of newly compiled shader
+outputs. Only allowed for the pinned, unchanged shader tree in a clean normal
+build. The executable is still built and checked normally. A changed shader
+source or retired policy requires a new reviewed stock pack.
 .PARAMETER PgoMode
 Normal is the original release. Generate builds a training runtime; Use merges
 completed training profiles and builds a PGO candidate. Separate portable directories.
@@ -46,6 +51,7 @@ param(
     [string]$LinuxLauncherSha256,
     [string]$BuildId,
     [switch]$AllowDirty,
+    [switch]$UseVerifiedStockShaders,
     [ValidateSet('Normal', 'Generate', 'Use')]
     [string]$PgoMode = 'Normal',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')]
@@ -190,6 +196,13 @@ if (-not $AllowDirty) {
     }
 }
 
+# A stock-pack build is an explicit, reproducible packaging mode, not a
+# waiver of the shader compatibility test or a way to hide source changes.
+if ($UseVerifiedStockShaders) {
+    if ($AllowDirty -or $PgoMode -ne 'Normal') { throw 'Verified stock packaging requires a clean normal build.' }
+    & (Join-Path $repo 'scripts\verify-stock-shaders.ps1') -Root $repo
+}
+
 # Prepare the profile flags only after checking source identity. Never use a
 # different commit, toolchain, target, or a failed training build.
 $runtimeFlags = @('-C', 'target-cpu=x86-64-v3')
@@ -320,7 +333,7 @@ Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $bui
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
-$shaderOutput = Join-Path $repo 'target\shader-replace'
+$shaderOutput = if ($UseVerifiedStockShaders) { Join-Path $repo 'ci\verified-stock-shaders' } else { Join-Path $repo 'target\shader-replace' }
 # Exclude shaders listed in RETIRED (crates/larp-gpu/src/retired_shaders.rs) so clean installs
 # do not ship retired replacements or log "is retired" lines on boot (#227).
 $shaderReplaceRs = Get-Content -Raw -LiteralPath (Join-Path $repo 'crates\larp-gpu\src\retired_shaders.rs')
@@ -352,8 +365,9 @@ function Get-ShaderOutput([IO.FileInfo]$source, [string]$name) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing shader output '$path'." }
     $output = Get-Item -LiteralPath $path
     if ($source.Extension -eq '.hlsl') {
-        if ($output.Length -lt 32 -or $output.LastWriteTimeUtc -lt $source.LastWriteTimeUtc -or
-            ($latestInclude -and $output.LastWriteTimeUtc -lt $latestInclude.LastWriteTimeUtc)) {
+        if ($output.Length -lt 32 -or (-not $UseVerifiedStockShaders -and (
+            $output.LastWriteTimeUtc -lt $source.LastWriteTimeUtc -or
+            ($latestInclude -and $output.LastWriteTimeUtc -lt $latestInclude.LastWriteTimeUtc)))) {
             throw "Shader output '$path' is incomplete or stale. Rebuild before packaging."
         }
     } elseif ((Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath $source.FullName).Hash) {

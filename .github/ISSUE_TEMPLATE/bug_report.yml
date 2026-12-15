@@ -5,16 +5,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please include logs and specs from the same run. Check for updates before reporting.
+        Please include sanitized logs and specs from the same run. Do not attach game files, saves, credentials, personal paths or private data.
 
         On Windows, check **PC Setup** for recommendations. For experimental Radeon or Linux builds, include the build ID. On Linux, include your distribution, Wine or Proton version, and vkd3d-proton version.
 
   - type: input
     id: version
     attributes:
-      label: VODKA version
+      label: Wine version
       description: Include the release tag or build ID. On Windows, check the bottom of the launcher sidebar.
-      placeholder: v0.6.3
+      placeholder: 0.7.3 Dev20.2
     validations:
       required: true
 
@@ -120,7 +120,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I'm on the latest VODKA version.
+        - label: I'm on the latest Wine version.
           required: true
         - label: On Windows, I reviewed PC Setup.
           required: false

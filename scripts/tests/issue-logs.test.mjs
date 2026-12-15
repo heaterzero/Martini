@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 // The issue action runs without a checkout. Exercise the inline callback
 // here without a token, network access or a live issue.
-const workflow = readFileSync(new URL('../../.github/workflows/issue-logs-check.yml', import.meta.url), 'utf8')
+const workflow = readFileSync(new URL('../../docs/upstream-workflows/issue-logs-check.yml', import.meta.url), 'utf8')
 const script = workflow.split(/\n +script: \|\r?\n/)[1]
 const check = runInNewContext('(async (github, context) => {\n' + script + '\n})', { URL })
 

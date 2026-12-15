@@ -1,0 +1,87 @@
+name: Wine Dev20 - Windows validation and portable build
+
+on:
+  push:
+    branches: [wine-dev20, 'wine-dev20-*']
+  pull_request:
+    branches: [wine-dev20]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wine-dev20-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    # Development artifacts are private; never publish releases automatically.
+    if: github.event.repository.private
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Set up pinned frontend tools and report compiler
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm installation failed.' }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust toolchain unavailable.' }
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Rust compiler unavailable.' }
+      - name: Verify exact stock shader sources and replacements
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Packaging regression checks
+        run: .\scripts\tests\build-release.ps1
+      - name: Issue handling regression checks
+        run: |
+          node --test scripts/tests/issue-logs.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Issue handling tests failed.' }
+      - name: Runtime, compatibility and launcher regression tests
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Join-Path $PWD 'ci\verified-stock-shaders')
+          try { .\scripts\check.ps1 -Scope Full }
+          finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+      - name: Build verified portable development package
+        run: .\scripts\build-release.ps1 -SkipInstaller -UseVerifiedStockShaders
+      - name: Validate exact staged replacements and executable identity
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Join-Path $PWD 'dist\vodka-win64\shader-replace')
+          try {
+            cargo test --locked -p larp-gpu --test v072_cache_compat
+            if ($LASTEXITCODE -ne 0) { throw 'Staged shader compatibility failed.' }
+          } finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+          $zip = Get-Item -LiteralPath 'dist\vodka-win64.zip'
+          $sums = Get-Content -LiteralPath 'dist\SHA256SUMS.txt'
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $entry = @($sums | Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+\*?vodka-win64\.zip$' })
+          if ($entry.Count -ne 1 -or $entry[0].Substring(0,64).ToLowerInvariant() -cne $actual) { throw 'Portable archive SHA-256 mismatch.' }
+          # The existing verifier requires a portable marker. Create it only
+          # in a temporary extracted copy, without modifying the release ZIP.
+          $stage = Join-Path $env:RUNNER_TEMP ('wine-verify-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          $exe = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'vodka.exe')
+          if ($exe.Count -ne 1) { throw 'Expected one packaged runtime executable.' }
+          $portable = $exe[0].DirectoryName
+          $marker = Join-Path $portable 'vodka-portable.txt'
+          if (-not (Test-Path -LiteralPath $marker)) { New-Item -Path $marker -ItemType File | Out-Null }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $portable -ExpectedCommit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged executable identities failed validation.' }
+      - uses: actions/upload-artifact@v4
+        if: success() && github.event_name != 'pull_request'
+        with:
+          name: Wine-Dev20-${{ github.sha }}-Windows-x64
+          path: |
+            dist/vodka-win64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
