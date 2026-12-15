@@ -91,6 +91,18 @@ function makeReader(){
   function line(text){
     const s=text.replace(/\x1b\[[0-9;]*m/g,'');
     if(/\[launcher\] (?:Play|Prepare Shaders|NVIDIA Shader Profile)\s+•/.test(s)){begin();return}
+    const trial=s.match(/^\[launcher\] Wine Dev18 calibration: context=([a-f0-9]{64}) adapter=([a-f0-9:]{70}) candidate=([a-z0-9-]+) target=(30|45|60)\s*$/);
+    if(trial){
+      if(run.windows.length||run.graphicsTrial)run.bad++;
+      else run.graphicsTrial={context:trial[1],adapter:trial[2],candidate:trial[3],target:+trial[4]};
+      return;
+    }
+    const end=s.match(/^\[launcher\] Wine Dev18 calibration end: context=([a-f0-9]{64}) candidate=([a-z0-9-]+) clean=([01])\s*$/);
+    if(end){
+      if(run.graphicsTrial?.context===end[1]&&run.graphicsTrial.candidate===end[2]&&run.graphicsClean===undefined)run.graphicsClean=end[3]==='1';
+      else run.bad++;
+      return;
+    }
     const id=s.match(/VODKA-BUILD-ID:([a-z0-9._-]{1,80});/i);
     if(id){
       if(run.windows.length) begin(id[1]);

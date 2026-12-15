@@ -94,11 +94,13 @@ pub const WIDE: u32 = 4096;
 /// Reuse raw SRV loads across blocks dominated by the original load, while
 /// every path preserves its memory.
 pub const DOM_LOADS: u32 = 8192;
+/// Experimental local live-range shortening, not a physical register allocator.
+pub const LIVE_RANGE: u32 = 16384;
 /// The passes over the module.
 pub const MODULE: u32 =
-    DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | IDIOMS | GUARDS | WIDE | DOM_LOADS;
-/// Every pass.
-pub const ALL: u32 = MODULE | FIRST;
+    DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | INT_RANGE | IDIOMS | GUARDS | WIDE | DOM_LOADS | LIVE_RANGE;
+/// Default passes. The experimental pass must be selected explicitly.
+pub const ALL: u32 = (MODULE & !LIVE_RANGE) | FIRST;
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").
@@ -706,7 +708,7 @@ impl Module {
 
     fn optimise_with_branches(&mut self, passes: u32, branches: AmdBranches) {
         let mut ped_search = branches == AmdBranches::Skinning && passes & FACTS != 0;
-        if passes & (MODULE & !DEAD & !WIDE) != 0 {
+        if passes & (MODULE & !DEAD & !WIDE & !LIVE_RANGE) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
@@ -802,6 +804,57 @@ impl Module {
             // Folding can remove the last call to an intrinsic. Its unused
             // declaration is invalid even when instruction DCE is disabled.
             self.drop_unused_functions();
+        }
+        if passes & LIVE_RANGE != 0 {
+            self.shorten_integer_live_ranges();
+        }
+    }
+
+    /// Move a single-use constant integer mask close to its only body use,
+    /// but only when its nonconstant source already has a use there or later
+    /// in the same block. No source live range is extended by the move.
+    /// No memory, lane, floating-point, phi or cross-block instructions move.
+    fn shorten_integer_live_ranges(&mut self) {
+        let mut uses = self.instruction_uses();
+        // Metadata references may be outside the ordinary instruction graph.
+        for md in &self.mds {
+            if let MdDef::Value(_, V::Inst(id)) = md { uses[*id as usize] += 1; }
+        }
+        for blk in &mut self.blocks {
+            if blk.body.len() < 6 { continue; }
+            let mut last = FxHashMap::<u32, usize>::default();
+            for (pos, &id) in blk.body.iter().enumerate() {
+                for_each_operand(&self.insts[id as usize].op, |v| {
+                    if let V::Inst(i) = v { last.insert(i, pos); }
+                });
+            }
+            let mut moves = Vec::new();
+            let mut moved = vec![false; blk.body.len()];
+            for (pos, &id) in blk.body.iter().enumerate() {
+                if uses[id as usize] != 1 { continue; }
+                let inst = &self.insts[id as usize];
+                if self.types[inst.ty.0 as usize] != TypeDef::Int(32) { continue; }
+                let (source, constant) = match &inst.op {
+                    Op::Bin(Bin::And | Bin::Or | Bin::Xor, V::Inst(s), V::Const(c)) |
+                    Op::Bin(Bin::And | Bin::Or | Bin::Xor, V::Const(c), V::Inst(s)) => (*s,*c),
+                    _ => continue,
+                };
+                if !matches!(self.consts[constant as usize].1, Const::Int(_)) { continue; }
+                let Some(&dest) = last.get(&id) else { continue; };
+                if dest <= pos.saturating_add(4) || last.get(&source).is_none_or(|&at| at < dest) { continue; }
+                // Never make the insertion target another movable instruction.
+                if matches!(self.insts[blk.body[dest] as usize].op, Op::Bin(Bin::And | Bin::Or | Bin::Xor, ..)) { continue; }
+                moves.push((dest, id)); moved[pos] = true;
+            }
+            if moves.is_empty() { continue; }
+            moves.sort_by_key(|&(dest, _)| dest);
+            let mut at = 0;
+            let mut body = Vec::with_capacity(blk.body.len());
+            for (pos, &id) in blk.body.iter().enumerate() {
+                while at < moves.len() && moves[at].0 == pos { body.push(moves[at].1); at += 1; }
+                if !moved[pos] { body.push(id); }
+            }
+            blk.body = body;
         }
     }
 
@@ -10689,6 +10742,33 @@ mod pr3145_tests {
         let s = stores(&m,b);
         assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,21))));
         assert!(matches!(m.op_of(s[0][1]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,0xffff_fffd))));
+        m.write();
+    }
+
+    #[test]
+    fn local_live_range_shortening_moves_only_safe_masks() {
+        let Kit { mut m, b, reads, writes, .. } = kit();
+        let one = m.i32(1);
+        let x = m.call(b, reads, vec![one,one]);
+        let y = m.call(b, reads, vec![one,one]);
+        let a = m.bin(b, Bin::And, x, one);
+        let keep = m.bin(b, Bin::Or, y, one); // y would need a longer live range
+        for _ in 0..8 { m.call(b, writes, vec![one,one]); }
+        let consumer = m.call(b, writes, vec![a,x]);
+        m.call(b, writes, vec![keep,one]);
+        m.terminate(b, Term::Ret);
+        let V::Inst(a) = a else { unreachable!() };
+        let V::Inst(keep) = keep else { unreachable!() };
+        let V::Inst(consumer) = consumer else { unreachable!() };
+        let old = m.blocks[b].body.clone();
+        m.optimise(LIVE_RANGE);
+        let new = &m.blocks[b].body;
+        assert_eq!(new.len(), old.len());
+        let pos = |i| new.iter().position(|&v| v == i).unwrap();
+        assert_eq!(pos(a)+1,pos(consumer));
+        assert!(pos(keep) < 4);
+        let mut before=old; let mut after=new.clone(); before.sort_unstable(); after.sort_unstable();
+        assert_eq!(before, after);
         m.write();
     }
 

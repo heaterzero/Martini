@@ -251,13 +251,66 @@ struct Prefix {
     written: Vec<(usize, usize)>,
     by_copy: Vec<(usize, usize, usize)>,
     read: Vec<(usize, usize)>,
+    // Per-plan only: owner identities must never survive a recording lifetime.
+    other: OtherWrites,
 }
+
+// For each start-sorted prefix retain the two greatest ends belonging to
+// distinct owners. Excluding any one owner therefore takes one binary search.
+// Equal ends are harmless. Owner zero is a real unknown-writer identity.
+#[derive(Default)]
+struct OtherWrites {
+    entries: Vec<(usize, Option<(usize, usize)>, Option<(usize, usize)>)>,
+}
+impl OtherWrites {
+    fn rebuild(&mut self, ranges: &[(usize, usize, usize)]) {
+        self.entries.clear();
+        let mut sorted: Vec<_> = ranges.iter().copied().filter(|&(_, a, b)| a < b).collect();
+        sorted.sort_unstable_by_key(|&(owner, a, b)| (a, b, owner));
+        let mut best: Option<(usize, usize)> = None;
+        let mut second: Option<(usize, usize)> = None;
+        for (owner, a, b) in sorted {
+            if best.is_some_and(|(o, _)| o == owner) {
+                if let Some((_, end)) = best { best = Some((owner, end.max(b))); }
+            } else if second.is_some_and(|(o, _)| o == owner) {
+                if let Some((_, end)) = second { second = Some((owner, end.max(b))); }
+            } else if second.is_none_or(|(_, end)| b > end) {
+                second = Some((owner, b));
+            }
+            if second.is_some_and(|(_, end)| best.is_none_or(|(_, top)| end > top)) {
+                std::mem::swap(&mut best, &mut second);
+            }
+            self.entries.push((a, best, second));
+        }
+    }
+    fn overlaps(&self, owner: usize, from: usize, to: usize) -> bool {
+        if from >= to { return false; }
+        let n = self.entries.partition_point(|e| e.0 < to);
+        n.checked_sub(1).and_then(|i| {
+            let (_, best, second) = self.entries[i];
+            best.filter(|&(o, _)| o != owner).or(second.filter(|&(o, _)| o != owner))
+        }).is_some_and(|(_, end)| end > from)
+    }
+}
+
+fn indexed_mode() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VODKA_DEV18_DEP_INDEX").as_deref() {
+        Ok("1") => 1, Ok("verify") => 2, _ => 0,
+    })
+}
+
 
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
         super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, writes());
+        if indexed_mode() != 0 && self.by_copy.len() >= 32 {
+            self.other.rebuild(&self.by_copy);
+        } else {
+            self.other.entries.clear();
+        }
         super::join_ranges(
             &mut self.read,
             summaries.iter().flat_map(|s| s.reads.iter().map(|&(_, a, b, _)| (a, b))),
@@ -269,6 +322,13 @@ impl Prefix {
 /// (owner 0, a read-back or a card copy of unknown copy, is another to every
 /// copy: a copy is never at address 0).
 fn meets_other(p: &Prefix, copy: usize, from: usize, to: usize) -> bool {
+    if !p.other.entries.is_empty() {
+        let fast = p.other.overlaps(copy, from, to);
+        if indexed_mode() == 1 { return fast; }
+        let reference = super::touches_other(&p.written, &p.by_copy, copy, from, to);
+        if fast != reference { tracing::error!("wine dependency index mismatch; reference used"); }
+        return reference;
+    }
     super::touches_other(&p.written, &p.by_copy, copy, from, to)
 }
 
@@ -769,6 +829,34 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_other_writes_match_linear_oracle() {
+        let mut index = OtherWrites::default();
+        let mut seed = 123456789u64;
+        let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1); (seed >> 32) as usize };
+        for n in [0, 1, 2, 32, 128, 500] {
+            for _ in 0..20 {
+                let ranges: Vec<_> = (0..n).map(|_| {
+                    let a = next() % 512;
+                    (next() % 9, a, a + next() % 128)
+                }).collect();
+                index.rebuild(&ranges);
+                for _ in 0..200 {
+                    let a = next() % 640; let b = a + next() % 128; let owner = next() % 10;
+                    let expected = a < b && ranges.iter().any(|&(o, l, h)| o != owner && l < h && l < b && a < h);
+                    assert_eq!(index.overlaps(owner, a, b), expected);
+                }
+            }
+        }
+        index.rebuild(&[(1, 0, 100), (1, 1, 110), (2, 20, 80), (0, 40, 90)]);
+        assert!(!index.overlaps(1, 90, 110));
+        assert!(index.overlaps(1, 89, 110));
+        assert!(index.overlaps(2, 100, 110));
+        assert!(!index.overlaps(2, 110, 111));
+        index.rebuild(&[]);
+        assert!(!index.overlaps(0, 0, usize::MAX));
+    }
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {

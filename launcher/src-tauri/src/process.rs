@@ -428,6 +428,7 @@ fn prepare_command_for_adapter(
     child.env("VODKA_AUTO_REJECT_ADAPTER", "");
     for key in ["VODKA_AUTO_CONTEXT_SEED", "VODKA_AUTO_LEARN_ADAPTER", "VODKA_AUTO_LEARN_SEED", "VODKA_AUTO_LEARN_LEVEL", "VODKA_AUTO_EDGE_ADAPTER", "VODKA_AUTO_REJECT_EDGES"] { child.env(key, ""); }
     for key in ["VODKA_WORKER_ADAPTER", "VODKA_WORKER_FULL", "VODKA_WORKER_SELECTED"] { child.env(key, ""); }
+    child.env("VODKA_DEV18_TRIAL_ADAPTER", "");
     child.env("VODKA_HARDWARE_AUTO", if kind == Kind::Play && config.launch.auto_plan.is_some() { "1" } else { "0" });
     if kind == Kind::Profile {
         return Ok(child);
@@ -1325,7 +1326,37 @@ impl Runner {
                 let pixels = config.launch.resolution.split_once('x').and_then(|(w,h)| w.parse::<u64>().ok()?.checked_mul(h.parse().ok()?))
                     .or_else(|| Some(u64::from(hardware.display_width?) * u64::from(hardware.display_height?)));
                 let mut plan = crate::auto_profile::seed(&config.launch.performance_mode, hardware.vram_bytes.map(|n| n as u64), hardware.budget_bytes, pixels);
-                if let Some(p) = &mut plan { p.learning = crate::auto_profile::learning(base, &config, &hardware, p, &root, pixels, &changes); }
+                if let Ok(request) = std::env::var("VODKA_DEV18_GRAPHICS_TRIAL") {
+                    let p = plan.as_mut().context("Dev18 graphics trials require Automatic, Quality, Balanced or Performance")?;
+                    // A trial must be the only external graphics/worker experiment.
+                    ensure!(!std::env::vars_os().any(|(k,_)| {
+                        let k = k.to_string_lossy().to_ascii_uppercase();
+                        (k.starts_with("LARP_") || k.starts_with("VODKA_")) && k != "VODKA_DEV18_GRAPHICS_TRIAL"
+                    }), "Remove other LARP_/VODKA_ overrides for a Dev18 graphics trial.");
+                    let mut trial_config = config.clone();
+                    trial_config.launch.dlss_int8 = "off".into();
+                    // Freeze voluntary quality changes; the emergency memory recovery stays enabled.
+                    trial_config.launch.adaptive_quality = false;
+                    trial_config.launch.frame_timing = true;
+                    let context = crate::auto_profile::graphics_context(&trial_config,&hardware,p,&root,pixels,&changes);
+                    let eligible = |trial: crate::auto_profile::GraphicsTrial| trial.eligible(hardware.vendor_id,hardware.vram_bytes.map(|v|v as u64),hardware.budget_bytes,hardware.ram_bytes,pixels);
+                    let selected = if request == "auto" {
+                        context.as_ref().and_then(|c| crate::auto_profile::calibrated_choice(base,c,p.target)).filter(|&t|eligible(t))
+                    } else {
+                        let trial = crate::auto_profile::GraphicsTrial::parse(&request)
+                            .context("Unknown Dev18 graphics trial; see STABILITY-DEV18.md")?;
+                        ensure!(context.is_some() && eligible(trial), "Dev18 trial requires known matching hardware, release and runtime fingerprint; remove the trial variable to return to ordinary Automatic.");
+                        Some(trial)
+                    };
+                    if let Some(trial) = selected {
+                        if trial == crate::auto_profile::GraphicsTrial::SeriesX { p.console = "series-x"; }
+                        p.trial = Some(trial);
+                        p.trial_context = context;
+                        config = trial_config;
+                    }
+                } else if let Some(p) = &mut plan {
+                    p.learning = crate::auto_profile::learning(base, &config, &hardware, p, &root, pixels, &changes);
+                }
                 config.launch.auto_plan = plan;
                 if let Some(plan) = &config.launch.auto_plan {
                     config.launch.console = plan.console.into();
@@ -1387,7 +1418,18 @@ impl Runner {
                 config.paths.larp_exe.display()
             ));
             if let Some(plan) = &config.launch.auto_plan {
-                output.note(format!("Wine Auto: {} native FPS target (60 cap), {}, {} seed, texture drop {}, AF {}; backend selected by runtime, RR/FG off. Saved settings unchanged.", plan.target, plan.console, plan.quality, plan.texture, plan.anisotropy));
+                if std::env::var("VODKA_DEV18_GRAPHICS_TRIAL").as_deref() == Ok("auto") && plan.trial.is_none() {
+                    output.note("Wine calibration: no eligible current profile; using ordinary Automatic.");
+                }
+                if let Some(trial) = plan.trial {
+                    output.note(format!("Wine Dev18 trial: {} / {} / {} seed; fixed upscaler scale, 60 cap, runtime support checks apply; no live quality learning. Confirm actual applied state in runtime log.", trial.name(), plan.console, plan.quality));
+                    if let Some(context) = &plan.trial_context {
+                        output.note(format!("Wine Dev18 calibration: context={} adapter={} candidate={} target={}", context.key,context.adapter,trial.name(),plan.target));
+                        output.note(format!("Wine calibration profile directory: {}",learning_base.display()));
+                    }
+                } else {
+                    output.note(format!("Wine Auto: {} native FPS target (60 cap), {}, {} seed, texture drop {}, AF {}; backend selected by runtime, RR/FG off. Saved settings unchanged.", plan.target, plan.console, plan.quality, plan.texture, plan.anisotropy));
+                }
             }
             if config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()).is_some_and(|l| l.veto) {
                 output.note("Wine Auto: prior failed calibration may be suppressed for the matching context (seven-day expiry).");
@@ -1427,6 +1469,20 @@ impl Runner {
                     Some(Ok(message)) => output.note(message),
                     Some(Err(error)) => output.note(format!("Wine Auto: learning not saved: {error}")),
                     None => {},
+                }
+            }
+            if let Some(plan) = &config.launch.auto_plan
+                && let (Some(trial),Some(context)) = (plan.trial,plan.trial_context.as_ref()) {
+                let clean = !active.cancelled && result.as_ref().is_ok_and(|report|
+                    report.exit.success() && report.diagnostics.auto_adapter.as_deref() == Some(context.adapter.as_str()))
+                    && context.unchanged(&config.paths.data_dir);
+                output.note(format!("Wine Dev18 calibration end: context={} candidate={} clean={}",context.key,trial.name(),u8::from(clean)));
+                if !active.cancelled && !matches!(trial,crate::auto_profile::GraphicsTrial::Baseline)
+                    && !result.as_ref().is_ok_and(|r| r.exit.success()) {
+                    match crate::auto_profile::quarantine_graphics(&learning_base,context,plan.target,trial) {
+                        Ok(()) => output.note("Wine calibration: candidate quarantined for seven days after abnormal exit; cause unknown. Use auto or remove trial override for ordinary settings."),
+                        Err(e) => output.note(format!("Wine calibration: could not save quarantine: {e}")),
+                    }
                 }
             }
             let message = if active.cancelled {

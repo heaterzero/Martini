@@ -1,0 +1,98 @@
+{
+  "candidate": "series-x",
+  "matchedRouteVerified": false,
+  "actualSettingsVerified": false,
+  "frameGenerationDisabled": false,
+  "visualQualityVerified": false,
+  "visualUpgradeVerified": false,
+  "scenes": [
+    {
+      "scene": "city",
+      "seconds": 90,
+      "baseline": [
+        {
+          "log": "REPLACE-city-baseline-1.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-city-baseline-2.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-city-baseline-3.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        }
+      ],
+      "candidate": [
+        {
+          "log": "REPLACE-city-candidate-1.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-city-candidate-2.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-city-candidate-3.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        }
+      ]
+    },
+    {
+      "scene": "night",
+      "seconds": 90,
+      "baseline": [
+        {
+          "log": "REPLACE-night-baseline-1.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-night-baseline-2.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-night-baseline-3.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        }
+      ],
+      "candidate": [
+        {
+          "log": "REPLACE-night-candidate-1.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-night-candidate-2.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        },
+        {
+          "log": "REPLACE-night-candidate-3.log",
+          "session": 1,
+          "skip": 30,
+          "seconds": 90
+        }
+      ]
+    }
+  ]
+}

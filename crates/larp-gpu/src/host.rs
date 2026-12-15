@@ -2343,10 +2343,14 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
-            if let Ok(driver) = selected.CheckInterfaceSupport(&IDXGIDevice::IID) {
-                crate::adaptive_fps::set_adapter_identity(format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
-                    desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
-                    desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
+            let identity = selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|driver| format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
+                desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
+                desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
+            if let Some(id) = &identity { crate::adaptive_fps::set_adapter_identity(id.clone()); }
+            if let Ok(expected) = std::env::var("VODKA_DEV18_TRIAL_ADAPTER")
+                && !expected.is_empty() && identity.as_deref() != Some(expected.as_str()) {
+                tracing::error!("Wine calibration: selected adapter differs from the verified launch; stopping before title execution");
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x8000_4005u32 as i32)).into());
             }
         }
         // Query the actual selected device once, rather than using a guessed GPU tier.

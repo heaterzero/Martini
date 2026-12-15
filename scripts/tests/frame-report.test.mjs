@@ -84,3 +84,13 @@ test('texture guard counts require complete windows and keep real zeroes',async(
   const [bad]=await read(play+record(-1,1));
   assert.equal(aggregate(bad).kept,null);
 });
+
+test('graphics calibration markers are bounded to their actual run',async()=>{
+ const context='a'.repeat(64),adapter='b'.repeat(70);
+ const trial=`[launcher] Wine Dev18 calibration: context=${context} adapter=${adapter} candidate=baseline target=30\n`;
+ const end=`[launcher] Wine Dev18 calibration end: context=${context} candidate=baseline clean=1\n`;
+ const [a,b]=await read(play+trial+line(200,5000000)+end+play+line(200,5000000));
+ assert.equal(a.graphicsClean,true);assert.equal(a.graphicsTrial.context,context);assert.equal(b.graphicsTrial,undefined);
+ const [bad]=await read(play+trial+trial+line(200,5000000)+end);assert.equal(bad.bad,1);
+ const [mismatch]=await read(play+trial+line(200,5000000)+end.replace('baseline','rr'));assert.equal(mismatch.bad,1);
+});

@@ -199,6 +199,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
+        Target::Field { .. } if matches!(var, "VODKA_DEV18_SUN_SHADOW" | "VODKA_DEV18_LOCAL_SHADOW" | "VODKA_DEV18_REFLECTION") =>
+            s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()

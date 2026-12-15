@@ -253,7 +253,12 @@ pub fn shader_opt() -> u32 {
     let passes = PASSES.get_or_init(|| {
         let mask = std::env::var("LARP_SHADER_OPT").ok();
         let fast = std::env::var("LARP_AMD_FAST_FP").ok();
-        ShaderPasses::new(mask.as_deref(), fast.as_deref())
+        let mut passes = ShaderPasses::new(mask.as_deref(), fast.as_deref());
+        if mask.is_none() && std::env::var("VODKA_DEV18_LIVE_RANGE").as_deref() == Ok("1") {
+            let bit = bitcode::opt::LIVE_RANGE;
+            passes.other |= bit; passes.radeon |= bit; passes.rx_9000 |= bit;
+        }
+        passes
     });
     if !host_is_amd() {
         passes.other
@@ -304,7 +309,7 @@ fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 
     } else {
         all
     };
-    parsed.map_or(default, |n| n & all)
+    parsed.map_or(default, |n| n & (all | bitcode::opt::LIVE_RANGE))
 }
 
 #[cfg(test)]

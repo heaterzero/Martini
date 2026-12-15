@@ -13,6 +13,8 @@ pub(crate) struct Plan {
     pub anisotropy: &'static str,
     pub console: &'static str,
     pub learning: Option<Learning>,
+    pub trial: Option<GraphicsTrial>,
+    pub trial_context: Option<GraphicsContext>,
 }
 
 pub(crate) fn target(mode: &str) -> Option<u32> {
@@ -45,7 +47,59 @@ pub(crate) fn seed(mode: &str, vram: Option<u64>, budget: Option<u64>, pixels: O
     Some(Plan { target, scale, quality, texture: if tier == 0 { "1" } else { "0" },
         anisotropy: if tier >= 2 { "16" } else if tier == 1 { "8" } else { "auto" },
         // Series X changes title pools and rendering behavior; do not infer safety from VRAM alone.
-        console: "series-s", learning: None })
+        console: "series-s", learning: None, trial: None, trial_context: None })
+}
+
+/// One launch-only experiment. The baseline also freezes adaptive changes.
+/// No arbitrary setting names, and no editing the title's saved INI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GraphicsTrial { Baseline, SeriesX, Sun, Local, Reflection, Draw, Rr, Fg }
+impl GraphicsTrial {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "baseline" => Self::Baseline, "series-x" => Self::SeriesX,
+            "sun-medium" => Self::Sun, "local-medium" => Self::Local,
+            "reflection-medium" => Self::Reflection, "draw-90" => Self::Draw,
+            "rr" => Self::Rr, "fg" => Self::Fg, _ => return None,
+        })
+    }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline", Self::SeriesX => "series-x",
+            Self::Sun => "sun-medium", Self::Local => "local-medium",
+            Self::Reflection => "reflection-medium", Self::Draw => "draw-90",
+            Self::Rr => "rr", Self::Fg => "fg",
+        }
+    }
+    pub(crate) fn eligible(self, vendor: Option<u32>, vram: Option<u64>, budget: Option<u64>, ram: Option<u64>, pixels: Option<u64>) -> bool {
+        match self {
+            Self::SeriesX => {
+                let gib = 1u64 << 30;
+                matches!(vendor, Some(0x10de | 0x1002 | 0x8086))
+                    && vram.is_some_and(|n| n >= 16*gib)
+                    && budget.is_some_and(|n| n >= 14*gib)
+                    && ram.is_some_and(|n| n >= 32*gib)
+                    && pixels.is_some_and(|p| p > 0 && p <= 2560*1440)
+            }
+            // Actual SDK availability is still checked by the runtime.
+            Self::Rr | Self::Fg => vendor == Some(0x10de),
+            _ => true,
+        }
+    }
+    fn apply(self, child: &mut Command) {
+        child.env("VODKA_ADAPTIVE_FPS", "0")
+            .env("VODKA_DEV16_WORKER_SWEEP", "0")
+            .env("VODKA_DEV15_CPU_CALIBRATION", "0");
+        match self {
+            Self::Sun => { child.env("VODKA_DEV18_SUN_SHADOW", "medium"); }
+            Self::Local => { child.env("VODKA_DEV18_LOCAL_SHADOW", "medium"); }
+            Self::Reflection => { child.env("VODKA_DEV18_REFLECTION", "medium"); }
+            Self::Draw => { child.env("LARP_DRAW_SCALE", "0.90"); }
+            Self::Rr => { child.env("LARP_UPSCALER", "dlss").env("LARP_RR", "on"); }
+            Self::Fg => { child.env("LARP_UPSCALER", "dlss").env("LARP_FRAME_GENERATOR", "dlss").env("LARP_FRAME_GENERATION", "2x"); }
+            Self::Baseline | Self::SeriesX => {}
+        }
+    }
 }
 
 impl Plan {
@@ -59,6 +113,13 @@ impl Plan {
             .env("LARP_FRAME_RATE", "60")
             .env("LARP_FRAME_GENERATION", "off")
             .env("LARP_RR", "off").env("LARP_XESS_FG", "0");
+        if let Some(trial) = self.trial {
+            trial.apply(child);
+            if let Some(context) = &self.trial_context {
+                child.env("VODKA_DEV18_TRIAL_ADAPTER", &context.adapter);
+            }
+            return;
+        }
         // A worker experiment compares fixed visual settings, not a concurrent
         // quality search. The ordinary Automatic mode is unchanged.
         if worker_requested() && !self.learning.as_ref().is_some_and(|l| l.worker_mode && l.veto) {
@@ -173,6 +234,21 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
         (key.starts_with("LARP_") || key.starts_with("VODKA_"))
             && !(worker_mode && key == "VODKA_DEV16_WORKER_SWEEP")
     }) { return None; }
+    let (adapter, key, title) = context_identity(config, hardware, plan, root, pixels, changes, worker_mode)?;
+    let at = now();
+    let history = load(&history_path(base), at);
+    let record = history.records.iter().find(|r| r.key == key);
+    let veto = record.is_some_and(|r| r.rejections >= 2);
+    let preferred = record.filter(|_| !veto).and_then(|r| r.successes.iter()
+        .filter(|s| s.sessions >= 2 && s.mean_fps >= f64::from(plan.target))
+        .map(|s| s.level).max());
+    let edges = record.map_or(0, |r| r.edges.iter().filter(|e| e.sessions>=2).fold(0u32, |mask,e| mask | (1u32<<e.bit)));
+    let worker_preferred = record.filter(|_| worker_mode && !veto).and_then(|r| r.worker.as_ref())
+        .filter(|w| w.sessions >= 2).map(|w| (w.full,w.selected));
+    Some(Learning { adapter, key, veto, preferred, edges, worker_mode, worker_preferred,
+        worker_title: worker_mode.then_some(title) })
+}
+fn context_identity(config: &crate::config::Config, hardware: &crate::hardware::Hardware, plan: &Plan, root: &Path, pixels: Option<u64>, changes: &crate::settings::Values, worker_mode: bool) -> Option<(String, String, crate::settings::Values)> {
     let adapter = hardware.adapter_identity.clone()?;
     let core = stamp(&config.paths.larp_exe)?;
     let game = stamp(&config.paths.game_dir.join(crate::config::GAME_EXE))?;
@@ -195,18 +271,84 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
         (hardware.refresh_hz, hardware.display_width, hardware.display_height, pixels),
         (plan.scale, plan.target, worker_mode), core, game, mods, config, &title)).ok()?;
     let key = format!("{:x}", Sha256::digest(bytes));
+    Some((adapter, key, title))
+}
+
+// Separate from live DLSS/worker learning. A measured, user-approved trial
+// is valid only for this exact launch fingerprint and a bounded lifetime.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphicsContext {
+    pub key: String,
+    pub adapter: String,
+    title: crate::settings::Values,
+}
+pub(crate) fn graphics_context(config: &crate::config::Config, hardware: &crate::hardware::Hardware, plan: &Plan, root: &Path, pixels: Option<u64>, changes: &crate::settings::Values) -> Option<GraphicsContext> {
+    let (adapter, key, title) = context_identity(config, hardware, plan, root, pixels, changes, false)?;
+    let mut runtimes = Vec::new();
+    for dir in [root.to_path_buf(), config.paths.game_dir.join("bin")] {
+        for sub in ["dlss", "fsr", "xess", "streamline"] {
+            let path = dir.join(sub);
+            // Count regular files only. A link or unrecognized tree refuses
+            // reuse instead of guessing about the active SDK binaries.
+            runtimes.push((path.clone(), mod_stamps(&path)?));
+        }
+    }
+    let shaders = match crate::pcsetup::resolve_shader_replace_dir(config, root) {
+        Some(path) => mod_stamps(&path)?,
+        None if config.paths.shader_replace.as_os_str().is_empty() => Vec::new(),
+        None => return None,
+    };
+    let bytes = serde_json::to_vec(&("dev18-graphics-v1",key,plan.texture,plan.anisotropy,hardware.vram_bytes,runtimes,shaders)).ok()?;
+    Some(GraphicsContext { key: format!("{:x}", Sha256::digest(bytes)), adapter, title })
+}
+impl GraphicsContext {
+    pub(crate) fn unchanged(&self, data: &Path) -> bool {
+        crate::settings::load(data).is_ok_and(|title| title == self.title)
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct GraphicsChoice { version: u32, context: String, candidate: String, target: u32, created_at: u64 }
+fn read_choice(path: &Path) -> Option<GraphicsChoice> {
+    std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= 16*1024)?;
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    if value.get("verdict")?.as_str()? != "candidate-for-confirmation"
+        || !(2..=8).contains(&value.get("summaries")?.as_array()?.len()) { return None; }
+    serde_json::from_value(value).ok()
+}
+fn valid_choice(choice: &GraphicsChoice, context: &GraphicsContext, target: u32, at: u64) -> Option<GraphicsTrial> {
+    if choice.version != 1 || choice.context != context.key || choice.target != target
+        || !at.checked_sub(choice.created_at).is_some_and(|age| age <= TTL) { return None; }
+    let trial = GraphicsTrial::parse(&choice.candidate)?;
+    // FG is never a candidate for a native-FPS recommendation.
+    (!matches!(trial, GraphicsTrial::Baseline | GraphicsTrial::Fg)).then_some(trial)
+}
+pub(crate) fn calibrated_choice(base: &Path, context: &GraphicsContext, target: u32) -> Option<GraphicsTrial> {
+    let choice = read_choice(&base.join("wine-graphics-calibration.json"))?;
     let at = now();
-    let history = load(&history_path(base), at);
-    let record = history.records.iter().find(|r| r.key == key);
-    let veto = record.is_some_and(|r| r.rejections >= 2);
-    let preferred = record.filter(|_| !veto).and_then(|r| r.successes.iter()
-        .filter(|s| s.sessions >= 2 && s.mean_fps >= f64::from(plan.target))
-        .map(|s| s.level).max());
-    let edges = record.map_or(0, |r| r.edges.iter().filter(|e| e.sessions>=2).fold(0u32, |mask,e| mask | (1u32<<e.bit)));
-    let worker_preferred = record.filter(|_| worker_mode && !veto).and_then(|r| r.worker.as_ref())
-        .filter(|w| w.sessions >= 2).map(|w| (w.full,w.selected));
-    Some(Learning { adapter, key, veto, preferred, edges, worker_mode, worker_preferred,
-        worker_title: worker_mode.then_some(title) })
+    let trial = valid_choice(&choice, context, target, at)?;
+    if load_graphics_rejections(base, at).iter().any(|rejected|
+        rejected.candidate == choice.candidate && valid_choice(rejected,context,target,at).is_some()) {
+        return None;
+    }
+    Some(trial)
+}
+fn load_graphics_rejections(base: &Path, at: u64) -> Vec<GraphicsChoice> {
+    let path = base.join("wine-graphics-rejection.json");
+    let mut records: Vec<GraphicsChoice> = std::fs::metadata(&path).ok().filter(|m| m.is_file() && m.len() <= 16*1024)
+        .and_then(|_| std::fs::read(&path).ok()).and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+    if records.len() > 32 { return Vec::new(); }
+    records.retain(|r| r.version == 1 && r.context.len() == 64 && r.context.bytes().all(|b|b.is_ascii_hexdigit())
+        && GraphicsTrial::parse(&r.candidate).is_some() && matches!(r.target,30|45|60)
+        && at.checked_sub(r.created_at).is_some_and(|age| age <= TTL));
+    records
+}
+pub(crate) fn quarantine_graphics(base: &Path, context: &GraphicsContext, target: u32, trial: GraphicsTrial) -> anyhow::Result<()> {
+    let at = now();
+    let mut records = load_graphics_rejections(base, at);
+    records.retain(|r| r.context != context.key || r.target != target || r.candidate != trial.name());
+    records.push(GraphicsChoice { version:1, context:context.key.clone(), candidate:trial.name().into(), target, created_at:at });
+    records.sort_by_key(|r|std::cmp::Reverse(r.created_at)); records.truncate(32);
+    crate::settings::atomic_write(&base.join("wine-graphics-rejection.json"), &serde_json::to_vec_pretty(&records)?)
 }
 pub(crate) fn record_rejection(base: &Path, learning: &Learning) -> anyhow::Result<()> {
     record_rejection_count(base, learning, 1)
@@ -339,6 +481,51 @@ mod tests {
         assert!(load(&history_path(tmp.path()), now()).records[0].worker.is_none());
         assert!(record_outcome(tmp.path(), &l, Some((2,40.)),0).is_err());
     }
+    #[test]
+    fn calibration_profile_is_context_bounded_and_quarantined() {
+        let context = GraphicsContext { key:"a".repeat(64), adapter:"adapter".into(), title:Default::default() };
+        let temp = tempfile::tempdir().unwrap();
+        let at = now();
+        let mut choice = GraphicsChoice { version:1, context:context.key.clone(), candidate:"series-x".into(), target:30, created_at:at };
+        assert_eq!(valid_choice(&choice,&context,30,at),Some(GraphicsTrial::SeriesX));
+        assert!(valid_choice(&choice,&context,45,at).is_none());
+        assert!(valid_choice(&choice,&context,30,at+TTL+1).is_none());
+        choice.candidate = "fg".into();
+        assert!(valid_choice(&choice,&context,30,at).is_none());
+        choice.candidate = "series-x".into();
+        let mut profile = serde_json::to_value(&choice).unwrap();
+        profile["verdict"] = serde_json::json!("candidate-for-confirmation");
+        profile["summaries"] = serde_json::json!([{},{}]);
+        crate::settings::atomic_write(&temp.path().join("wine-graphics-calibration.json"),&serde_json::to_vec(&profile).unwrap()).unwrap();
+        assert_eq!(calibrated_choice(temp.path(),&context,30),Some(GraphicsTrial::SeriesX));
+        quarantine_graphics(temp.path(),&context,30,GraphicsTrial::SeriesX).unwrap();
+        quarantine_graphics(temp.path(),&context,30,GraphicsTrial::Draw).unwrap();
+        assert!(calibrated_choice(temp.path(),&context,30).is_none());
+    }
+    #[test]
+    fn graphics_trials_are_exclusive_and_memory_gated() {
+        let x = GraphicsTrial::SeriesX;
+        assert!(x.eligible(Some(0x10de), Some(16*G), Some(14*G), Some(32*G), Some(1920*1080)));
+        for (v,b,r,p) in [(8*G,14*G,32*G,1920*1080),(16*G,7*G,32*G,1920*1080),
+            (16*G,14*G,16*G,1920*1080),(16*G,14*G,32*G,3840*2160)] {
+            assert!(!x.eligible(Some(0x10de),Some(v),Some(b),Some(r),Some(p)));
+        }
+        assert!(!x.eligible(Some(0x10de),Some(16*G),None,Some(32*G),Some(1920*1080)));
+        assert!(!GraphicsTrial::Rr.eligible(Some(0x1002),None,None,None,None));
+        assert!(GraphicsTrial::parse("fg,rr").is_none());
+        let mut plan = seed("automatic", Some(16*G), Some(14*G), Some(1920*1080)).unwrap();
+        for trial in [GraphicsTrial::Baseline, GraphicsTrial::Rr, GraphicsTrial::Fg, GraphicsTrial::Reflection] {
+            plan.trial = Some(trial);
+            let mut child = Command::new("unused"); plan.apply_env(&mut child);
+            let get = |key: &str| child.get_envs().find(|(k,_)| *k == key).and_then(|(_,v)|v).unwrap_or_default().to_string_lossy().into_owned();
+            assert_eq!(get("VODKA_ADAPTIVE_FPS"), "0");
+            assert_eq!(get("VODKA_DEV16_WORKER_SWEEP"), "0");
+            assert_eq!(get("LARP_RR"), if trial == GraphicsTrial::Rr {"on"} else {"off"});
+            assert_eq!(get("LARP_FRAME_GENERATION"), if trial == GraphicsTrial::Fg {"2x"} else {"off"});
+            assert_eq!(get("VODKA_DEV18_REFLECTION"), if trial == GraphicsTrial::Reflection {"medium"} else {""});
+        }
+    }
+
     #[test]
     fn seeds_are_bounded_and_targets_are_independent_of_cap() {
         assert!(seed("manual", Some(32*G), None, Some(1920*1080)).is_none());
