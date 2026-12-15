@@ -97,6 +97,9 @@ import './mods.css'
 import './theme.css'
 import './style.css'
 import './shell.css'
+import './signature.css'
+import './motion.css'
+import { setMotion } from './motion'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
@@ -203,7 +206,9 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (state.updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
-    if (target.dataset.benchmarkProfile && target instanceof HTMLInputElement) {
+    if (target.dataset.motionChoice !== undefined) {
+      setMotion(target.value)
+    } else if (target.dataset.benchmarkProfile && target instanceof HTMLInputElement) {
       void importWineBenchmark(target)
     } else if (target.dataset.runnerField) {
       void editRunner(target.dataset.runnerField, target.value).catch(error => setNotice(error, true))

@@ -58,6 +58,7 @@ import {
   tx,
 } from './render'
 import { state } from './state'
+import { animatePage, initMotion, readMotion } from './motion'
 import { type ProcessKind, type Tab } from './types'
 import { esc } from './ui'
 import { connectViews, type Page } from './views'
@@ -181,6 +182,8 @@ function updateChrome(): void {
   }
 }
 
+let paletteOpener: HTMLElement | null = null
+
 function setPaletteOpen(next: boolean): void {
   state.paletteOpen = next
   const frame = el('app-frame')
@@ -188,18 +191,23 @@ function setPaletteOpen(next: boolean): void {
   const drawer = el('palette-drawer')
   const backdrop = el('drawer-backdrop')
   const trigger = el('palette-trigger')
+  const railTrigger = el('rail-appearance')
+  if (next) paletteOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   if (drawer) {
     drawer.classList.toggle('open', next)
     drawer.setAttribute('aria-hidden', String(!next))
   }
   if (backdrop) backdrop.classList.toggle('open', next)
   if (trigger) trigger.setAttribute('aria-expanded', String(next))
+  if (railTrigger) railTrigger.setAttribute('aria-expanded', String(next))
 
   if (next) {
     drawPaletteDrawer()
     drawer?.querySelector<HTMLElement>('button, input')?.focus()
   } else {
-    trigger?.focus()
+    if (paletteOpener?.isConnected) paletteOpener.focus()
+    else (trigger ?? railTrigger)?.focus()
+    paletteOpener = null
   }
 }
 
@@ -255,6 +263,13 @@ function drawPaletteDrawer(): void {
   }).join('')
 
   replaceContent(body, `
+    <div>
+      <label for="signature-motion" class="signature-motion-label">${tx('Animations')}</label>
+      <select class="select-native signature-motion-select" id="signature-motion" data-motion-choice>
+        ${(['full', 'reduced', 'off'] as const).map(mode => `<option value="${mode}"${readMotion() === mode ? ' selected' : ''}>${tx(mode === 'full' ? 'Full' : mode === 'reduced' ? 'Reduced' : 'Off')}</option>`).join('')}
+      </select>
+      <p class="signature-motion-note">${tx('System reduced-motion settings take priority.')}</p>
+    </div>
     <div>
       <div class="drawer-section-label">${tx('Color Presets')}</div>
       <div class="preset-list">${presetsHtml}</div>
@@ -415,6 +430,8 @@ function selectTab(destination: string, focus = false): void {
     if (state.tab === 'Mods') state.mods = undefined
     if (state.notice && !state.notice.error) setNotice()
     renderPane()
+    const pane = el('pane')
+    if (typeof pane?.animate === 'function' && !state.process?.active) animatePage(pane)
     const canvas = el('canvas')
     if (canvas) canvas.scrollTop = 0
     if (state.tab === 'Settings' || state.tab === 'Play') void refreshSettings()
@@ -662,10 +679,12 @@ async function syncWindowMaxState(): Promise<void> {
 }
 
 function mountShell(): void {
+  initMotion()
   state.tab = normalizeTab(state.tab)
   app.innerHTML = `
     <div class="app-frame" id="app-frame">
       <div class="titlebar" data-tauri-drag-region>
+        <div class="signature-title" data-tauri-drag-region><strong data-tauri-drag-region>Martini</strong><bdi class="signature-version" data-tauri-drag-region>v${esc(state.boot?.appVersion ?? '')}</bdi></div>
         <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
           <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
           <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
@@ -676,6 +695,7 @@ function mountShell(): void {
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
           <div class="wordmark" data-tauri-drag-region aria-label="Martini">
+            <svg class="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" data-tauri-drag-region><path d="M5 8h22L16 20ZM16 20v8M10 28h12M21 11l7-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h14l-7 8Z" fill="var(--accent)"/><circle cx="22" cy="10" r="2.4" fill="var(--accent)" stroke="currentColor"/></svg>
             <span class="wordmark-name" data-tauri-drag-region>Martini</span>
             <span class="wordmark-by" data-tauri-drag-region>Alpha</span>
           </div>
@@ -694,6 +714,7 @@ function mountShell(): void {
             ).join('')}
           </nav>
           <div class="rail-footer">
+            <button type="button" class="nav-item signature-appearance" id="rail-appearance" data-action="open-palette" aria-haspopup="dialog" aria-expanded="false" aria-controls="palette-drawer" title="${tx('Appearance')}">${icons.palette}<span class="nav-label">${tx('Appearance')}</span></button>
             ${updateMenu()}
           </div>
         </aside>

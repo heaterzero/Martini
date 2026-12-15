@@ -1,0 +1,13 @@
+/* No continuous decorative animations or timer-driven rendering. */
+.nav-item[aria-selected="true"]::before { animation: signature-marker 160ms ease-out both; }
+@keyframes signature-marker { from { opacity: .3; transform: scaleY(.55); } to { opacity: 1; transform: scaleY(1); } }
+.wordmark-mark { animation: signature-logo 300ms ease-out both; }
+@keyframes signature-logo { from { opacity: .25; } to { opacity: 1; } }
+.action-menu:popover-open { animation: signature-menu 120ms ease-out both; }
+@keyframes signature-menu { from { opacity: .5; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+:root[data-motion="reduced"] :is(.wordmark-mark, .action-menu, .dot, .progress-fill, .update-banner-fill),
+:root[data-motion="reduced"] .nav-item::before { animation: none !important; }
+:root[data-motion="reduced"] .btn-launch:not(:disabled):active { transform: none; }
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after,
+:root:has(.btn-launch.is-running) *, :root:has(.btn-launch.is-running) *::before, :root:has(.btn-launch.is-running) *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
