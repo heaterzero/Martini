@@ -2372,7 +2372,9 @@ struct Queue {
     queued: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
     /// Shaders whose first pipeline is still being made, and by which
-    /// worker, until that worker pops again ([`Queue::done`]).
+    /// worker, until that worker pops again ([`Queue::done`]). Sorted by
+    /// stage key, so graphics lookahead need not linearly scan every worker
+    /// for every stage of every candidate.
     compiling: Vec<(usize, usize)>,
     bulk_limit: BulkLimit,
     // Only opt-in reserves can grow the fitted pool. The first phase to
@@ -2556,6 +2558,14 @@ impl Queue {
         Some(prev == NOT_QUEUED)
     }
 
+    fn track_compiling(&mut self, worker: usize, key: usize) {
+        // `begin` calls this only for a stage first claimed under QUEUE.
+        // Keep one entry per key; preserve its first owner defensively.
+        if let Err(at) = self.compiling.binary_search_by_key(&key, |&(_, stage)| stage) {
+            self.compiling.insert(at, (worker, key));
+        }
+    }
+
     fn begin(&mut self, worker: usize, p: &Pending) {
         for (key, started) in p.stage_keys() {
             // The queue lock serializes first use. Only a quad pixel
@@ -2564,7 +2574,7 @@ impl Queue {
             let seen = started.load(Ordering::Relaxed);
             if seen & mask == 0 {
                 started.store(seen | mask, Ordering::Relaxed);
-                self.compiling.push((worker, key));
+                self.track_compiling(worker, key);
             }
         }
         p.queue_state.store(MAKING, Ordering::Relaxed);
@@ -2616,7 +2626,9 @@ impl Queue {
                 .take(GRAPHICS_SCAN)
                 .position(|p| {
                     p.queue_state.load(Ordering::Relaxed) == QUEUED
-                        && !p.stage_keys().any(|(k, _)| compiling.iter().any(|&(_, c)| c == k))
+                        && !p.stage_keys().any(|(k, _)| {
+                            compiling.binary_search_by_key(&k, |&(_, stage)| stage).is_ok()
+                        })
                 })
                 .unwrap_or(0)
         };
@@ -4061,6 +4073,22 @@ mod tests {
         assert_ne!(after, before);
         let bytes = format!("vertex0123456789abcdef{}", state.describe());
         assert_eq!(after.as_ref(), &blake3::hash(bytes.as_bytes()).to_hex()[..32]);
+    }
+
+    #[test]
+    fn compilation_stage_index_stays_sorted_and_retains_first_owner() {
+        let mut queue = Queue::new();
+        for (worker, key) in [(2, 80), (1, 11), (2, 10), (3, 81), (9, 11)] {
+            queue.track_compiling(worker, key);
+        }
+        assert_eq!(queue.compiling, [(2, 10), (1, 11), (2, 80), (3, 81)]);
+        queue.done(2);
+        assert_eq!(queue.compiling, [(1, 11), (3, 81)]);
+        assert!(queue.compiling.binary_search_by_key(&11, |&(_, key)| key).is_ok());
+        assert!(queue.compiling.binary_search_by_key(&80, |&(_, key)| key).is_err());
+        queue.done(1);
+        queue.done(3);
+        assert!(queue.compiling.is_empty());
     }
 
     #[test]

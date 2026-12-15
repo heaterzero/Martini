@@ -1017,11 +1017,19 @@ fn valid_tag_extent(extent: Extent, width: u64, height: u32) -> bool {
 /// copies each there.
 pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vectors: Tag, hudless: Option<Tag>, distortion: Option<Tag>) -> bool {
     let Some(api) = api() else { return false };
-    for t in [Some(&depth), Some(&vectors), hudless.as_ref(), distortion.as_ref()].into_iter().flatten() {
-        // SAFETY: a live texture of ours. Reject invalid inputs rather than
-        // tagging an empty or out-of-bounds extent for generation.
+    // Describe each live resource once, validating the same dimensions we
+    // pass to Streamline. Keep all resources on the stack until the SDK call.
+    let mut inputs: [Option<(Resource, u32, Extent)>; 4] = [None, None, None, None];
+    for (slot, (tag, kind)) in inputs.iter_mut().zip([
+        (Some(&depth), BUFFER_DEPTH),
+        (Some(&vectors), BUFFER_MOTION_VECTORS),
+        (hudless.as_ref(), BUFFER_HUDLESS),
+        (distortion.as_ref(), BUFFER_DISTORTION),
+    ]) {
+        let Some(t) = tag else { continue };
+        // SAFETY: a live texture of ours. Reject invalid inputs before tagging.
         let desc = unsafe { t.texture.GetDesc() };
-        if !valid_tag_extent(t.extent, desc.Width, desc.Height) {
+        if !valid_tag_extent(t.extent, desc.Width, desc.Height) || desc.Width > u64::from(u32::MAX) {
             static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, Relaxed) {
                 tracing::warn!(frame, width = t.extent.width, height = t.extent.height,
@@ -1030,12 +1038,7 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
             }
             return false;
         }
-    }
-    let Some(token) = token(api, frame) else { return false };
-    let resource = |t: &Tag| {
-        // SAFETY: a live texture of ours.
-        let desc = unsafe { t.texture.GetDesc() };
-        Resource {
+        *slot = Some((Resource {
             base: Base::new(Guid(0x3a9d70cf, 0x2418, 0x4b72, [0x83, 0x91, 0x13, 0xf8, 0x72, 0x1c, 0x72, 0x61]), 1),
             kind: 0,
             native: t.texture.as_raw(),
@@ -1052,14 +1055,9 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
             usage: 0,
             internal_flags: 0,
             reserved: 0,
-        }
-    };
-    let mut inputs = [
-        Some((resource(&depth), BUFFER_DEPTH, depth.extent)),
-        Some((resource(&vectors), BUFFER_MOTION_VECTORS, vectors.extent)),
-        hudless.as_ref().map(|h| (resource(h), BUFFER_HUDLESS, h.extent)),
-        distortion.as_ref().map(|d| (resource(d), BUFFER_DISTORTION, d.extent)),
-    ];
+        }, kind, t.extent));
+    }
+    let Some(token) = token(api, frame) else { return false };
     let mut tags = std::array::from_fn::<ResourceTag, 4, _>(|_| ResourceTag {
         base: Base::new(Guid(0x4c6a5aad, 0xb445, 0x496c, [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53]), 1),
         resource: std::ptr::null_mut(),
