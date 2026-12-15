@@ -58,7 +58,7 @@ import {
   tx,
 } from './render'
 import { state } from './state'
-import { animatePage, initMotion, readMotion } from './motion'
+import { animatePage, initMotion, readMotion, setMotionSuspended } from './motion'
 import { type ProcessKind, type Tab } from './types'
 import { esc } from './ui'
 import { connectViews, type Page } from './views'
@@ -149,6 +149,7 @@ function updateChrome(): void {
   if (consoleDot) consoleDot.hidden = !state.process?.active
 
   updateActionbar()
+  setMotionSuspended(!!state.process?.active && state.process.kind === 'play')
   if (state.tab !== 'Play') el('play-facts')?.setAttribute('hidden', '')
   const titleEl = el('topbar-title')
   const metaEl = el('topbar-meta')
@@ -431,7 +432,7 @@ function selectTab(destination: string, focus = false): void {
     if (state.notice && !state.notice.error) setNotice()
     renderPane()
     const pane = el('pane')
-    if (typeof pane?.animate === 'function' && !state.process?.active) animatePage(pane)
+    if (pane) animatePage(pane)
     const canvas = el('canvas')
     if (canvas) canvas.scrollTop = 0
     if (state.tab === 'Settings' || state.tab === 'Play') void refreshSettings()
@@ -684,7 +685,7 @@ function mountShell(): void {
   app.innerHTML = `
     <div class="app-frame" id="app-frame">
       <div class="titlebar" data-tauri-drag-region>
-        <div class="signature-title" data-tauri-drag-region><strong data-tauri-drag-region>Martini</strong><bdi class="signature-version" data-tauri-drag-region>v${esc(state.boot?.appVersion ?? '')}</bdi></div>
+        <div class="signature-title" data-tauri-drag-region><svg class="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" data-tauri-drag-region><path d="M5 8h22L16 20ZM16 20v8M10 28h12M21 11l7-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h14l-7 8Z" fill="var(--accent)"/><circle cx="22" cy="10" r="2.4" fill="var(--accent)" stroke="currentColor"/></svg><strong data-tauri-drag-region>Martini</strong><bdi class="signature-version" data-tauri-drag-region>v${esc(state.boot?.appVersion ?? '')}</bdi></div>
         <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
           <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
           <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
@@ -694,11 +695,7 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="Martini">
-            <svg class="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" data-tauri-drag-region><path d="M5 8h22L16 20ZM16 20v8M10 28h12M21 11l7-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h14l-7 8Z" fill="var(--accent)"/><circle cx="22" cy="10" r="2.4" fill="var(--accent)" stroke="currentColor"/></svg>
-            <span class="wordmark-name" data-tauri-drag-region>Martini</span>
-            <span class="wordmark-by" data-tauri-drag-region>Alpha</span>
-          </div>
+          
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${Object.entries(pages).map(
               ([id, item]) => `

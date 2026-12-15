@@ -27,6 +27,14 @@ Before changing the archive names, audit and update the following together:
 
 No change to the already verified v0.3.0 artifact. Final packaging rename remains open until those checks pass.
 
+## Signature visual and motion acceptance
+
+Tester feedback: the compiled v0.3.0 launcher still feels like VODKA and its motion is not perceptible. The first pass reused the inherited shell geometry; its 140 ms / 3 px transitions were intentionally subtle and could be disabled by accessibility/visibility rules. CI passing did not validate appearance.
+
+Revised source stages a single logo/title region across the full title bar, distinct rail, readiness chips, bordered graphics surface, aligned controls and more visible 260 ms page transitions, startup logo/rail reveal and menu/drawer motion. Full/Reduced/Off and system reduced-motion handling remain; gameplay suspends motion including Web Animations. This is not a claim that the new compiled launcher has been visually approved.
+
+Release gate: actual compiled Windows screenshots and interaction recordings of all six pages, first-run/ready/error screens, Full/Reduced/Off and Windows accessibility settings at supported window sizes and DPI. Check both executable icons, taskbar/window identity and packaged names; preserve proper VODKA attribution but eliminate unintentional upstream branding. No mockup or passing unit test substitutes for actual launcher review.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |
