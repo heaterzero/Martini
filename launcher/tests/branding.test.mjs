@@ -19,9 +19,9 @@ test('Wine default theme is consistent in launcher CSS, palette and overlay', ()
 })
 
 test('Wine launcher branding retains upstream attribution and compatibility IDs', () => {
-  const main = read('../src/main.ts')
+  const main = read('../src/shell.ts') + read('../src/updates.ts')
   assert.match(main, /class="wordmark-name"[^>]*>Wine<\/span>/)
-  assert.match(main, /class="wordmark-by"[^>]*VODKA.*by skuza/)
+  assert.match(main, /class="wordmark-by"[^>]*>VODKA.*by skuza/)
   assert.match(read('../index.html'), /<title>Wine<\/title>/)
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'))
   assert.equal(conf.productName, 'Wine')
@@ -31,7 +31,7 @@ test('Wine launcher branding retains upstream attribution and compatibility IDs'
 
 
 test('Wine navigation omits community and donation buttons but retains update control', () => {
-  const main = read('../src/main.ts')
+  const main = read('../src/shell.ts') + read('../src/updates.ts')
   assert.doesNotMatch(main, /class="rail-link (fluxer|kofi)"/)
   assert.match(main, /id="rail-update-btn"/)
 })

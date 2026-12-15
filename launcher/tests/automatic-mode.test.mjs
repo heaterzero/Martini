@@ -5,9 +5,9 @@ import test from 'node:test'
 import ts from 'typescript'
 import { graphicsTabFields, advancedEngineFields, launchFields } from '../src/controls.ts'
 const read = p => readFileSync(new URL(p, import.meta.url), 'utf8')
-const source = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
+const source = ts.createSourceFile('settings.ts', read('../src/pages/settings.ts') + '\n' + read('../src/wine-policy.ts').replace('export const', 'const') + '\n' + read('../src/render.ts'), ts.ScriptTarget.Latest, true)
 const parts = source.statements.filter(n => (ts.isFunctionDeclaration(n) && ['setLaunchOptionValue','launchChoiceLabel'].includes(n.name?.text)) || (ts.isVariableStatement(n) && n.declarationList.declarations[0].name.getText() === 'AUTO_MANAGED_KEYS'))
-const code = ts.transpileModule(parts.map(n => n.getText()).join('\n'), {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText
+const code = ts.transpileModule('const state = globalThis;\n' + parts.map(n => n.getText()).join('\n'), {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText
 function fixture() {
   const config = { launch:{performanceMode:'automatic',console:'series-s',textureStability:'off'} }
   const saves=[]
@@ -33,7 +33,7 @@ test('everyday Graphics has a single mode selection; manual texture controls are
     assert.equal(graphicsTabFields.includes(key),false)
     assert.equal(advancedEngineFields.includes(key),true)
   }
-  assert.match(read('../src/main.ts'), /Developer diagnostics & profiles/)
+  assert.match(read('../src/pages/settings/rows.ts'), /DLSS and performance/)
   assert.match(read('../src-tauri/src/config.rs'), /performance_mode: "automatic"\.into\(\)/)
-  assert.match(read('../src-tauri/src/process.rs'), /config\.launch\.apply_performance_mode/)
+  assert.match(read('../src-tauri/src/process/plan.rs'), /config\.launch\.apply_performance_mode/)
 })
