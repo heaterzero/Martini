@@ -10,6 +10,7 @@ Martini is an independently maintained Windows x64 graphics compatibility layer 
 Martini was previously developed under the name Wine. The new identity uses olive green, champagne gold and charcoal, and is independent of WineHQ.
 
 [![Martini v0.2.0 Alpha — CI passed](https://img.shields.io/badge/Martini-v0.2.0%20Alpha%20CI%20Passed-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/actions)
+[![Signature v0.3.0 — candidate CI passed](https://img.shields.io/badge/Signature-v0.3.0%20Candidate%20CI%20Passed-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/actions/runs/49545667743)
 [![License: GPL v3 or later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
 
 [Releases](https://github.com/heaterzero/Martini/releases) · [Report an issue](https://github.com/heaterzero/Martini/issues) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
@@ -25,6 +26,16 @@ Martini was previously developed under the name Wine. The new identity uses oliv
 This alpha includes VRAM and RAM pressure-management changes, experimental Ray Reconstruction and Neural Rendering recovery improvements, Frame Warp support and Martini branding. CI does not establish GPU performance gains or real-world rendering stability. Please report reproducible issues with hardware, driver, settings and logs.
 
 Historical Wine-named archives are not the current Martini build. The earlier v0.1.0 tag has a legacy filename mismatch; use the published v0.2.0 release instead.
+
+## Martini v0.3.0 — Signature (development candidate)
+
+**Windows CI passed on December 15, 2026. Not publicly released.** Signature refines the launcher with a compact desktop layout, Martini glass mark, title bar and sidebar, persistent Full/Reduced/Off animations, system reduced-motion support, an Appearance shortcut, dedicated Prepare shaders control and translations for all 12 supported non-English locales. The v0.2.0 rendering engine and stock replacements are unchanged; no new native FPS gain is claimed.
+
+- [CI build and artifact](https://github.com/heaterzero/Martini/actions/runs/49545667743) · [Exact candidate source](https://github.com/heaterzero/Martini/tree/3d7e28e2a90dc32a83bdb367861f51d756a03348)
+- [Temporary Windows x64 CI artifact](https://github.com/heaterzero/Martini/actions/runs/49545667743/artifacts/16885106693) — sign in to GitHub; expires December 29, 2026 (13:30 UTC). Extract the outer artifact and verify `Martini-0.3.0-Alpha-Windows-x64.zip` against its included `SHA256SUMS.txt`.
+- [Validation and candidate notes](https://github.com/heaterzero/Martini/blob/martini-v0.3.0/docs/development/SIGNATURE.md)
+
+CI verified all 182 stock shader replacements, 185 frontend tests, 301 enabled Rust launcher tests (8 ignored), runtime regression tests, portable package identity and archive checksums. Hands-on launcher, save/mod upgrade and GPU validation remain outstanding. The public v0.2.0 download above remains the recommended published alpha.
 
 ## Getting started
 
@@ -57,9 +68,7 @@ These are individual Dev19-era observations, not a controlled performance compar
 
 ## Development
 
-**v0.3.0 Signature is in development on this branch.** The released v0.2.0 Alpha download above remains the validated public build. Signature introduces a refined launcher shell, compact controls, distinct Martini branding and optional animations. Windows CI and hands-on UI validation are required before publication.
-
-**Current milestone: Martini v0.2.0 Alpha (Dev20).** Priorities include reducing CPU submission overhead, shader and pipeline stalls, texture flicker and memory pressure, and improving frame pacing and graphics feature stability. The new branch retains the earlier Dev20 work and experimental Frame Warp source. Windows compilation, enabled regression tests and portable packaging have passed. Hardware validation remains outstanding. The next planned milestone is v0.3.0, focusing on the launcher design.
+**Signature v0.3.0:** CI-validated candidate; hardware and hands-on UI validation remain outstanding. The next development work is a consolidated stability and quality audit, rather than a sequence of minor public builds. See the [audit branch](https://github.com/heaterzero/Martini/tree/martini-consolidated-audit), [release policy](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/ROADMAP.md) and [working audit ledger](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/docs/development/CONSOLIDATED-AUDIT.md). The audit fixes are separate from the verified Signature candidate.
 
 - [Development status](docs/development/DEV20.md) — implementation, tests and outstanding work
 - [Roadmap](ROADMAP.md) — performance and stability goals
@@ -70,7 +79,7 @@ We welcome reproducible bug reports, performance comparisons at identical graphi
 
 ### Building from source
 
-For the current development branch, install the pinned Rust toolchain, Visual Studio C++ x64 build tools and Windows SDK, Node.js 24, pnpm 11 and WebView2. Use the documented stock shader verification and build scripts:
+For the branch you intend to build, install the pinned Rust toolchain, Visual Studio C++ x64 build tools and Windows SDK, Node.js 24, pnpm 11 and WebView2. Use the documented stock shader verification and build scripts:
 
 ```powershell
 .\scripts\verify-stock-shaders.ps1
@@ -81,7 +90,7 @@ finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue
 .\scripts\export-martini-alpha.ps1
 ```
 
-These commands apply to the current development branch. See [stock shader verification](ci/README.md) and the [development status](docs/development/DEV20.md) for limitations. The runtime retains upstream compatibility version metadata and paths; public Martini versions are independent of that metadata. The Windows workflow builds only in the canonical owner repository, validates the portable package and exports a CI artifact without automatically publishing releases.
+These commands build the checked-out source; the Signature artifact above is tied to its exact candidate commit. See [stock shader verification](ci/README.md) and the [development status](docs/development/DEV20.md) for limitations. The runtime retains upstream compatibility version metadata and paths; public Martini versions are independent of that metadata. The Windows workflow builds only in the canonical owner repository, validates the portable package and exports a CI artifact without automatically publishing releases.
 
 ## License and acknowledgments
 

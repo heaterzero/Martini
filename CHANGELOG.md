@@ -8,7 +8,7 @@
 - Completed animation setting translations for all 12 supported non-English locales.
 - Retained the v0.2.0 rendering engine, stock shader replacements and compatibility identifiers.
 
-Development candidate; no new native FPS uplift is claimed. Portable release validation and hands-on UI/GPU testing are still required.
+Development candidate; no new native FPS uplift is claimed. [Windows CI and portable package validation passed](https://github.com/heaterzero/Martini/actions/runs/49545667743) on December 15, 2026. Hands-on UI/GPU and upgrade testing remain outstanding. See [candidate notes](docs/development/SIGNATURE.md). Not publicly released.
 
 ## Wine v0.1.0 Alpha — 2026-12-15
 

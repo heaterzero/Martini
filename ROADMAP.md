@@ -1,17 +1,15 @@
-# Wine roadmap
+# Martini roadmap
 
-The first published release is [v0.1.0 Alpha](https://github.com/heaterzero/Wine/releases/tag/v0.1.0-alpha), based on Dev19. The proposed v0.2.0 Alpha is the Dev20 performance and stability work in progress; its scope and release date depend on validation.
+## Release status
 
-Implementation must be based on measured bottlenecks, not projected gains. See [development status](docs/development/DEV20.md) for the current checkpoint.
+- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): current public Windows release.
+- [v0.3.0 Signature candidate](https://github.com/heaterzero/Martini/actions/runs/49545667743): Windows CI and packaging passed; hands-on UI/GPU and upgrade validation remain outstanding. Not publicly released.
+- [Consolidated stability and quality audit](https://github.com/heaterzero/Martini/tree/martini-consolidated-audit): separate development branch; review in progress, not part of the Signature candidate.
 
-| Priority | Work | Acceptance criteria |
-| --- | --- | --- |
-| P0 | FG presentation, frame ordering, safe mode changes and lifetimes | No ordering errors or pacer timeouts in controlled validation; preserve supported modes |
-| P0 | First-fault diagnostics and D3D12 SDK initialization | Retain earliest relevant fatal fault; validate SDK dependencies and configuration |
-| P1 | Command preparation and thin_wait | Attribute critical-path work and synchronization; retain ordering and barriers |
-| P1 | Pipeline preparation and caching | Deduplicate requests, prioritize imminent draws, preserve valid cache entries, measure warm/cold starts |
-| P1 | Rendering correctness and RR/NR/FG compatibility | Valid resource tracking, descriptors and indirect commands; safe fallbacks |
-| P1 | Memory and texture residency | Reduce redundant allocations and copies; no visual regressions |
-| P2 | Shader translation, tuning and recovery | Profile before modifying; reversible policies, Quality Lock, no silent quality reductions |
+## Development policy
 
-Preserve verified Dev19 improvements and the stock replacement set. Test enabled regression cases, build on Windows and run repeatable matched-scene native-FPS benchmarks separately from generated FPS. Use isolated commits, preserve existing saves/mods/settings/caches, and document all limitations. The goal is consistent native 60 FPS where feasible, improved low-percentile frame rates and fewer hitches at identical graphics settings. No improvement is claimed until measured.
+Martini groups substantial changes into integrated milestones rather than publishing a new version for every minor fix. Use individual reviewable commits and targeted test-only checks, followed by full regression, packaging and hardware validation for the integrated candidate. Security, data-loss and launch-blocking issues may require a focused patch.
+
+The current audit's [full release policy](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/ROADMAP.md) and [working ledger](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/docs/development/CONSOLIDATED-AUDIT.md) record the evidence and outstanding work. Priorities include GPU synchronization, resource lifetime, memory and texture residency, shader/pipeline stalls, FG/RR/NR/Frame Warp interactions, native FPS and pacing, launcher and save/mod integrity, diagnostics, packaging and executable-name compatibility.
+
+Preserve existing saves, settings, mods, controls, compatible caches, verified stock replacements and upstream attribution. Compare matched scenes with FG off for native FPS, and generated presentation separately. Do not silently reduce quality or claim unmeasured performance gains. Only publish verified packages and checksums associated with their exact source.
