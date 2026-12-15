@@ -653,7 +653,12 @@ fn play_removal_uses_only_a_fresh_matching_crash_record_without_a_stderr_fault()
     assert_eq!(diagnose(&stale, &[]), generic);
     assert_eq!(diagnose(&current, &[]), (RESET_NOTICE.into(), None));
     assert_eq!(diagnose(&current, &[GPU_HUNG]), (HUNG_NOTICE.into(), None));
-    assert_eq!(diagnose(&current, &[GPU_HUNG, BREAK]), generic);
+    // A live exception must remain visible without replacing the terminal GPU status.
+    let earlier = format!(
+        "{} Earlier unhandled exception: 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x4da6315. The terminal status is retained; this does not establish the root cause.",
+        generic.0
+    );
+    assert_eq!(diagnose(&current, &[GPU_HUNG, BREAK]), (earlier, None));
     assert_eq!(
         diagnose(&current, &["larp: host GPU failure: unknown"]),
         generic
