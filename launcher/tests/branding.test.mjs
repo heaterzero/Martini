@@ -21,7 +21,7 @@ test('Wine default theme is consistent in launcher CSS, palette and overlay', ()
 test('Wine launcher branding retains upstream attribution and compatibility IDs', () => {
   const main = read('../src/shell.ts') + read('../src/updates.ts')
   assert.match(main, /class="wordmark-name"[^>]*>Wine<\/span>/)
-  assert.match(main, /class="wordmark-by"[^>]*>Dev 19<\/span>/)
+  assert.match(main, /class="wordmark-by"[^>]*>Dev 20\.1<\/span>/)
   assert.match(read('../src/pages/settings/rows.ts'), /Wine is a fork of VODKA\./)
   assert.doesNotMatch(main, /data-link="(?:releases|fluxer|kofi)"/)
   assert.match(read('../index.html'), /<title>Wine<\/title>/)

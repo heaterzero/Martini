@@ -677,7 +677,7 @@ function mountShell(): void {
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
           <div class="wordmark" data-tauri-drag-region aria-label="Wine">
             <span class="wordmark-name" data-tauri-drag-region>Wine</span>
-            <span class="wordmark-by" data-tauri-drag-region>Dev 19</span>
+            <span class="wordmark-by" data-tauri-drag-region>Dev 20.1</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${Object.entries(pages).map(
