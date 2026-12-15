@@ -1,4 +1,7 @@
 export default {
+  "Animations": "Animasyonlar",
+  "Reduced": "Azaltılmış",
+  "System reduced-motion settings take priority.": "Sistemin hareketi azaltma ayarları önceliklidir.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Deneysel özellik. Görüntü ekrana gelmeden hemen önce HUD’ı hareket ettirmeden kamera açısını ayarlar. NVIDIA RTX ekran kartı, nvngx_latewarp.dll (Sistem → Bileşenler bölümünden yükleyin) ve etkin bir çözünürlük yükseltici gerekir. Kare oluşturma kapalıyken veya DLSS Kare Oluşturma ile çalışır. FSR ve XeSS ile kare oluşturmayı desteklemez. Varsayılan olarak kapalıdır.",
   "Reduces camera input latency on RTX cards (optional).": "RTX ekran kartlarında kamera giriş gecikmesini azaltır (isteğe bağlı).",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",

@@ -266,7 +266,7 @@ function drawPaletteDrawer(): void {
     <div>
       <label for="signature-motion" class="signature-motion-label">${tx('Animations')}</label>
       <select class="select-native signature-motion-select" id="signature-motion" data-motion-choice>
-        ${(['full', 'reduced', 'off'] as const).map(mode => `<option value="${mode}"${readMotion() === mode ? ' selected' : ''}>${tx(mode === 'full' ? 'Full' : mode === 'reduced' ? 'Reduced' : 'Off')}</option>`).join('')}
+        ${(['full', 'reduced', 'off'] as const).map(mode => `<option value="${mode}"${readMotion() === mode ? ' selected' : ''}>${mode === 'full' ? tx('Full') : mode === 'reduced' ? tx('Reduced') : tx('Off')}</option>`).join('')}
       </select>
       <p class="signature-motion-note">${tx('System reduced-motion settings take priority.')}</p>
     </div>

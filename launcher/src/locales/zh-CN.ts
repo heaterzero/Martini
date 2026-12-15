@@ -1,5 +1,8 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Animations": "动画",
+  "Reduced": "减少",
+  "System reduced-motion settings take priority.": "系统的减少动态效果设置优先。",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "实验性功能。在画面显示前的最后一刻调整相机视角，保持 HUD 位置不变。需要 NVIDIA RTX 显卡和 nvngx_latewarp.dll（可在“系统 → 运行库”中一键安装），并须启用超分辨率。可以关闭帧生成，也可以搭配 DLSS 帧生成使用。不支持 FSR 或 XeSS 帧生成。默认关闭。",
   "Reduces camera input latency on RTX cards (optional).": "降低 RTX 显卡上的镜头输入延迟（可选）。",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 帧扭曲",

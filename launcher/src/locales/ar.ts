@@ -1,4 +1,7 @@
 export default {
+  "Animations": "الرسوم المتحركة",
+  "Reduced": "مخفّضة",
+  "System reduced-motion settings take priority.": "تكون الأولوية لإعدادات النظام لتقليل الحركة.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "ميزة تجريبية تضبط زاوية الكاميرا قبل العرض مباشرةً من دون تحريك واجهة اللعب. تتطلب بطاقة NVIDIA RTX وملف nvngx_latewarp.dll (ثبّته من النظام ← مكونات التشغيل) وتفعيل رفع الدقة. تعمل من دون توليد الإطارات أو مع توليد الإطارات بتقنية DLSS. لا تدعم توليد الإطارات بتقنيتَي FSR وXeSS. معطّلة افتراضيًا.",
   "Reduces camera input latency on RTX cards (optional).": "يقلّل تأخر استجابة الكاميرا على بطاقات RTX (اختياري).",
   "RTX Reflex 2 Frame Warp": "تقنية RTX Reflex 2 Frame Warp",

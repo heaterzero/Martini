@@ -1,6 +1,9 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Animations": "Animations",
+  "Reduced": "Réduites",
+  "System reduced-motion settings take priority.": "Les paramètres système de réduction des animations sont prioritaires.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Fonction expérimentale. Ajuste la caméra juste avant l’affichage sans déplacer le HUD. Nécessite une carte graphique NVIDIA RTX, nvngx_latewarp.dll (à installer via Système → Composants) et une mise à l’échelle active. Fonctionne sans génération d’images ou avec celle de DLSS. La génération d’images de FSR et de XeSS est incompatible. Désactivée par défaut.",
   "Reduces camera input latency on RTX cards (optional).": "Réduit la latence d’entrée de la caméra sur les cartes RTX (facultatif).",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",

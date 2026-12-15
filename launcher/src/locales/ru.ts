@@ -1,5 +1,8 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Animations": "Анимации",
+  "Reduced": "Сокращённые",
+  "System reduced-motion settings take priority.": "Системные настройки уменьшения движения имеют приоритет.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Экспериментальная функция. Корректирует ракурс камеры перед выводом кадра на экран, не смещая интерфейс. Требуются видеокарта NVIDIA RTX, файл nvngx_latewarp.dll (устанавливается в разделе Система → Компоненты) и включённое масштабирование. Работает без генерации кадров или с генерацией кадров DLSS. Генерация кадров FSR и XeSS не поддерживается. По умолчанию выключена.",
   "Reduces camera input latency on RTX cards (optional).": "Снижает задержку ввода камеры на видеокартах RTX (необязательно).",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",

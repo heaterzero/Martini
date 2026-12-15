@@ -1,6 +1,9 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Animations": "애니메이션",
+  "Reduced": "줄임",
+  "System reduced-motion settings take priority.": "시스템의 동작 줄이기 설정이 우선합니다.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "실험적 기능입니다. HUD는 고정한 채 화면에 표시하기 직전에 카메라 시점을 보정합니다. NVIDIA RTX GPU와 nvngx_latewarp.dll(시스템 → 런타임 받기에서 설치)이 필요하며 업스케일링이 켜져 있어야 합니다. 프레임 생성을 끄거나 DLSS 프레임 생성을 사용하세요. FSR 및 XeSS 프레임 생성은 지원하지 않습니다. 기본값은 꺼짐입니다.",
   "Reduces camera input latency on RTX cards (optional).": "RTX 그래픽 카드에서 카메라 입력 지연을 줄입니다(선택 사항).",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",

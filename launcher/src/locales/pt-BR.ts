@@ -1,4 +1,7 @@
 export default {
+  "Animations": "Animações",
+  "Reduced": "Reduzidas",
+  "System reduced-motion settings take priority.": "As configurações do sistema para reduzir movimento têm prioridade.",
   "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Recurso experimental. Ajusta a câmera logo antes de exibir a imagem, sem mover o HUD. Requer uma GPU NVIDIA RTX, nvngx_latewarp.dll (instale em Sistema → Runtimes) e um recurso de upscaling ativo. Funciona sem geração de quadros ou com a geração de quadros do DLSS. Não oferece suporte à geração de quadros do FSR ou do XeSS. Desativado por padrão.",
   "Reduces camera input latency on RTX cards (optional).": "Reduz a latência de entrada da câmera em placas RTX (opcional).",
   "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
