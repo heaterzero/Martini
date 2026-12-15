@@ -2536,6 +2536,23 @@ impl Module {
                     }
                     _ => {}
                 }
+                // Two individually defined constant shifts in the same direction
+                // compose exactly. Never emit an out-of-range shift. Arithmetic
+                // right shift saturates at the sign bit; logical shifts yield zero.
+                if bits == 32 && matches!(op, Bin::Shl | Bin::LShr | Bin::AShr)
+                    && let Some(outer) = kb.filter(|&n| n < 32)
+                    && let Some(&Op::Bin(inner_op, x, inner_count)) = self.op_of(a)
+                    && inner_op == op
+                    && let Some((32, inner)) = self.int_k(inner_count)
+                    && inner < 32
+                {
+                    let combined = inner + outer;
+                    if combined >= 32 && op != Bin::AShr { return Some(self.i32(0)); }
+                    let count = self.i32(combined.min(31) as u32);
+                    self.insts[i as usize].op = Op::Bin(op, x, count);
+                    *changed = true;
+                    return None;
+                }
                 if op == Bin::LShr
                     && let Some(kb) = kb.filter(|&n| n < u64::from(bits))
                     && let Some(&Op::Bin(Bin::Shl, x, left)) = self.op_of(a)
@@ -10582,6 +10599,23 @@ mod pr3145_tests {
         let minus4 = m.i32(-4i32 as u32);
         let stores = stores(&m, b);
         assert_eq!(stores, [vec![x, four], vec![minus4, wide]]);
+        m.write();
+    }
+
+    #[test]
+    fn consecutive_constant_shifts_compose_without_out_of_range_shift() {
+        let Kit { mut m, b, reads, writes, .. } = kit();
+        let one = m.i32(1); let x = m.call(b, reads, vec![one,one]);
+        let five = m.i32(5); let seven = m.i32(7); let twenty = m.i32(20);
+        let a = m.bin(b,Bin::Shl,x,five); let a = m.bin(b,Bin::Shl,a,seven);
+        let c = m.bin(b,Bin::LShr,x,twenty); let c = m.bin(b,Bin::LShr,c,twenty);
+        let d = m.bin(b,Bin::AShr,x,twenty); let d = m.bin(b,Bin::AShr,d,twenty);
+        m.call(b,writes,vec![a,c]); m.call(b,writes,vec![d,x]); m.terminate(b,Term::Ret);
+        m.optimise(FOLD | DEAD);
+        let s = stores(&m,b);
+        assert_eq!(m.int_k(s[0][1]),Some((32,0)));
+        assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::Shl,v,k)) if *v==x && m.int_k(*k)==Some((32,12))));
+        assert!(matches!(m.op_of(s[1][0]),Some(Op::Bin(Bin::AShr,v,k)) if *v==x && m.int_k(*k)==Some((32,31))));
         m.write();
     }
 

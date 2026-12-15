@@ -426,6 +426,7 @@ fn prepare_command_for_adapter(
         crate::auto_profile::target(&config.launch.performance_mode).unwrap_or(0).to_string()
     } else { "0".into() });
     child.env("VODKA_AUTO_REJECT_ADAPTER", "");
+    for key in ["VODKA_AUTO_CONTEXT_SEED", "VODKA_AUTO_LEARN_ADAPTER", "VODKA_AUTO_LEARN_SEED", "VODKA_AUTO_LEARN_LEVEL", "VODKA_AUTO_EDGE_ADAPTER", "VODKA_AUTO_REJECT_EDGES"] { child.env(key, ""); }
     child.env("VODKA_HARDWARE_AUTO", if kind == Kind::Play && config.launch.auto_plan.is_some() { "1" } else { "0" });
     if kind == Kind::Profile {
         return Ok(child);
@@ -988,6 +989,9 @@ struct Diagnostics {
     panic: Option<String>,
     auto_adapter: Option<String>,
     auto_trial_rejected: bool,
+    auto_stable: Option<(usize, f64)>,
+    auto_trial_pending: bool,
+    auto_edges: u32,
     /// The latest runtime fault header and any following title output.
     fault: Vec<String>,
     terminal: Option<StartupError>,
@@ -1010,7 +1014,24 @@ impl Diagnostics {
                     self.auto_adapter = Some(id.to_owned());
                 }
             }
-            if line.text.trim() == "wine-auto trial-rejected" { self.auto_trial_rejected = true; }
+            if line.text.trim() == "wine-auto trial-rejected" { self.auto_trial_rejected = true; self.auto_stable = None; self.auto_trial_pending = false; }
+            if let Some(rest) = line.text.trim().strip_prefix("wine-auto edge-rejected from=")
+                && let Some((from,to)) = rest.split_once(" to=")
+                && let (Ok(from),Ok(to)) = (from.parse::<u32>(), to.parse::<u32>())
+                && from<5 && to<5 && from.abs_diff(to)==1 {
+                self.auto_edges |= 1u32 << (from*5+to);
+                self.auto_stable = None;
+                self.auto_trial_pending = true; // rollback still needs a confirmed stable window
+            }
+            if matches!(line.text.trim(), "wine-auto trial-start" | "wine-auto learned-start") { self.auto_stable = None; self.auto_trial_pending = true; }
+            if let Some(rest) = line.text.trim().strip_prefix("wine-auto stable level=")
+                && let Some((level, rest)) = rest.split_once(" fps=")
+                && let Some((fps, draws)) = rest.split_once(" draws=")
+                && let (Ok(level), Ok(fps), Ok(draws)) = (level.parse::<usize>(), fps.parse::<f64>(), draws.parse::<f64>())
+                && level < 5 && fps.is_finite() && (24. ..=120.).contains(&fps) && draws.is_finite() && draws >= 500. {
+                self.auto_stable = Some((level, fps));
+                self.auto_trial_pending = false;
+            }
         }
         if let Some(at) = lower.find("panicked at ") {
             self.panic = Some(line.text[at..].trim().to_owned());
@@ -1293,6 +1314,10 @@ impl Runner {
                 config.launch.auto_plan = plan;
                 if let Some(plan) = &config.launch.auto_plan {
                     config.launch.console = plan.console.into();
+                    if let Some(cores) = hardware.physical_cores {
+                        let fast = hardware.efficiency_classes.as_ref().and_then(|c| c.last()).map_or(cores, |(_, n)| *n);
+                        config.launch.translator_workers = fast.min(cores).min(hardware.logical_cores).clamp(1, 8).to_string();
+                    }
                     config.launch.anisotropy_floor = plan.anisotropy.into();
                     config.launch.use_mfg_unlocker = false;
                 }
@@ -1363,11 +1388,22 @@ impl Runner {
             output.status.active = false;
             output.status.cancelled = active.cancelled;
             if !active.cancelled && let (Ok(report), Some(learning)) = (&result, config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()))
-                && report.exit.success() && report.diagnostics.auto_trial_rejected
                 && report.diagnostics.auto_adapter.as_deref() == Some(learning.adapter.as_str()) {
-                match crate::auto_profile::record_rejection(&learning_base, learning) {
-                    Ok(()) => output.note("Wine Auto: recorded a failed trial for this hardware and configuration."),
-                    Err(error) => output.note(format!("Wine Auto: learning not saved: {error}")),
+                let recorded = if !report.exit.success() && report.diagnostics.auto_trial_pending {
+                    // Conservative quarantine, not a claim that the optimization caused the crash.
+                    Some(crate::auto_profile::record_rejection(&learning_base, learning).map(|_| "Wine Auto: quarantined learned settings after an abnormal exit during a trial; cause unknown."))
+                } else if report.exit.success() && report.diagnostics.auto_trial_rejected {
+                    Some(crate::auto_profile::record_rejection(&learning_base, learning).map(|_| "Wine Auto: recorded a failed trial for this hardware and configuration."))
+                } else if report.exit.success() {
+                    let stable = report.diagnostics.auto_stable.filter(|(_,fps)| config.launch.auto_plan.as_ref().is_some_and(|p| *fps>=f64::from(p.target)));
+                    let edges = report.diagnostics.auto_edges;
+                    (stable.is_some() || edges!=0).then(|| crate::auto_profile::record_outcome(&learning_base, learning, stable, edges)
+                        .map(|_| "Wine Auto: recorded stable windows and rejected transitions for the next calibration."))
+                } else { None };
+                match recorded {
+                    Some(Ok(message)) => output.note(message),
+                    Some(Err(error)) => output.note(format!("Wine Auto: learning not saved: {error}")),
+                    None => {},
                 }
             }
             let message = if active.cancelled {

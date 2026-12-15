@@ -142,6 +142,9 @@ export interface Hardware {
   vendorId: number | null
   vramBytes: number | null
   logicalCores: number
+  physicalCores?: number | null
+  efficiencyClasses?: [number, number][] | null
+  refreshHz?: number | null
   budgetBytes?: number | null
   ramBytes?: number | null
   displayWidth?: number | null

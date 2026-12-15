@@ -3008,6 +3008,8 @@ pub(crate) fn thin_on() -> bool {
 
 /// A frame the title presented (`LARP_DEFER_LISTS=auto` chooses who
 /// translates from them).
+pub(crate) fn thin_calibrating() -> bool { thin::calibrating() }
+
 pub(crate) fn thin_frame(now: std::time::Instant) {
     thin::frame(now);
 }

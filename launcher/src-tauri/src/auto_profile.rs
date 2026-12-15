@@ -54,29 +54,43 @@ impl Plan {
         // Keep the title's supported cap separate from the optimization target.
         child.env("LARP_UPSCALER", "auto")
             .env("LARP_UPSCALER_SCALE", self.scale)
+            .env("VODKA_AUTO_CONTEXT_SEED", self.scale)
             .env("LARP_TEXTURE_DETAIL", self.texture)
             .env("LARP_FRAME_RATE", "60")
             .env("LARP_FRAME_GENERATION", "off")
             .env("LARP_RR", "off").env("LARP_XESS_FG", "0");
-        if let Some(learning) = self.learning.as_ref().filter(|l| l.veto) {
-            child.env("VODKA_AUTO_REJECT_ADAPTER", &learning.adapter);
+        if let Some(learning) = &self.learning {
+            if learning.veto { child.env("VODKA_AUTO_REJECT_ADAPTER", &learning.adapter); }
+            child.env("VODKA_AUTO_EDGE_ADAPTER", &learning.adapter)
+                .env("VODKA_AUTO_REJECT_EDGES", learning.edges.to_string());
+            if !learning.veto && let Some(level) = learning.preferred {
+                child.env("VODKA_AUTO_LEARN_ADAPTER", &learning.adapter)
+                    .env("VODKA_AUTO_LEARN_SEED", self.scale)
+                    .env("VODKA_AUTO_LEARN_LEVEL", level.to_string());
+            }
         }
     }
 }
 
-/// Only negative learning is applied automatically: two observed failed trials
-/// in matching contexts inhibit another trial for seven days. Never persist a
-/// speculative lower image-quality setting or a performance claim.
+/// Exact-context history. Repeated stable windows are evidence for a startup
+/// candidate, not a guarantee across different scenes. Runtime checks the adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Learning {
     pub adapter: String,
     key: String,
     pub veto: bool,
+    pub preferred: Option<usize>,
+    pub edges: u32,
 }
 const TTL: u64 = 7 * 24 * 3600;
 const MAX_RECORDS: usize = 32;
 #[derive(Serialize, Deserialize)]
-struct Record { key: String, at: u64, rejections: u8 }
+struct Record { key: String, at: u64, rejections: u8, #[serde(default)] successes: Vec<Success>, #[serde(default)] edges: Vec<FailedEdge> }
+#[derive(Serialize, Deserialize)]
+struct Success { level: usize, at: u64, sessions: u16, mean_fps: f64 }
+#[derive(Serialize, Deserialize)]
+struct FailedEdge { bit: u8, at: u64, sessions: u16 }
+fn valid_edge(bit: u8) -> bool { bit < 25 && (bit/5).abs_diff(bit%5)==1 }
 #[derive(Serialize, Deserialize)]
 struct History { version: u32, records: Vec<Record> }
 impl Default for History { fn default() -> Self { Self { version: 1, records: Vec::new() } } }
@@ -85,8 +99,15 @@ fn load(path: &Path, at: u64) -> History {
     let mut history: History = std::fs::metadata(path).ok().filter(|m| m.len() <= 64*1024)
         .and_then(|_| std::fs::read(path).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if history.version != 1 || history.records.len() > MAX_RECORDS { return History::default(); }
+    for r in &mut history.records {
+        if r.successes.len() > 5 { r.successes.clear(); }
+        if r.edges.len() > 8 { r.edges.clear(); }
+        r.edges.retain(|e| valid_edge(e.bit) && e.sessions > 0 && at.checked_sub(e.at).is_some_and(|age| age <= TTL));
+        r.successes.retain(|s| s.level < 5 && s.sessions > 0 && s.mean_fps.is_finite()
+            && (24. ..=120.).contains(&s.mean_fps) && at.checked_sub(s.at).is_some_and(|age| age <= TTL));
+    }
     history.records.retain(|r| r.key.len() == 64 && r.key.bytes().all(|b| b.is_ascii_hexdigit())
-        && r.rejections > 0 && at.checked_sub(r.at).is_some_and(|age| age <= TTL));
+        && (r.rejections > 0 || !r.successes.is_empty() || !r.edges.is_empty()) && at.checked_sub(r.at).is_some_and(|age| age <= TTL));
     history
 }
 fn stamp(path: &Path) -> Option<(u64, u64)> {
@@ -131,20 +152,54 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
         else { title.insert(key.clone(), value.clone()); }
     }
     let bytes = serde_json::to_vec(&(env!("VODKA_BUILD_ID"), &adapter, cpu, hardware.logical_cores,
-        hardware.ram_bytes, pixels, plan.scale, plan.target, core, game, mods, config, title)).ok()?;
+        hardware.ram_bytes, hardware.physical_cores, &hardware.efficiency_classes, hardware.refresh_hz, pixels, plan.scale, plan.target, core, game, mods, config, title)).ok()?;
     let key = format!("{:x}", Sha256::digest(bytes));
     let at = now();
-    let veto = load(&history_path(base), at).records.iter().any(|r| r.key == key && r.rejections >= 2);
-    Some(Learning { adapter, key, veto })
+    let history = load(&history_path(base), at);
+    let record = history.records.iter().find(|r| r.key == key);
+    let veto = record.is_some_and(|r| r.rejections >= 2);
+    let preferred = record.filter(|_| !veto).and_then(|r| r.successes.iter()
+        .filter(|s| s.sessions >= 2 && s.mean_fps >= f64::from(plan.target))
+        .map(|s| s.level).max());
+    let edges = record.map_or(0, |r| r.edges.iter().filter(|e| e.sessions>=2).fold(0u32, |mask,e| mask | (1u32<<e.bit)));
+    Some(Learning { adapter, key, veto, preferred, edges })
 }
 pub(crate) fn record_rejection(base: &Path, learning: &Learning) -> anyhow::Result<()> {
     let path = history_path(base);
     let at = now();
     let mut history = load(&path, at);
     if let Some(r) = history.records.iter_mut().find(|r| r.key == learning.key) {
-        r.rejections = r.rejections.saturating_add(1); r.at = at;
+        r.rejections = r.rejections.saturating_add(1); r.at = at; r.successes.clear();
     } else {
-        history.records.push(Record { key: learning.key.clone(), at, rejections: 1 });
+        history.records.push(Record { key: learning.key.clone(), at, rejections: 1, successes: Vec::new(), edges: Vec::new() });
+    }
+    history.records.sort_by_key(|r| std::cmp::Reverse(r.at));
+    history.records.truncate(MAX_RECORDS);
+    crate::settings::atomic_write(&path, &serde_json::to_vec_pretty(&history)?)
+}
+
+/// One stable interval per clean session, never count repeated log lines as sessions.
+pub(crate) fn record_outcome(base: &Path, learning: &Learning, stable: Option<(usize,f64)>, edges: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(stable.is_none_or(|(level,fps)| level < 5 && fps.is_finite() && (24. ..=120.).contains(&fps)), "invalid stable window");
+    let path = history_path(base);
+    let at = now();
+    let mut history = load(&path, at);
+    let i = if let Some(i) = history.records.iter().position(|r| r.key == learning.key) { i }
+        else { history.records.push(Record { key: learning.key.clone(), at, rejections: 0, successes: Vec::new(), edges: Vec::new() }); history.records.len()-1 };
+    let r = &mut history.records[i];
+    r.at = at;
+    if let Some((level,fps)) = stable {
+        if let Some(s) = r.successes.iter_mut().find(|s| s.level == level) {
+            let n = f64::from(s.sessions);
+            s.mean_fps = (s.mean_fps*n + fps)/(n+1.);
+            s.sessions = s.sessions.saturating_add(1); s.at = at;
+        } else { r.successes.push(Success { level, at, sessions: 1, mean_fps: fps }); }
+    }
+    for bit in 0u8..25 {
+        if valid_edge(bit) && edges & (1u32<<bit)!=0 {
+            if let Some(e) = r.edges.iter_mut().find(|e| e.bit==bit) { e.sessions=e.sessions.saturating_add(1); e.at=at; }
+            else { r.edges.push(FailedEdge { bit, at, sessions: 1 }); }
+        }
     }
     history.records.sort_by_key(|r| std::cmp::Reverse(r.at));
     history.records.truncate(MAX_RECORDS);
@@ -158,7 +213,7 @@ mod tests {
     #[test]
     fn negative_learning_is_bounded_and_expires() {
         let tmp = tempfile::tempdir().unwrap();
-        let l = Learning { adapter: "adapter".into(), key: "a".repeat(64), veto: false };
+        let l = Learning { adapter: "adapter".into(), key: "a".repeat(64), veto: false, preferred: None, edges: 0 };
         record_rejection(tmp.path(), &l).unwrap();
         record_rejection(tmp.path(), &l).unwrap();
         let path = history_path(tmp.path());
@@ -166,6 +221,22 @@ mod tests {
         assert!(load(&path, now() + TTL + 1).records.is_empty());
         std::fs::write(&path, "broken").unwrap();
         assert!(load(&path, now()).records.is_empty());
+    }
+    #[test]
+    fn stable_windows_are_retained_by_level_and_rejection_invalidates_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0 };
+        record_outcome(tmp.path(), &l, Some((2,32.)), 1<<13).unwrap();
+        record_outcome(tmp.path(), &l, Some((2,34.)), 1<<13).unwrap();
+        record_outcome(tmp.path(), &l, Some((3,31.)), 0).unwrap();
+        let h = load(&history_path(tmp.path()), now());
+        assert_eq!(h.records[0].successes[0].sessions,2);
+        assert_eq!(h.records[0].successes[0].mean_fps,33.);
+        assert_eq!(h.records[0].successes[1].sessions,1);
+        assert_eq!(h.records[0].edges[0].sessions,2);
+        assert!(record_outcome(tmp.path(), &l, Some((5,40.)), 0).is_err());
+        record_rejection(tmp.path(), &l).unwrap();
+        assert!(load(&history_path(tmp.path()), now()).records[0].successes.is_empty());
     }
     #[test]
     fn seeds_are_bounded_and_targets_are_independent_of_cap() {

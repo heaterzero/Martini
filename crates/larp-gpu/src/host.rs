@@ -1569,7 +1569,7 @@ fn presents_ahead_line() {
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> f64 {
+fn card_clock_line(frames: f64, ms: f64) -> (f64, f64, f64) {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1581,7 +1581,7 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    busy
+    (busy, behind, graphics.max(compute))
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -2348,6 +2348,24 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                     desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
                     desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
             }
+        }
+        // Query the actual selected device once, rather than using a guessed GPU tier.
+        // Unknown queries stay unknown; these facts do not enable new shader code.
+        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+            let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+            let mut base = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+            let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+            let mut vrs = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+            let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+            let uma = device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32).ok().map(|_| arch.UMA.as_bool());
+            let binding = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut base).cast(), size_of_val(&base) as u32).ok().map(|_| base.ResourceBindingTier.0);
+            let dxr = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut rt).cast(), size_of_val(&rt) as u32).ok().map(|_| rt.RaytracingTier.0);
+            let vrs = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, (&raw mut vrs).cast(), size_of_val(&vrs) as u32).ok().map(|_| vrs.VariableShadingRateTier.0);
+            let mesh = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut mesh).cast(), size_of_val(&mesh) as u32).ok().map(|_| (mesh.MeshShaderTier.0, mesh.SamplerFeedbackTier.0));
+            // OPTIONS22 layout matches the existing byte-offset-view probe.
+            let mut options22 = [0i32; 4];
+            let ser = device.CheckFeatureSupport(D3D12_FEATURE(65), options22.as_mut_ptr().cast(), size_of_val(&options22) as u32).ok().map(|_| options22[0] != 0);
+            tracing::info!(?uma, ?binding, ?dxr, ?vrs, ?mesh, ?ser, "Wine Auto: selected-device capabilities (SER support is not shader integration)");
         }
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
@@ -15612,9 +15630,9 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        let card_busy = card_clock_line(frames, ms);
+        let (card_busy, submission_idle, queue_wait) = card_clock_line(frames, ms);
         crate::overlay::perf::second(card_busy, copy_mb);
-        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws);
+        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws, ms, submission_idle, queue_wait);
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);

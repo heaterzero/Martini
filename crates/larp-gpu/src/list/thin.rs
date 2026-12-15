@@ -73,7 +73,9 @@ pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let asked = std::env::var("LARP_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase());
-        let auto = asked.as_deref() == Some("auto");
+        let auto = asked.as_deref() == Some("auto") || (asked.is_none()
+            && std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+            && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0"));
         // Default ON in VODKA (benchmarked +6.8% city FPS, 100% GPU util); opt out via `LARP_DEFER_LISTS=0`/`off`.
         let enabled = match asked.as_deref() {
             Some("0" | "off" | "false" | "no") => false,
@@ -104,6 +106,8 @@ static AUTO: OnceLock<bool> = OnceLock::new();
 /// `LARP_DEFER_LISTS=1`; as [`adapt`] decides with `auto`).
 static DEFERRING: AtomicBool = AtomicBool::new(true);
 static ADAPT: Mutex<Option<adapt::Adapt>> = Mutex::new(None);
+static CALIBRATING: AtomicBool = AtomicBool::new(false);
+pub(crate) fn calibrating() -> bool { CALIBRATING.load(Relaxed) }
 
 fn deferring() -> bool {
     DEFERRING.load(Relaxed)
@@ -122,6 +126,7 @@ pub(crate) fn frame(now: std::time::Instant) {
     });
     let verdict = adapt.frame(now, crate::draw::drawn());
     DEFERRING.store(adapt.defer(), Relaxed);
+    CALIBRATING.store(adapt.calibrating(), Relaxed);
     if let Some(v) = verdict {
         tracing::info!(
             ours = v.defer,
@@ -130,7 +135,7 @@ pub(crate) fn frame(now: std::time::Instant) {
             score_ours_over_titles = format_args!("{:.3}", v.ratio),
             "deferred lists (auto): {} translate for the next {} s",
             if v.defer { "threads of ours" } else { "the title's threads" },
-            adapt::HOLD.as_secs(),
+            adapt::hold_duration().as_secs(),
         );
     }
 }

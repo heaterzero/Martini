@@ -42,6 +42,10 @@ const SETTLE: Duration = Duration::from_millis(200);
 pub(super) const PAIRS: usize = 6;
 /// How long the better way is kept before the next trial.
 pub(super) const HOLD: Duration = Duration::from_secs(60);
+// Allow an uninterrupted GPU quality/recovery window after CPU calibration.
+pub(super) fn hold_duration() -> Duration {
+    if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") { Duration::from_secs(180) } else { HOLD }
+}
 /// After a trial that could compare too few pairs (menus, a loading screen),
 /// how long until the next: not [`HOLD`], which kept the title's threads for
 /// the first ~33 s in the world after every start (JokieDev on #3863, -12%).
@@ -172,6 +176,8 @@ impl Adapt {
         self.defer
     }
 
+    pub(super) fn calibrating(&self) -> bool { matches!(&self.phase, Phase::Trying { .. }) }
+
     /// A frame presented at `now`, with `drawn` draws counted so far. A
     /// verdict when a trial ends.
     pub(super) fn frame(&mut self, now: Instant, drawn: u64) -> Option<Verdict> {
@@ -222,7 +228,7 @@ impl Adapt {
                 }
                 let v = verdict(pairs);
                 self.defer = v.defer;
-                let next = if v.pairs * 2 < PAIRS { RETRY } else { HOLD };
+                let next = if v.pairs * 2 < PAIRS { RETRY } else { hold_duration() };
                 self.phase = Phase::Keeping { until: now + next };
                 Some(v)
             }

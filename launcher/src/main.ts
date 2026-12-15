@@ -1448,7 +1448,7 @@ function renderFactsBarInner(): string {
       : pending.some(p => p.mismatched.length) ? t('Repair required') : t('Missing runtimes: {0}', totalCount - verifiedCount)
 
   return `
-    <span class="fact-item" title="${esc([hardware?.gpu, hardware?.cpu].filter(Boolean).join(' · '))}">
+    <span class="fact-item" title="${esc([hardware?.gpu, hardware?.cpu, hardware?.physicalCores ? `${hardware.physicalCores} cores / ${hardware.logicalCores} threads` : null, hardware?.refreshHz ? `${hardware.refreshHz} Hz (primary)` : null].filter(Boolean).join(' · '))}">
       <span class="dot ok"></span>
       <span>${esc(gpuLine + ram)}</span>
     </span>

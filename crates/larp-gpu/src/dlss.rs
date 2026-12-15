@@ -74,13 +74,26 @@ const DEFAULT: u32 = u32::MAX;
 /// output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
-// Stores the manual base scale while a one-step automatic reduction is requested.
-// Zero means no override; a different manual selection invalidates it.
-static ADAPTIVE_BASE: AtomicU32 = AtomicU32::new(0);
+// Packed backend (top 2 bits), manual seed (next 30 bits), requested transient scale (low 32).
+// Zero means no override; manual changes invalidate both fields atomically.
+static ADAPTIVE_SCALE: AtomicU64 = AtomicU64::new(0);
 
 fn adaptive_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_FPS").as_deref() == Ok("1"))
+}
+
+fn adaptive_backend(backend: u32) -> bool {
+    static OTHER: OnceLock<bool> = OnceLock::new();
+    backend == DLSS || (matches!(backend, FSR | XESS)
+        && *OTHER.get_or_init(|| std::env::var("VODKA_DEV15_OTHER_UPSCALERS").as_deref() == Ok("1")))
+}
+fn adaptive_pack(base: u32, backend: u32, next: f32) -> u64 {
+    if next.to_bits() == base { 0 } else { (u64::from(backend)<<62) | (u64::from(base)<<32) | u64::from(next.to_bits()) }
+}
+fn adaptive_override(packed: u64, base: u32, backend: u32) -> Option<f32> {
+    (packed != 0 && (packed>>62) as u32 == backend && ((packed>>32) as u32 & 0x3fff_ffff) == base)
+        .then(|| f32::from_bits(packed as u32))
 }
 
 fn adaptive_target() -> f64 {
@@ -96,41 +109,54 @@ fn adaptive_blocked() -> bool {
 
 /// Sample the existing native present and queued-work counters, once per second.
 /// A reset is requested only through the already installed title hook.
-pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, draws: f64) {
-    if !adaptive_enabled() || crate::adaptive_fps::persisted_veto() { return; }
+pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, draws: f64, ms:f64, behind:f64, queue_wait:f64) {
+    if !adaptive_enabled() { return; }
+    let backend = asked_upscaler();
+    if !adaptive_backend(backend) || (backend == DLSS && crate::adaptive_fps::persisted_veto()) { return; }
     static GOVERNOR: OnceLock<Mutex<crate::adaptive_fps::Governor>> = OnceLock::new();
     let Ok(mut governor) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
+    use crate::adaptive_fps::{Action, Bottleneck, classify, index, scale};
+    let bottleneck = classify(fps, adaptive_target(), busy, ms, behind, queue_wait);
+    static PREVIOUS: AtomicU32 = AtomicU32::new(u32::MAX);
+    if PREVIOUS.swap(bottleneck as u32, Relaxed) != bottleneck as u32 {
+        tracing::info!(?bottleneck, "Wine Auto: queued-work bottleneck estimate");
+    }
     let base = ASKED_SCALE.load(Relaxed);
-    let scale = f32::from_bits(base);
-    let mut reduced = ADAPTIVE_BASE.load(Relaxed) == base;
-    if reduced && adaptive_blocked() {
-        let taken = TAKEN.load(Relaxed);
-        if taken == NOT_TAKEN || upscaler_of(taken) != DLSS
-            || crate::adaptive_fps::lower(scale) != Some(f32::from_bits(taken as u32)) {
-            let _ = ADAPTIVE_BASE.compare_exchange(base, 0, Relaxed, Relaxed);
-            reduced = false;
-        }
-    }
-    let eligible = live() && !adaptive_blocked() && asked_upscaler() == DLSS
-        && upscaler() == DLSS && BUDGETED_OUTPUT.get().is_some()
-        && resolved_scale(scale, crate::console::current(), DLSS, BUDGETED_OUTPUT.get().copied()) == scale
-        && crate::adaptive_fps::lower(scale).is_some()
-        && TAKEN.load(Relaxed) == asked_for()
+    let taken = TAKEN.load(Relaxed);
+    let effective = f32::from_bits(taken as u32);
+    let Some(level) = index(effective) else { return; };
+    let key = (u64::from(backend)<<32) | u64::from(base);
+    let highest = if backend == DLSS && native_available() { 4 } else { 3 };
+    let eligible = live() && !adaptive_blocked() && asked_upscaler() == backend
+        && upscaler() == backend && BUDGETED_OUTPUT.get().is_some()
+        && index(f32::from_bits(base)).is_some() && taken == asked_for()
         && (0.75..=2.5).contains(&seconds);
-    if eligible && reduced && dropped != 0 {
-        governor.reject(base);
-        if ADAPTIVE_BASE.compare_exchange(base, 0, Relaxed, Relaxed).is_ok() { println!("wine-auto trial-rejected"); }
-        tracing::warn!(dropped, "adaptive FPS: reverted DLSS trial after dropped draws");
-        return;
-    }
-    let sample = (eligible && dropped == 0 && crate::pipeline::making() == 0)
-        .then(|| (fps, busy, adaptive_target(), draws));
-    if let Some(next) = governor.observe(std::time::Instant::now(), base, reduced, sample) {
-        // Do not overwrite a newer F10 selection.
-        if ASKED_SCALE.load(Relaxed) == base && asked_upscaler() == DLSS && !adaptive_blocked() {
-            ADAPTIVE_BASE.store(if next { base } else { 0 }, Relaxed);
-            if !next && governor.rejected() { println!("wine-auto trial-rejected"); }
-            tracing::info!(reduced = next, fps, busy, "adaptive FPS: transient DLSS quality request; saved quality unchanged");
+    let learning_context = backend == DLSS && std::env::var("VODKA_AUTO_CONTEXT_SEED").ok()
+        .and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v.to_bits() == base);
+    let action = if eligible && dropped != 0 { governor.reject(key, level) }
+        else { governor.observe(std::time::Instant::now(), key, level,
+            (eligible && dropped == 0 && crate::pipeline::making() == 0
+                && bottleneck != Bottleneck::QueueWait && !crate::list::thin_calibrating() && !crate::cardmem::temporary_texture_relief())
+                .then(|| (fps, busy, adaptive_target(), draws)), highest,
+            if backend == DLSS { crate::adaptive_fps::persisted_edges() } else { 0 }) };
+    if let Some(action) = action {
+        // Do not overwrite a newer selection or start a reset with RR/FG active.
+        if !eligible || ASKED_SCALE.load(Relaxed) != base || asked_upscaler() != backend || adaptive_blocked() { return; }
+        match action {
+            Action::Change(next) | Action::Rollback { previous: next, .. } => {
+                let Some(next_scale) = scale(next) else { return; };
+                ADAPTIVE_SCALE.store(adaptive_pack(base, backend, next_scale), Relaxed);
+                // Persistent evidence is DLSS-only until separate backend fingerprints are validated.
+                if learning_context {
+                    if let Action::Rollback { previous, failed } = action {
+                        println!("wine-auto edge-rejected from={previous} to={failed}");
+                    } else { println!("wine-auto trial-start"); }
+                }
+                tracing::info!(backend=name(backend), level=next, fps, busy, "adaptive FPS: transient quality request; saved quality unchanged");
+            }
+            Action::Stable { level, fps, draws } => {
+                if learning_context { println!("wine-auto stable level={level} fps={fps:.3} draws={draws:.3}"); }
+            }
         }
     }
 }
@@ -246,14 +272,26 @@ fn asked_for() -> u64 {
     let upscaler = asked_upscaler();
     let base = ASKED_SCALE.load(Relaxed);
     let mut scale = f32::from_bits(base);
-    if upscaler == DLSS && ADAPTIVE_BASE.load(Relaxed) == base
-        && let Some(lower) = crate::adaptive_fps::lower(scale) {
-        // If RR/FG starts, freeze an already-applied reduction but do not
-        // initiate a new adaptive reset. Explicit user changes still win.
+    // Startup reuse is one-shot, only before the title has taken a scale,
+    // after the render pools and actual adapter are known. A later F10 change wins.
+    static LEARNED_APPLIED: AtomicBool = AtomicBool::new(false);
+    if upscaler == DLSS && adaptive_enabled() && !adaptive_blocked()
+        && TAKEN.load(Relaxed) == NOT_TAKEN && BUDGETED_OUTPUT.get().is_some()
+        && let Some(learned) = crate::adaptive_fps::learned_scale(base)
+        && resolved_scale(learned, crate::console::current(), DLSS, BUDGETED_OUTPUT.get().copied()) == learned
+        && !LEARNED_APPLIED.swap(true, Relaxed) {
+        if learned.to_bits() != base {
+            ADAPTIVE_SCALE.store(adaptive_pack(base, upscaler, learned), Relaxed);
+            println!("wine-auto learned-start");
+            tracing::info!(learned, "adaptive FPS: exact-adapter learned startup candidate");
+        }
+    }
+    let adaptive = ADAPTIVE_SCALE.load(Relaxed);
+    if let Some(next) = adaptive_override(adaptive, base, upscaler) {
         let taken = TAKEN.load(Relaxed);
-        let already_applied = taken != NOT_TAKEN && upscaler_of(taken) == DLSS
-            && f32::from_bits(taken as u32) == lower;
-        if !adaptive_blocked() || already_applied { scale = lower; }
+        let already_applied = taken != NOT_TAKEN && upscaler_of(taken) == upscaler
+            && f32::from_bits(taken as u32) == next;
+        if !adaptive_blocked() || already_applied { scale = next; }
     }
     let scale = resolved_scale(scale, crate::console::current(), upscaler, BUDGETED_OUTPUT.get().copied());
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
@@ -271,7 +309,7 @@ fn native_fallback(taken: u64) -> bool {
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
     let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | XESS)).unwrap_or(DEFAULT);
-    if ASKED_UPSCALER.swap(which, Relaxed) != which { ADAPTIVE_BASE.store(0, Relaxed); }
+    if ASKED_UPSCALER.swap(which, Relaxed) != which { ADAPTIVE_SCALE.store(0, Relaxed); }
 }
 
 /// `upscaler` ([`DLSS`] or [`FSR`]) cannot answer in this run: why, for
@@ -287,7 +325,7 @@ pub fn missing(upscaler: u32, why: &str) {
 /// reset.
 pub fn ask_scale(scale: f64) {
     let bits = (scale as f32).to_bits();
-    if ASKED_SCALE.swap(bits, Relaxed) != bits { ADAPTIVE_BASE.store(0, Relaxed); }
+    if ASKED_SCALE.swap(bits, Relaxed) != bits { ADAPTIVE_SCALE.store(0, Relaxed); }
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and
@@ -2457,4 +2495,16 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn adaptive_override_is_bound_to_backend_and_seed() {
+    let base = 0.77f32.to_bits();
+    let packed = adaptive_pack(base, DLSS, 0.58);
+    assert_eq!(adaptive_override(packed, base, DLSS), Some(0.58));
+    assert_eq!(adaptive_override(packed, base, FSR), None);
+    assert_eq!(adaptive_override(packed, 0.5f32.to_bits(), DLSS), None);
+    assert_eq!(adaptive_override(0, base, DLSS), None);
+    assert_eq!(adaptive_override(adaptive_pack(base, XESS, 0.5), base, XESS), Some(0.5));
 }

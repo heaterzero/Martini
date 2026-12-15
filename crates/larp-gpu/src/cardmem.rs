@@ -211,6 +211,10 @@ static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
 // Transient, opt-in floor, separate from the player's requested setting.
 static AUTO_TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) fn temporary_texture_relief() -> bool {
+    AUTO_TEXTURE_DROP.load(Relaxed) != 0 || pressure_level() != 0
+}
+
 fn adaptive_quality_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_QUALITY").is_ok_and(|v| v == "1"))
