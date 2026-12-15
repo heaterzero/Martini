@@ -36,13 +36,7 @@ function updateMenu(): string {
       aria-label="${tx('VODKA version')}"></button>
     <div class="action-menu" popover id="update-menu" role="group" aria-label="${tx('VODKA update')}">
       <p>${tx('Installed v{0}', state.boot.appVersion)}</p>
-      ${state.boot.platform?.updateMode === 'manual' ? `
-      <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
-      <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
-      <button type="button" data-action="review-update" id="menu-update" hidden></button>
-      <button type="button" data-action="check-update" id="menu-check">${icons.refresh}${tx('Check for updates')}</button>
-      <button type="button" data-action="previous-versions" id="menu-versions">${icons.revert}${tx('Other versions')}</button>
-      <p role="status" id="update-result" hidden></p>`}
+      <p>${tx('Updates are disabled in this development build.')}</p>
     </div>`
 }
 

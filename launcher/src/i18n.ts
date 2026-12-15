@@ -75,7 +75,11 @@ export function getLanguage(): Locale {
 }
 
 export function t(source: string, ...args: (string | number)[]): string {
-  const text = Object.hasOwn(messages, source) ? messages[source] : source
+  const translated = Object.hasOwn(messages, source) ? messages[source] : source
+  // Keep upstream lookup keys and technical identifiers intact. Rebrand prose
+  // before interpolation so actual file paths and other argument values survive.
+  const text = source === 'Wine is a fork of VODKA.' ? translated
+    : translated.replace(/(?<![\\/\w.-])VODKA(?![\\/\w]|[.-]\w)/g, 'Wine')
   if (!args.length) return text
   // Keep the two operands together in an RTL sentence. The inner isolates
   // still protect each operand (including Arabic digits and localized units).

@@ -1667,4 +1667,6 @@ export default {
   "Output size; automatic quality accounts for it.": "Output size; automatic quality accounts for it.",
   "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.": "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.",
   "Wine FPS target": "Wine FPS target",
+  "Wine is a fork of VODKA.": "Wine 是 VODKA 的一个分支。",
+  "Updates are disabled in this development build.": "此开发版本已禁用更新。",
 } satisfies Record<string, string>

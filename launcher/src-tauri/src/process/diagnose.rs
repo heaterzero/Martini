@@ -97,7 +97,7 @@ pub(super) fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> Stri
         at.push('…');
     }
     format!(
-        "{} stopped on an internal VODKA error{code}: {at}. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs (Logs → Open Logs Folder).",
+        "{} stopped on an internal VODKA error{code}: {at}. Keep the diagnostic report and logs (Logs → Open Logs Folder) for troubleshooting this Wine build.",
         kind.label()
     )
 }

@@ -21,7 +21,9 @@ test('Wine default theme is consistent in launcher CSS, palette and overlay', ()
 test('Wine launcher branding retains upstream attribution and compatibility IDs', () => {
   const main = read('../src/shell.ts') + read('../src/updates.ts')
   assert.match(main, /class="wordmark-name"[^>]*>Wine<\/span>/)
-  assert.match(main, /class="wordmark-by"[^>]*>VODKA.*by skuza/)
+  assert.match(main, /class="wordmark-by"[^>]*>Dev 19<\/span>/)
+  assert.match(read('../src/pages/settings/rows.ts'), /Wine is a fork of VODKA\./)
+  assert.doesNotMatch(main, /data-link="(?:releases|fluxer|kofi)"/)
   assert.match(read('../index.html'), /<title>Wine<\/title>/)
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'))
   assert.equal(conf.productName, 'Wine')
@@ -34,4 +36,13 @@ test('Wine navigation omits community and donation buttons but retains update co
   const main = read('../src/shell.ts') + read('../src/updates.ts')
   assert.doesNotMatch(main, /class="rail-link (fluxer|kofi)"/)
   assert.match(main, /id="rail-update-btn"/)
+})
+
+
+test('Wine keeps the fork update guard and compatibility names while removing stock links from rendered controls', () => {
+  const ui = read('../src/shell.ts') + read('../src/updates.ts') + read('../src/pages/settings/rows.ts') + read('../src/pages/crash-card.ts')
+  assert.doesNotMatch(ui, /data-link="(?:releases|fluxer|kofi)"|data-action="report-issue"/)
+  assert.match(read('../src-tauri/src/main.rs'), /Upstream updates are disabled in this development fork/)
+  assert.match(read('../src-tauri/src/platform/windows/shortcut.rs'), /NAME: &str = "Wine\.lnk"/)
+  assert.match(read('../src-tauri/src/platform/windows/desktop.rs'), /w!\("Wine Launcher"\)/)
 })
