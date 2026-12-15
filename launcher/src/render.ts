@@ -111,6 +111,7 @@ function selectedRuntimes() {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
     int8: state.config.launch.dlssInt8 !== 'off', unlocker: state.config.launch.useMfgUnlocker,
+    frameWarp: settingValue('frame_warp'),
   }, state.boot?.platform?.agility)
 }
 
@@ -215,6 +216,18 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
 
+  if (key === 'frame_warp' || key === 'frame_warp_reach') {
+    // A saved conflict can be switched off, but its reach cannot be adjusted.
+    const enabled = settingValue('frame_warp') === 'on'
+    if (key === 'frame_warp' && enabled) return { disabled: false }
+    if (!isNvidiaGpu()) return { disabled: true, offHint: t(friendlyDescriptions.frame_warp) }
+    if (up === 'off') return { disabled: true, offHint: t('Choose DLSS, FSR or XeSS to adjust this.') }
+    const dlssGen = gen === 'dlss' || gen === 'default' // Auto selects DLSS on NVIDIA.
+    if (!fgOff && !dlssGen) {
+      return { disabled: true, offHint: t('Frame Warp with Frame Generation requires DLSS Frame Generation.') }
+    }
+    if (key === 'frame_warp_reach' && !enabled) return { disabled: true }
+  }
   if (key === 'neural_rendering' || key === 'neural_rendering_scale') {
     // A stale preference must always be switchable off. The runtime checks
     // the selected adapter, model signature and driver before collecting guides.

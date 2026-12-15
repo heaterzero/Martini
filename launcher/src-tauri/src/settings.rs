@@ -295,13 +295,18 @@ mod tests {
     }
 
     #[test]
-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
-        let text = "[picture]\nframe_warp = on ; local experiment\n";
-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
-        assert!(!parse(text).contains_key("frame_warp"));
+    fn frame_warp_is_editable_and_preserves_existing_preferences() {
+        let text = "[picture]\nframe_warp = on ; local experiment\nframe_warp_reach = 1.9\n";
+        assert!(definitions().iter().any(|d| d.key == "frame_warp"));
+        assert!(definitions().iter().any(|d| d.key == "frame_warp_reach"));
+        assert_eq!(parse(text)["frame_warp"], "on");
+        assert_eq!(parse(text)["frame_warp_reach"], "1.9");
         let changes = Values::from([("reflex".into(), "on".into())]);
         assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
+        let changed = rewrite(text, &Values::from([("frame_warp".into(), "off".into()), ("frame_warp_reach".into(), "2.5".into())])).unwrap();
+        assert_eq!(parse(&changed)["frame_warp"], "off");
+        assert_eq!(parse(&changed)["frame_warp_reach"], "2.5");
+        assert!(rewrite(text, &Values::from([("frame_warp_reach".into(), "99".into())])).is_err());
     }
 
     #[test]

@@ -1,5 +1,12 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Экспериментальная функция. Корректирует ракурс камеры перед выводом кадра на экран, не смещая интерфейс. Требуются видеокарта NVIDIA RTX, файл nvngx_latewarp.dll (устанавливается в разделе Система → Компоненты) и включённое масштабирование. Работает без генерации кадров или с генерацией кадров DLSS. Генерация кадров FSR и XeSS не поддерживается. По умолчанию выключена.",
+  "Reduces camera input latency on RTX cards (optional).": "Снижает задержку ввода камеры на видеокартах RTX (необязательно).",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Ограничивает угол поворота каждого кадра. Значение по умолчанию (1,9°) соответствует однопроходному ядру выборки NGX. При более высоких значениях по краям экрана могут появиться артефакты.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Чтобы использовать Frame Warp вместе с генерацией кадров, выберите генерацию кадров DLSS.",
+  "Frame Warp reach": "Угол поворота Frame Warp",
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Earlier unhandled exception:": "Предыдущее необработанное исключение:",
   "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Графический драйвер или компонент генерации кадров сообщил о необработанном нарушении доступа до точки останова игры. Первопричина не установлена.",
   "Apply FSR preset": "Применить профиль FSR",

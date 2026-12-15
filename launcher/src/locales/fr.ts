@@ -1,6 +1,13 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Fonction expérimentale. Ajuste la caméra juste avant l’affichage sans déplacer le HUD. Nécessite une carte graphique NVIDIA RTX, nvngx_latewarp.dll (à installer via Système → Composants) et une mise à l’échelle active. Fonctionne sans génération d’images ou avec celle de DLSS. La génération d’images de FSR et de XeSS est incompatible. Désactivée par défaut.",
+  "Reduces camera input latency on RTX cards (optional).": "Réduit la latence d’entrée de la caméra sur les cartes RTX (facultatif).",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Limite l’angle de rotation de chaque image. La valeur par défaut de 1,9° correspond au noyau d’échantillonnage en une seule passe de NGX. Des valeurs plus élevées peuvent créer des artefacts sur les bords de l’écran.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Pour utiliser Frame Warp avec la génération d’images, sélectionnez celle de DLSS.",
+  "Frame Warp reach": "Amplitude de Frame Warp",
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Earlier unhandled exception:": "Exception antérieure non gérée :",
   "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Un pilote graphique ou un composant de génération d’images a signalé une violation d’accès non gérée avant le point d’arrêt du jeu. La cause sous-jacente n’est pas établie.",
   "Apply FSR preset": "Appliquer le préréglage FSR",

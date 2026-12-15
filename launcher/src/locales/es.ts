@@ -1,4 +1,11 @@
 export default {
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Experimental. Ajusta la cámara justo antes de mostrar la imagen sin mover el HUD. Requiere una GPU NVIDIA RTX, nvngx_latewarp.dll (instálalo en Sistema → Runtimes) y un reescalador activo. Funciona sin generación de fotogramas o con la de DLSS. No admite la generación de fotogramas de FSR ni de XeSS. Desactivado por defecto.",
+  "Reduces camera input latency on RTX cards (optional).": "Reduce la latencia de entrada de la cámara en tarjetas RTX (opcional).",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Limita el ángulo de giro de cada fotograma. El valor predeterminado de 1,9° corresponde al núcleo de muestreo de una sola pasada de NGX. Los valores superiores pueden causar artefactos en los bordes de la pantalla.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Para usar Frame Warp con la generación de fotogramas, selecciona la de DLSS.",
+  "Frame Warp reach": "Alcance de Frame Warp",
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Earlier unhandled exception:": "Excepción anterior no controlada:",
   "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Un controlador gráfico o un componente de generación de fotogramas notificó una infracción de acceso no controlada antes del punto de interrupción del juego. No se ha determinado la causa subyacente.",
   "Apply FSR preset": "Aplicar preajuste FSR",

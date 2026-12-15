@@ -1,5 +1,12 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "实验性功能。在画面显示前的最后一刻调整相机视角，保持 HUD 位置不变。需要 NVIDIA RTX 显卡和 nvngx_latewarp.dll（可在“系统 → 运行库”中一键安装），并须启用超分辨率。可以关闭帧生成，也可以搭配 DLSS 帧生成使用。不支持 FSR 或 XeSS 帧生成。默认关闭。",
+  "Reduces camera input latency on RTX cards (optional).": "降低 RTX 显卡上的镜头输入延迟（可选）。",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 帧扭曲",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "限制每帧画面的旋转角度。默认值 1.9° 与 NGX 单遍采样内核的范围一致。更高的值可能会导致屏幕边缘出现伪影。",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "如需同时使用帧变换和帧生成，请选择 DLSS 帧生成。",
+  "Frame Warp reach": "帧变换最大旋转角度",
+  "Reflex 2 Frame Warp": "Reflex 2 帧变换",
   "Earlier unhandled exception:": "先前未处理的异常：",
   "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "图形驱动程序或帧生成组件在游戏断点之前报告了未处理的访问冲突。尚未确定根本原因。",
   "Apply FSR preset": "应用 FSR 预设",

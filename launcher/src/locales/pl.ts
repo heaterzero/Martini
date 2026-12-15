@@ -1,4 +1,11 @@
 export default {
+  "Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.": "Funkcja eksperymentalna. Koryguje widok kamery tuż przed wyświetleniem obrazu, nie przesuwając interfejsu HUD. Wymaga karty NVIDIA RTX, pliku nvngx_latewarp.dll (zainstaluj w System → Biblioteki) i aktywnego skalowania obrazu. Działa bez generowania klatek lub z generowaniem klatek DLSS. Nie obsługuje generowania klatek FSR ani XeSS. Domyślnie wyłączona.",
+  "Reduces camera input latency on RTX cards (optional).": "Zmniejsza opóźnienie reakcji kamery na kartach RTX (opcjonalnie).",
+  "RTX Reflex 2 Frame Warp": "RTX Reflex 2 Frame Warp",
+  "Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.": "Ogranicza kąt obrotu każdej klatki. Domyślna wartość 1,9° odpowiada jednoprzebiegowemu jądru próbkowania NGX. Wyższe wartości mogą powodować artefakty przy krawędziach ekranu.",
+  "Frame Warp with Frame Generation requires DLSS Frame Generation.": "Aby korzystać z funkcji Frame Warp z generowaniem klatek, wybierz generowanie klatek DLSS.",
+  "Frame Warp reach": "Zakres obrotu Frame Warp",
+  "Reflex 2 Frame Warp": "Reflex 2 Frame Warp",
   "Earlier unhandled exception:": "Wcześniejszy nieobsłużony wyjątek:",
   "A graphics driver or frame generation component reported an unhandled access violation before the game breakpoint. The underlying cause is not established.": "Sterownik graficzny lub komponent generowania klatek zgłosił nieobsłużone naruszenie dostępu przed punktem przerwania gry. Nie ustalono przyczyny źródłowej.",
   "Apply FSR preset": "Zastosuj profil FSR",
