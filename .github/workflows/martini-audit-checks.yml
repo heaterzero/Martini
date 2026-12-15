@@ -51,7 +51,7 @@ jobs:
         run: |
           node --test scripts/tests/*.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Diagnostic tooling tests failed' }
-      - name: Packaging and runtime installer fixture checks
-        run: |
-          .\scripts\tests\build-release.ps1
-          .\scripts\tests\get-runtimes.ps1
+      - name: Packaging fixture checks
+        run: .\scripts\tests\build-release.ps1
+      - name: Runtime installer fixture checks
+        run: .\scripts\tests\get-runtimes.ps1

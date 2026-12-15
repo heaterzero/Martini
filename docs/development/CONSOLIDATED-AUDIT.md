@@ -49,6 +49,12 @@ Run 49557093484 passed all 190 frontend tests, 304 enabled Rust launcher tests (
 
 Stage a Windows-only normalization of the profile root after inspecting all ancestors for links and directory type, recheck after normalization, preserve strict checks for descendants and reject external save roots. Accept the exact configured local save/binding paths in either validated root spelling. Include a parent-junction rejection regression, preserve existing nested-link and external-path tests, and recognize Martini process names in the backup CLI guard. These changes do not imply resistance to arbitrary concurrent filesystem manipulation. The fresh Windows audit run is required to verify the short-path case.
 
+## Runtime fixture exit status
+
+Run 49558252264 passed all 190 frontend tests, 304 Rust launcher tests (7 ignored), 182 stock replacements, and 48/48 offline tooling tests, including the Windows profile path regressions. Both packaging and runtime installer fixtures printed their success messages. The final combined CI step nevertheless exited 1. The runtime fixture intentionally invokes malformed component arguments in a child PowerShell process; the last expected failure left a nonzero native exit code for the Actions PowerShell wrapper to propagate.
+
+Capture each child exit code, fail if absent or inconsistent with the expected outcome, and clear it only after a negative test has successfully matched the required error and verified that no component was processed. Assert that the final negative test leaves zero exit status. Split packaging and installer fixtures into independently reported steps. No production installer behavior or failure assertion is relaxed. Confirm on a fresh Windows audit run.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |

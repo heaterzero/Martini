@@ -10,14 +10,20 @@ $shell = Join-Path $PSHOME $shell
 function Invoke-RuntimeFile([string[]]$Arguments = @(), [string]$ExpectedError) {
     # Windows PowerShell otherwise treats redirected native stderr as terminating.
     $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = $null
     $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer -WhatIf @Arguments 2>&1 |
         Out-String -Width 4096
+    $code = $LASTEXITCODE
+    if ($null -eq $code) { throw 'Runtime preview process did not return an exit code.' }
     if ($ExpectedError) {
-        if ($LASTEXITCODE -eq 0 -or $output -notmatch $ExpectedError -or $output -match 'Download and verify') {
+        if ($code -eq 0 -or $output -notmatch $ExpectedError -or $output -match 'Download and verify') {
             throw "Expected '$ExpectedError' before any component was processed. Got:`n$output"
         }
-    } elseif ($LASTEXITCODE -ne 0) {
-        throw "Runtime preview failed with exit $LASTEXITCODE.`n$output"
+        # This nonzero exit is a successful negative test, not a failure of
+        # the test suite. GitHub Actions propagates the last native exit code.
+        $global:LASTEXITCODE = 0
+    } elseif ($code -ne 0) {
+        throw "Runtime preview failed with exit $code.`n$output"
     }
     $output
 }
@@ -71,6 +77,7 @@ try {
         $null = Invoke-RuntimeFile -Arguments @('-Components', $bad) -ExpectedError 'Empty component'
     }
     $null = Invoke-RuntimeFile -Arguments @('-Components', 'SDL3,nope') -ExpectedError 'Unknown component'
+    if ($LASTEXITCODE -ne 0) { throw 'An expected negative test leaked a failing native exit code.' }
     foreach ($blank in '', '   ') {
         try {
             & $installer -Destination $blank -Components SDL3 -WhatIf
