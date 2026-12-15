@@ -3,7 +3,7 @@ import { createContext, Script } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
-import { segmentedTitleControls, titleSwitchOff, launchFields } from '../src/controls.ts'
+import { segmentedTitleControls, titleSwitchOff, launchFields, friendlyDescriptions } from '../src/controls.ts'
 import { vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
@@ -28,7 +28,7 @@ function launcher(hardware, saved) {
       ['frame_generation', { label: 'Frame generation' }], ['frame_generator', { key: 'frame_generator', label: 'Frame generator' }],
       ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
     ]),
-    segmentedTitleControls, titleSwitchOff, launchFields, t: text => text, flashes: [],
+    segmentedTitleControls, titleSwitchOff, launchFields, friendlyDescriptions, t: text => text, flashes: [],
     vendor, hardware, hardwarePending: true,
     flushSettingWrites(message) {
       state.flashes.push(message)
