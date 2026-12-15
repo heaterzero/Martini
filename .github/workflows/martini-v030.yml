@@ -38,6 +38,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust toolchain unavailable.' }
           rustc --version
           if ($LASTEXITCODE -ne 0) { throw 'Rust compiler unavailable.' }
+      - name: Check release version consistency before expensive builds
+        run: |
+          $expected = (Get-Content -Raw -LiteralPath 'launcher/package.json' | ConvertFrom-Json).version
+          $versions = [ordered]@{
+              'launcher/package.json' = $expected
+              'launcher/src-tauri/tauri.conf.json' = (Get-Content -Raw -LiteralPath 'launcher/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+              'CHANGELOG.md' = ([regex]::Match((Get-Content -Raw -LiteralPath 'CHANGELOG.md'), '(?m)^## (\d\S*)')).Groups[1].Value
+          }
+          foreach ($path in @('launcher/src-tauri/Cargo.toml', 'launcher/src-tauri/Cargo.lock')) {
+              $packages = @((Get-Content -LiteralPath $path -Raw) -csplit '(?m)^(?=\[)' | Where-Object { $_ -cmatch '^(?:\[package\]|\[\[package\]\])\s' -and $_ -cmatch '(?m)^name\s*=\s*"larp-launcher"\s*$' })
+              if ($packages.Count -ne 1 -or $packages[0] -cnotmatch '(?m)^version\s*=\s*"([^"]+)"\s*$') { throw "Expected one larp-launcher version in $path" }
+              $versions[$path] = $Matches[1]
+          }
+          if ($expected -notmatch '^\d+\.\d+\.\d+$' -or @($versions.Values | Where-Object { $_ -isnot [string] -or $_ -cne $expected }).Count) {
+              throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
+          }
+          Write-Host "All five release version declarations agree: $expected"
       - name: Verify exact stock shader sources and replacements
         run: .\scripts\verify-stock-shaders.ps1
       - name: Packaging regression checks

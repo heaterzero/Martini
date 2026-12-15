@@ -1,4 +1,14 @@
-# Wine changelog
+# Martini changelog
+
+## 0.3.0 - Signature development candidate
+
+- Refined launcher shell, compact graphics controls, Martini glass mark, title bar and sidebar.
+- Added an Appearance shortcut, persistent Full/Reduced/Off motion preferences and system reduced-motion support.
+- Added a dedicated Prepare shaders control, readiness indicator and improved focus restoration.
+- Completed animation setting translations for all 12 supported non-English locales.
+- Retained the v0.2.0 rendering engine, stock shader replacements and compatibility identifiers.
+
+Development candidate; no new native FPS uplift is claimed. Portable release validation and hands-on UI/GPU testing are still required.
 
 ## Wine v0.1.0 Alpha — 2026-12-15
 
