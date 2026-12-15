@@ -2,9 +2,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
-import {mkdir,mkdtemp,writeFile,readFile,rm,symlink} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile,readFile,rm,symlink,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,dirname} from 'node:path';
 import {backup} from '../../tools/Backup-Profile.mjs';
 
 async function fixture(t) {
@@ -51,4 +51,23 @@ test('skips no validation when a link points outside the profile',async t=>{
   await mkdir(join(root,'other'));
   await symlink(join(root,'other'),join(root,'data','alias'),process.platform==='win32'?'junction':'dir');
   await assert.rejects(backup(root),/Refusing a link/);
+});
+
+test('rejects a profile reached through a directory link, even when the destination is valid',async t=>{
+  const root=await fixture(t);
+  const parent=dirname(root);
+  const alias=join(parent,'linked-parent');
+  await symlink(await realpath(parent),alias,process.platform==='win32'?'junction':'dir');
+  await assert.rejects(backup(join(alias,'Test-Build')),/Refusing a link/);
+});
+
+test('canonical and original local path spellings preserve the same data and bindings',async t=>{
+  const root=await fixture(t);
+  const canonical=await realpath(root);
+  for(const spelling of [root,canonical]){
+    await writeFile(join(root,'launcher-config.json'),JSON.stringify({paths:{dataDir:join(spelling,'data'),bindings:join(spelling,'bindings.ini')}}));
+    const result=await backup(root);
+    assert.equal(await readFile(join(result.out,'data','slot','save'),'utf8'),'abc');
+    assert.ok(!result.warnings.some(w=>/configured bindings/.test(w)));
+  }
 });

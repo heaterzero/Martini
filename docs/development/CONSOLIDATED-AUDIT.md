@@ -43,6 +43,12 @@ Extend the shared panel treatment to System, Saves, Mods, Settings and Logs; pro
 
 Shader integrity investigation: the source-derived release list contains 181 root files and one guarded NVIDIA variant, exactly matching the verified stock pack. The source-pinned aggregate SHA-256 also matches the CI stock verifier. The tester's installed bytes and selected core folder have not been inspected, so a false-positive warning is not yet proven. Generate diagnostic-only per-file hashes from the verified stock files, trust them only when their aggregate equals the existing pinned digest, and report the actual checked directory and up to five affected filenames. Keep integrity errors and never automatically remove altered shipped shaders. Add enabled tests covering the exact stock pack, missing promoted sidecar restoration and corrupted bytes; run the full Rust launcher tests during audit CI. Do not change any shader binary.
 
+## Backup path regression
+
+Run 49557093484 passed all 190 frontend tests, 304 enabled Rust launcher tests (7 ignored), and all 182 stock shader replacements. The offline tooling step failed two backup tests on the Windows runner's short-name TEMP path (`RUNNER~1`); 44 of 46 tests passed. The prior canonical-path string comparison mistook a normal Windows 8.3 alias for a link.
+
+Stage a Windows-only normalization of the profile root after inspecting all ancestors for links and directory type, recheck after normalization, preserve strict checks for descendants and reject external save roots. Accept the exact configured local save/binding paths in either validated root spelling. Include a parent-junction rejection regression, preserve existing nested-link and external-path tests, and recognize Martini process names in the backup CLI guard. These changes do not imply resistance to arbitrary concurrent filesystem manipulation. The fresh Windows audit run is required to verify the short-path case.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |
