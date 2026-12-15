@@ -44,10 +44,12 @@ function finishPreparation(): boolean {
   if (!inputs || !status || status.active || status.kind !== 'shaders' || status.cancelled ||
       status.failed || state.stopping || state.shaderStats.compatibility ||
       status.message === 'Shader translation finished in compatibility mode') return false
-  const { done, total } = state.shaderStats
-  if (total != null && (!total || done == null || done < total)) return false
-  if (inputs.paths !== preparationPaths()) return false
-  if (state.shaderStats.newlyTranslated != null) preparedInputs = inputs.settings
+  const { done, total, newlyTranslated } = state.shaderStats
+  // A complete, current summary is required for readiness and automatic Play.
+  // A missing frontend summary can be recovered by launching manually.
+  if (newlyTranslated == null || total == null || total <= 0 || done !== total) return false
+  if (inputs.paths !== preparationPaths() || inputs.settings !== preparationInputs()) return false
+  preparedInputs = inputs.settings
   return requested && state.ready && !state.cacheWrite && (!state.cacheEdit || state.cacheEdit.value === state.config.paths.cacheDir)
 }
 

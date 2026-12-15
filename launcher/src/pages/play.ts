@@ -45,10 +45,11 @@ function resetLiveMetrics(kind: ProcessKind): void {
 function ingestLogMetrics(line: LogLine): void {
   const text = line.text
   if (state.process?.active && state.process.kind === 'play') {
-    updateFrameMetrics(state.telemetry, text)
+    const updated = updateFrameMetrics(state.telemetry, text)
     const now = Date.now()
-    if (/\bcard memory\b/i.test(text)) observeMemory(advisor, state.telemetry, now)
-    if (/\btimes between presents over\b/.test(text)) {
+    // Invalid or unrelated lines must not reuse the last valid observation.
+    if (updated && /\bcard memory summary\b/.test(text)) observeMemory(advisor, state.telemetry, now)
+    if (updated && /\btimes between presents over\b/.test(text)) {
       const mode = state.config.launch.performanceMode
       const target = mode === 'balanced' ? 45 : mode === 'performance' ? 60 : ['automatic', 'quality'].includes(mode) ? 30 : Number(settingValue('frame_rate'))
       observeFrame(advisor, state.telemetry, target, now)

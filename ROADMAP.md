@@ -1,17 +1,28 @@
-# Wine roadmap
+# Martini development and release policy
 
-The first published release is [v0.1.0 Alpha](https://github.com/heaterzero/Wine/releases/tag/v0.1.0-alpha), based on Dev19. The proposed v0.2.0 Alpha is the Dev20 performance and stability work in progress; its scope and release date depend on validation.
+Martini ships substantial, consolidated updates rather than a numbered release for every individual change. A development milestone may contain multiple reviewable commits and test-only CI runs. There is one integrated portable release candidate after the milestone is complete; fixes to that candidate retain its version until publication. Urgent security, data-loss or launch-blocking fixes may warrant a narrowly scoped patch.
 
-Implementation must be based on measured bottlenecks, not projected gains. See [development status](docs/development/DEV20.md) for the current checkpoint.
+## Current milestone — consolidated stability and quality audit
 
-| Priority | Work | Acceptance criteria |
-| --- | --- | --- |
-| P0 | FG presentation, frame ordering, safe mode changes and lifetimes | No ordering errors or pacer timeouts in controlled validation; preserve supported modes |
-| P0 | First-fault diagnostics and D3D12 SDK initialization | Retain earliest relevant fatal fault; validate SDK dependencies and configuration |
-| P1 | Command preparation and thin_wait | Attribute critical-path work and synchronization; retain ordering and barriers |
-| P1 | Pipeline preparation and caching | Deduplicate requests, prioritize imminent draws, preserve valid cache entries, measure warm/cold starts |
-| P1 | Rendering correctness and RR/NR/FG compatibility | Valid resource tracking, descriptors and indirect commands; safe fallbacks |
-| P1 | Memory and texture residency | Reduce redundant allocations and copies; no visual regressions |
-| P2 | Shader translation, tuning and recovery | Profile before modifying; reversible policies, Quality Lock, no silent quality reductions |
+Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and compatibility identifiers intact. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
 
-Preserve verified Dev19 improvements and the stock replacement set. Test enabled regression cases, build on Windows and run repeatable matched-scene native-FPS benchmarks separately from generated FPS. Use isolated commits, preserve existing saves/mods/settings/caches, and document all limitations. The goal is consistent native 60 FPS where feasible, improved low-percentile frame rates and fewer hitches at identical graphics settings. No improvement is claimed until measured.
+| Workstream | Completion gate |
+| --- | --- |
+| Runtime correctness | Audit resource lifetimes, barriers, descriptors, residency, synchronization and recovery; test supported paths. |
+| Graphics and performance | Investigate Series X GPU cost, texture instability, shader/pipeline stalls, frame pacing, FG/RR/NR/Frame Warp interactions; measure before claiming improvement. |
+| Launcher and data integrity | Validate settings transactions, shader preparation, save imports/backups, mods, runtime installation, keyboard/controller inputs, accessibility and all pages. |
+| Packaging and branding | Verify version consistency, archive and shader hashes, exact build identity, update links, executable-name migration and backward compatibility. |
+| Diagnostics and tooling | Reject stale/malformed measurements, duplicate evidence and unsafe tuning; export actionable first-fault reports. |
+
+The working audit ledger is [CONSOLIDATED-AUDIT.md](docs/development/CONSOLIDATED-AUDIT.md). Open risks and hardware-only checks remain visible until resolved; passing CI alone does not certify rendering quality.
+
+## Release gates
+
+- Protect saves, settings, controls, mods and compatible caches; retain upstream attribution and license notices.
+- Run targeted tests during development, followed by full Windows regression, shader verification, packaging and artifact identity checks once the integrated candidate is ready.
+- Test minimum-size and high-DPI launcher layouts and full/reduced/off motion; verify clean installs and upgrades.
+- Compare identical warmed and cold routes with FG off for native FPS, then test generated presentation separately. Record memory, frame-time tails, crashes and visual defects on representative GPU/VRAM classes.
+- Publish only a verified archive and checksum tied to its exact source commit. No automatic public release from the audit branch.
+- Never promise a performance uplift without measured evidence or silently reduce quality.
+
+Future priorities are grouped into substantial milestones only after the current one passes its gates. No preassigned sequence of minor builds.

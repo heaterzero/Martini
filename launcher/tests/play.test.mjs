@@ -279,3 +279,54 @@ test('N05 presets describe, write and match the effective values with pinned fra
     assert.match(feedback.at(-1), /2×/)
   }
 })
+
+test('automatic Play requires current preparation inputs and a complete summary', () => {
+  for (const change of [
+    s => { s.shaderStats = new ShaderStats() },
+    s => { s.shaderStats = new ShaderStats(); s.shaderStats.ingest('PROGRESS 5/5') },
+    s => { s.values.depth_of_field = 'off' },
+    s => { s.config.launch.prepareMode = 'fast' },
+  ]) {
+    const s = fixture()
+    s.beginPreparation()
+    s.setPlayWhenDone(true)
+    s.process = { kind: 'shaders', active: false }
+    s.shaderStats.ingest('prepared 5/5 shaders (5 cached, 0 newly translated, 3 pipelines, 0 skipped)')
+    change(s)
+    assert.equal(s.finishPreparation(), false)
+    assert.equal(s.playWhenDone(), false)
+    assert.equal(s.shadersReady(), false)
+  }
+  const s = fixture()
+  s.beginPreparation()
+  s.setPlayWhenDone(true)
+  s.process = { kind: 'shaders', active: false }
+  s.shaderStats.ingest('prepared 5/5 shaders (5 cached, 0 newly translated, 0 pipelines, 0 skipped)')
+  assert.equal(s.finishPreparation(), true)
+  assert.equal(s.shadersReady(), true)
+})
+
+test('Signature footer matches launch locks and preparation path validation', () => {
+  const s = fixture()
+  for (const id of ['topbar-launch', 'launch-more', 'prepare-play', 'shader-progress', 'play-after-label', 'play-after', 'signature-prepare', 'signature-ready']) {
+    s.elements[id] = { classList: { toggle() {} } }
+  }
+  const prepare = s.elements['signature-prepare'], play = s.elements['topbar-launch'], ready = s.elements['signature-ready']
+  s.updateActionbar()
+  assert.equal(prepare.disabled, false)
+  assert.equal(ready.hidden, false)
+  s.pathsReady = kind => kind !== 'shaders'
+  s.updateActionbar()
+  assert.equal(prepare.disabled, true)
+  assert.equal(play.disabled, false)
+  s.modsBusy = true
+  s.updateActionbar()
+  assert.equal(play.disabled, true)
+  assert.equal(ready.hidden, true)
+  assert.equal(prepare.hidden, true)
+  s.modsBusy = false
+  s.pathsReady = () => true
+  s.updateActionbar()
+  assert.equal(play.disabled, false)
+  assert.equal(prepare.disabled, false)
+})

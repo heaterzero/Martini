@@ -57,9 +57,7 @@ These are individual Dev19-era observations, not a controlled performance compar
 
 ## Development
 
-**v0.3.0 Signature is in development on this branch.** The released v0.2.0 Alpha download above remains the validated public build. Signature introduces a refined launcher shell, compact controls, distinct Martini branding and optional animations. Windows CI and hands-on UI validation are required before publication.
-
-**Current milestone: Martini v0.2.0 Alpha (Dev20).** Priorities include reducing CPU submission overhead, shader and pipeline stalls, texture flicker and memory pressure, and improving frame pacing and graphics feature stability. The new branch retains the earlier Dev20 work and experimental Frame Warp source. Windows compilation, enabled regression tests and portable packaging have passed. Hardware validation remains outstanding. The next planned milestone is v0.3.0, focusing on the launcher design.
+**Current development milestone: consolidated stability and quality audit.** The Signature checkpoint is the protected baseline. Work is grouped into one integrated development candidate rather than a public build for every small change. See the [audit ledger](docs/development/CONSOLIDATED-AUDIT.md) and [release policy](ROADMAP.md) for evidence, coverage and validation gates. The published v0.2.0 download above remains unchanged.
 
 - [Development status](docs/development/DEV20.md) — implementation, tests and outstanding work
 - [Roadmap](ROADMAP.md) — performance and stability goals

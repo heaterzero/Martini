@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation } from '../../tools/Benchmark.mjs';
+import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation, evaluateManifest } from '../../tools/Benchmark.mjs';
 const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,low:f-5,p99:25,perMin:2,min:300,limit}));
 test('compares medians with observed ranges, not pooled FPS',()=>{
  const r=compare(runs([40,42,60]),runs([43,45,46]));
@@ -65,4 +65,18 @@ test('matched build recommendations require attestation and a single identified 
  assert.equal(matchedRecommendation(result,verified).verdict,'candidate-for-confirmation');
  for (const key of Object.keys(verified)) assert.equal(matchedRecommendation(result,{...verified,[key]:false}).verdict,'hold');
  for(const ids of [[],[''],['a','b']]) assert.equal(matchedRecommendation({...result,candidateBuilds:ids},verified).verdict,'hold');
+});
+
+test('a hardlinked log is not a separate benchmark session', async t => {
+  const { mkdtemp, writeFile, link, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'martini-benchmark-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const log = join(dir,'run.log');
+  await writeFile(log,'[launcher] Play • test\nVODKA-BUILD-ID:123456789abc-20261215000000;\ntimes between presents over 200 frames: shortest 25 ms, median 25, 95th percentile 25, 99th 25, longest 25; total interval 5000000 us\n');
+  await link(log,join(dir,'alias.log'));
+  const run = name=>({log:name,session:1,skip:0,seconds:5});
+  const manifest = {scene:'alias test',baseline:[run('run.log'),run('alias.log'),run('run.log')],candidate:[]};
+  await assert.rejects(evaluateManifest(manifest,dir),/selected more than once/);
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { openAsBlob } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -90,7 +90,14 @@ export async function evaluateManifest(manifest, base) {
     const runs=[];
     for(const r of group){
       if(typeof r.log!=='string'||!Number.isSafeInteger(r.session)||r.session<1||!Number.isFinite(r.skip)||r.skip<0||!Number.isFinite(r.seconds)||r.seconds<=0) throw Error('Each run needs log, 1-based session, skip and seconds.');
-      const log=resolve(base,r.log), key=JSON.stringify([log.toLowerCase(),r.session]);
+      const log=await realpath(resolve(base,r.log));
+      const info=await stat(log,{bigint:true});
+      if(!info.isFile()) throw Error('Expected a benchmark log file: '+log);
+      // Realpath catches aliases and symlinks; device/inode also catches hardlinks.
+      // Fall back to the canonical path where the filesystem cannot expose an ID.
+      const identity=info.ino!==0n ? ['file',String(info.dev),String(info.ino)] :
+        ['path',process.platform==='win32'?log.toLowerCase():log];
+      const key=JSON.stringify([identity,r.session]);
       if(seen.has(key)) throw Error('A log session was selected more than once.');
       seen.add(key);
       const sessions=await loadLog(await openAsBlob(log));

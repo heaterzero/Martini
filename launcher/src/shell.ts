@@ -169,7 +169,7 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-process]')) {
     const kind = btn.dataset.process as ProcessKind
     const valid = pathsReady(kind, state.pathStates) && (kind === 'profile' || !requiredSetupFailure())
-    btn.disabled = isBusyProcess() || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || !valid
+    btn.disabled = isBusyProcess() || state.stopping || state.runtimeBusy || state.modsBusy || !!state.setupBusy || state.updateInstalling || !!state.boot?.platform?.importPath || !valid
     if (kind === 'shaders') {
       btn.title = valid ? t("Translate and cache the game's shaders ahead of play") : t('Finish setup on the Play page first')
     }
@@ -376,8 +376,8 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
     }
     await flushPendingWrites()
     if (needsCache && edit !== state.cacheEdit) return
-    if (revision !== state.updateRevision || state.updateInstalling || !pathsReady(kind, state.pathStates)) return
-    if (kind !== 'profile' && requiredSetupFailure()) return
+    if (revision !== state.updateRevision || state.updateInstalling || state.modsBusy || state.runtimeBusy || state.setupBusy || state.process?.active || !pathsReady(kind, state.pathStates)) return
+    if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
     // A rejected blur can finish before this click. Preserve its error and the
     // previous run's counters until launch passes validation. The first active
     // status resets the counters for the new child.
