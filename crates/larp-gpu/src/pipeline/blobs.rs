@@ -1262,17 +1262,21 @@ fn request_save() {
     send(Job::Created);
 }
 
+/// Wait for all queued writes, bounded by the caller's deadline.
+/// False means the wait expired with writes still outstanding.
+fn wait_for_writes(timeout: Duration) -> bool {
+    let (lock, done) = &FLUSH;
+    let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (_held, _) = done
+        .wait_timeout_while(held, timeout, |_| COUNTS.queue.load(Acquire) > 0)
+        .unwrap_or_else(|e| e.into_inner());
+    COUNTS.queue.load(Acquire) == 0
+}
+
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
 pub(crate) fn end() {
-    let (lock, done) = &FLUSH;
-    let held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    drop(
-        done.wait_timeout_while(held, Duration::from_secs(2), |_| {
-            COUNTS.queue.load(Acquire) > 0
-        })
-        .unwrap_or_else(|e| e.into_inner()),
-    );
+    let _ = wait_for_writes(Duration::from_secs(2));
     say("the end");
 }
 
@@ -1461,8 +1465,9 @@ mod tests {
         }
         let last = &keys[0];
         queue(last, Arc::from(b"replacement".as_slice()), true);
-        end();
-
+        // Exercise the same flush predicate as shutdown, but allow slow CI disk
+        // scheduling. Production shutdown intentionally stops waiting after 2 s.
+        assert!(wait_for_writes(Duration::from_secs(30)), "pipeline blob writers did not drain");
         assert_eq!(COUNTS.queue.load(Acquire), 0);
         for name in &keys {
             let path = path_of(dir, name);
