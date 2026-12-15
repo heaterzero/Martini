@@ -4,7 +4,7 @@
 
 ## Executed checks
 
-Environment: Linux x86-64, Node 22.16.0 (with `--experimental-strip-types`), installed TypeScript 5.8.3, Python 3.11. The requested Node 24, pinned TypeScript 5.9.3, pnpm, Rust/MSVC, Windows SDK, PowerShell and physical D3D12 hardware were not available. No dependencies were installed globally and no game binary was run.
+Environment: Linux x86-64, Node 22.16.0 (with `--experimental-strip-types`), installed TypeScript 5.8.3, Python 3.13.5. The requested Node 24, pinned TypeScript 5.9.3, pnpm, Rust/MSVC, Windows SDK, PowerShell and physical D3D12 hardware were not available. No dependencies were installed globally and no game binary was run.
 
 | Command | Outcome |
 |---|---|
@@ -30,3 +30,7 @@ Unique fork test count: **171**. Initial unflagged Node 22 runs could not import
 ## Windows release and gameplay blockers
 
 No cargo/rustc or Windows compiler/SDK/DXC/PowerShell is available here. Native runtime and launcher tests, pinned frontend build, Windows package validation, stock/fork cache compatibility checks, actual feature activation, GPU debug-layer tests, PGO, GPU timing, visual replay and equal-quality FPS comparisons remain pending. The shader fingerprint above is for the supplied **stock** archive, not a newly compiled fork pack. No Windows executable is included. Run `Create-Source.cmd` and `Build-Portable.cmd` in a fresh directory on Windows; stop at the first failing test. Keep the prior build available. Do not publish this candidate as tested or claim an FPS gain.
+
+## Portable wrapper hardening (source inspection only)
+
+A new PowerShell 5.1 verifier reads the exact embedded build marker from both staged executables, requires the pinned source commit prefix and identical run IDs, refuses reparse-point executables/markers, and does not start a binary. The outer build wrapper stages in `Test-Build.staging`, verifies, then renames the directory; a failed or interrupted stage is never automatically launched. The start wrapper verifies an existing portable build before launch. PowerShell/Windows execution of these wrappers remains pending.
