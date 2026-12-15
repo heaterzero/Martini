@@ -1553,6 +1553,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 帧生成",
   "{0} · {1} video memory": "{0} · {1} 显存",
 
+  "Martini Olive": "马提尼橄榄绿",
+  "Black, olive & champagne": "黑色、橄榄绿与香槟金",
   "Wine Red": "葡萄酒红",
   "Dark charcoal & wine red": "深炭色与葡萄酒红",
   "VODKA fork": "VODKA 分支",

@@ -1569,6 +1569,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× 프레임 생성",
   "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
 
+  "Martini Olive": "마티니 올리브",
+  "Black, olive & champagne": "블랙, 올리브, 샴페인 골드",
   "Wine Red": "와인 레드",
   "Dark charcoal & wine red": "다크 차콜과 와인 레드",
   "VODKA fork": "VODKA 포크",

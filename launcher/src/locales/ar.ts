@@ -1356,6 +1356,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} {1} + توليد الإطارات بتقنية {0} 2×",
   "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}",
 
+  "Martini Olive": "زيتوني مارتيني",
+  "Black, olive & champagne": "أسود وزيتوني وذهبي شامبانيا",
   "Wine Red": "أحمر خمري",
   "Dark charcoal & wine red": "فحمي داكن وأحمر خمري",
   "VODKA fork": "نسخة متفرعة من VODKA",

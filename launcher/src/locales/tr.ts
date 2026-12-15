@@ -1356,6 +1356,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× kare oluşturma",
   "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}",
 
+  "Martini Olive": "Martini Zeytin Yeşili",
+  "Black, olive & champagne": "Siyah, zeytin yeşili ve şampanya",
   "Wine Red": "Şarap kırmızısı",
   "Dark charcoal & wine red": "Koyu antrasit ve şarap kırmızısı",
   "VODKA fork": "VODKA çatalı",

@@ -1356,6 +1356,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} FG (2×)",
   "{0} · {1} video memory": "{0} · {1} Grafikspeicher",
 
+  "Martini Olive": "Martini-Oliv",
+  "Black, olive & champagne": "Schwarz, Olivgrün und Champagnergold",
   "Wine Red": "Weinrot",
   "Dark charcoal & wine red": "Dunkles Anthrazit und Weinrot",
   "VODKA fork": "VODKA-Fork",

@@ -1609,6 +1609,8 @@ export default {
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
   "{0} · {1} video memory": "{0} · видеопамять: {1}",
 
+  "Martini Olive": "Оливковый Martini",
+  "Black, olive & champagne": "Чёрный, оливковый и шампань",
   "Wine Red": "Винный красный",
   "Dark charcoal & wine red": "Тёмный угольный и винный красный",
   "VODKA fork": "Форк VODKA",
