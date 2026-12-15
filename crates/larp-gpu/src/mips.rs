@@ -883,11 +883,16 @@ fn level_delta(r: &Record, first: u32) -> (u32, u32) {
 // A queued predecessor can still fail while we detile. Keep the normal
 // delta until every replacement piece is accounted for at publication.
 fn read_levels(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize) -> (u32, u32) {
+    read_levels_for(r, c, shape, offset, len, crate::stability::mode().enabled())
+}
+
+fn read_levels_for(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize, guard: bool) -> (u32, u32) {
     let layout = shape.layout();
     if offset == 0 && len as u64 >= layout.size && r.range.kind == Kind::InPlace
         && !r.range.shifted && !c.found && c.new.0 < c.new.1 && c.new.1 < layout.desc.mips
         && layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
-        && (r.shown.as_ref().is_none_or(|(base, ..)| *base > c.new.1)
+        && ((!r.shown_whole && guard)
+            || r.shown.as_ref().is_none_or(|(base, ..)| *base > c.new.1)
             || r.changes.front().is_some_and(|front| front.id != c.id))
     {
         return (c.first, layout.desc.mips);
@@ -2012,10 +2017,7 @@ fn missing_pieces(shape: &Shape, new: (u32, u32), done: &BTreeSet<(u32, u32)>) -
     let layout = shape.layout();
     let volume = layout.desc.dimension == larp_formats::texture::Dimension::Tex3d;
     let slices = if volume { 1 } else { layout.slices };
-    (new.0..new.1.min(layout.desc.mips))
-        .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
-        .filter(|p| !done.contains(p))
-        .count()
+    crate::stability::missing(new.0, new.1.min(layout.desc.mips), slices, done)
 }
 
 /// The change `c` of `handle` is complete: the levels it keeps are copied on
@@ -2071,6 +2073,9 @@ fn complete(
     let mut whole = missing == 0;
     let mut hashes = c.hashes;
     let mut copy = None;
+    let mut retained_from = None;
+    let guarded = layout.desc.dimension == larp_formats::texture::Dimension::Tex2d
+        && crate::stability::mode().enabled();
     let kept: Vec<u32> = (c.first..layout.desc.mips).filter(|l| !(c.new.0..c.new.1).contains(l)).collect();
     if !kept.is_empty() {
         match &r.shown {
@@ -2079,7 +2084,16 @@ fn complete(
                 let mut subresources = Vec::new();
                 let mut lacking = 0;
                 let mut bytes = 0;
+                // A partial source may only donate verified levels. The
+                // registry already serializes the copy and publication.
+                let mut retained_floor = if guarded && !r.shown_whole {
+                    old.handle_tail()
+                } else { 0 };
                 for &level in &kept {
+                    if guarded && !r.shown_whole && level < retained_floor {
+                        lacking += slices;
+                        continue;
+                    }
                     for slice in 0..slices {
                         match (subresource(old_shape, old, level, slice), subresource(&shape, &hosted, level, slice)) {
                             (Some(from), Some(to)) => {
@@ -2089,7 +2103,10 @@ fn complete(
                                     hashes.insert((level, slice), h);
                                 }
                             }
-                            _ => lacking += 1,
+                            _ => {
+                                lacking += 1;
+                                retained_floor = retained_floor.max(level.saturating_add(1));
+                            }
                         }
                     }
                 }
@@ -2098,6 +2115,9 @@ fn complete(
                     premise(PLACE, || format!("handle {handle:#x}: {lacking} pieces of the levels it keeps are not in its texture"));
                 }
                 if !subresources.is_empty() {
+                    if guarded && !r.shown_whole {
+                        retained_from = Some(retained_floor);
+                    }
                     copy = Some((old, subresources, bytes));
                 }
             }
@@ -2114,6 +2134,27 @@ fn complete(
     // Preserve the initial 2D fallback when only some pieces are present.
     if (three_d || r.shown_whole) && (!whole || c.first >= layout.desc.mips) {
         return;
+    }
+    if !whole && guarded {
+        let tail = crate::stability::usable_tail(c.first, layout.desc.mips, slices, c.new, &c.done, retained_from);
+        if let Some(first) = tail {
+            hosted.set_handle_tail(first);
+            if first > c.first {
+                TAIL_CLAMPS.fetch_add(1, Relaxed);
+            }
+        } else {
+            if crate::stability::mode().strict()
+                || r.shown.as_ref().is_some_and(|(_, _, h)| h.handle_tail() < layout.desc.mips)
+            {
+                // Strict mode refuses even the first unusable chain. The
+                // ordinary mode retains the title's first-upload fallback.
+                PARTIAL_REJECTS.fetch_add(1, Relaxed);
+                return;
+            }
+            // No complete suffix. Keep the ordinary fallback behavior but
+            // explicitly mark it unusable as a later retained-copy source.
+            hosted.set_handle_tail(layout.desc.mips);
+        }
     }
     let mut ops = Vec::new();
     if let Some((old, subresources, bytes)) = copy {
@@ -2198,6 +2239,15 @@ struct Stored {
     bytes: u64,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
+}
+
+static TAIL_CLAMPS: AtomicU64 = AtomicU64::new(0);
+static PARTIAL_REJECTS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn log_tail_stats() {
+    let clamped = TAIL_CLAMPS.swap(0, Relaxed);
+    let kept = PARTIAL_REJECTS.swap(0, Relaxed);
+    tracing::info!(clamped, kept, mode = ?crate::stability::mode(), "texture stability: partial chain events");
 }
 
 /// Every complete mip texture on the card by its name (module comment,
@@ -2314,7 +2364,9 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        let cap = kept_cap();
+        self.limit = guarded_kept_limit(f.target(), cap, crate::cardmem::pressure_level(),
+            crate::stability::pressure_recovery());
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2384,6 +2436,22 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
 }
 
+/// Reduce only the unused texture cache after the existing pressure policy
+/// has observed sustained pressure. Never trim active resources or override
+/// an explicit user cap. Recovery follows the existing pressure hysteresis.
+fn guarded_kept_limit(target: u64, cap: Option<u64>, level: u32, enabled: bool) -> u64 {
+    let normal = kept_limit(target, cap);
+    if !enabled || cap.is_some() { return normal; }
+    match level {
+        0 => normal,
+        1 => normal - normal / 4,
+        2 => normal / 2,
+        3 => normal / 4,
+        // Level 4 requires allocation refusals, not merely card usage.
+        _ => 0,
+    }
+}
+
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
 fn kept_cap() -> Option<u64> {
     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
@@ -2391,7 +2459,7 @@ fn kept_cap() -> Option<u64> {
         std::env::var("LARP_KEPT_MIPS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .and_then(|mb| mb.checked_shl(20))
+            .and_then(|mb| mb.checked_mul(1 << 20))
     })
 }
 
@@ -3268,20 +3336,25 @@ thread_local! {
 /// Uploaded levels can be read on the card after their command list
 /// is submitted. Apply the exchanges in order under one lock per batch
 /// (larpcity/larp#5698), without deferring a mark past a later upload.
-pub(crate) fn sent(handles: &[u64]) {
-    if handles.is_empty() {
+pub(crate) fn sent(shows: &[(u64, Arc<Hosted>)]) {
+    if shows.is_empty() {
         return;
     }
-    with_mips(|m| {
-        for &handle in handles {
-            if let Ok(r) = record(m, handle)
-                && let Some(l) = r.loaded.as_mut()
-                && let Some((_, _, shown)) = &r.shown
-            {
-                l.readback.submitted(shown);
-            }
+    with_mips(|m| sent_in(m, shows, |hosted| hosted.made().is_some()));
+}
+
+fn sent_in(m: &mut Mips, shows: &[(u64, Arc<Hosted>)], made: impl Fn(&Hosted) -> bool) {
+    // A handle may already name a newer queued replacement. A CPU
+    // reader must keep the exact resource whose copy was submitted.
+    // The generation in record() rejects a freed/recycled handle.
+    for (handle, submitted) in shows {
+        if let Ok(r) = record(m, *handle)
+            && let Some(l) = r.loaded.as_mut()
+            && made(submitted)
+        {
+            l.readback.submitted(submitted);
         }
-    });
+    }
 }
 
 /// A reader's plain image of title level `level` of loaded handle
@@ -4048,7 +4121,7 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, guarded_kept_limit, kept_limit, try_trim};
     use crate::cardmem::{Figures, compaction_threshold_for};
 
     #[test]
@@ -4118,6 +4191,19 @@ mod kept_limit_tests {
         let over = scan(f.target() + 1, false).unwrap();
         assert!(over);
         assert!(crate::texheap::compaction_wanted(40 * B, 37 * B, B, over));
+    }
+
+    #[test]
+    fn guarded_cache_respects_opt_out_and_explicit_caps() {
+        let target = 7680 << 20;
+        assert_eq!(guarded_kept_limit(target, None, 0, true), 320 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 1, true), 240 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 2, true), 160 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 3, true), 80 << 20);
+        assert_eq!(guarded_kept_limit(target, None, 4, true), 0);
+        assert_eq!(guarded_kept_limit(target, None, 4, false), 320 << 20);
+        assert_eq!(guarded_kept_limit(target, Some(512 << 20), 4, true), 512 << 20);
+        assert_eq!(guarded_kept_limit(target, Some(0), 4, true), 0);
     }
 
     #[test]

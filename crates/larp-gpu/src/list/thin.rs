@@ -48,7 +48,7 @@
 
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::draw::{IndexView, VertexView};
@@ -73,7 +73,9 @@ pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let asked = std::env::var("LARP_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase());
-        let auto = asked.as_deref() == Some("auto");
+        let auto = asked.as_deref() == Some("auto") || (asked.is_none()
+            && std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+            && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0"));
         // Default ON in VODKA (benchmarked +6.8% city FPS, 100% GPU util); opt out via `LARP_DEFER_LISTS=0`/`off`.
         let enabled = match asked.as_deref() {
             Some("0" | "off" | "false" | "no") => false,
@@ -104,6 +106,30 @@ static AUTO: OnceLock<bool> = OnceLock::new();
 /// `LARP_DEFER_LISTS=1`; as [`adapt`] decides with `auto`).
 static DEFERRING: AtomicBool = AtomicBool::new(true);
 static ADAPT: Mutex<Option<adapt::Adapt>> = Mutex::new(None);
+static CALIBRATING: AtomicBool = AtomicBool::new(false);
+// Experimental paired worker-count trial. Only idle workers are gated;
+// an in-flight recording retains its owner and existing handoff rules.
+static WORKER_SWEEP: OnceLock<usize> = OnceLock::new();
+static WORKER_CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+struct WorkerTrial { search: adapt::WorkerSearch, context: (u64,u32,u32), last: std::time::Instant }
+static WORKER_TRIAL: Mutex<Option<WorkerTrial>> = Mutex::new(None);
+static WORKER_SEED_USED: AtomicBool = AtomicBool::new(false);
+
+fn set_worker_cap(cap: usize) {
+    // The READY mutex makes the wakeup atomic with checking the condition.
+    if WORKER_CAP.load(Relaxed) == cap { return; }
+    let _ready = held(&READY);
+    if WORKER_CAP.swap(cap, Relaxed) != cap { WORK.notify_all(); }
+}
+
+fn worker_sweep_requested() -> bool {
+    std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+        && std::env::var("VODKA_DEV16_WORKER_SWEEP").as_deref() == Ok("1")
+        && std::env::var("LARP_DEFER_LISTS").is_err()
+        && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0")
+}
+
+pub(crate) fn calibrating() -> bool { CALIBRATING.load(Relaxed) }
 
 fn deferring() -> bool {
     DEFERRING.load(Relaxed)
@@ -115,6 +141,40 @@ pub(crate) fn frame(now: std::time::Instant) {
     if !AUTO.get().copied().unwrap_or(false) {
         return;
     }
+    if let Some(&full) = WORKER_SWEEP.get() {
+        let mut trial = held(&WORKER_TRIAL);
+        let context = crate::dlss::worker_context();
+        let valid = context.is_some() && crate::pipeline::making() == 0
+            && !crate::cardmem::temporary_texture_relief() && crate::draw::dropped_now() == 0;
+        if !valid || trial.as_ref().is_some_and(|t| Some(t.context) != context
+            || now.saturating_duration_since(t.last) > std::time::Duration::from_secs(2)) {
+            if trial.take().is_some() { println!("wine-worker invalid"); }
+            CALIBRATING.store(false, Relaxed);
+            set_worker_cap(full);
+            return;
+        }
+        let context = context.expect("validated above");
+        let t = trial.get_or_insert_with(|| {
+            let learned = if !WORKER_SEED_USED.swap(true, Relaxed) && crate::dlss::worker_context_learnable(context) {
+                crate::adaptive_fps::learned_workers(full)
+            } else { None };
+            println!("wine-worker started");
+            if learned.is_some() { println!("wine-worker provisional"); }
+            WorkerTrial { search: adapt::WorkerSearch::new(now, full, learned), context, last: now }
+        });
+        t.last = now;
+        let result = t.search.frame(now, crate::draw::drawn());
+        DEFERRING.store(true, Relaxed);
+        CALIBRATING.store(t.search.calibrating(), Relaxed);
+        set_worker_cap(t.search.cap());
+        if let Some(result) = result {
+            if let Some(selected) = result.filter(|_| crate::dlss::worker_context_learnable(context)) {
+                println!("wine-worker result full={full} selected={selected}");
+            } else { println!("wine-worker invalid"); }
+            tracing::info!(full, selected=t.search.cap(), conclusive=result.is_some(), "Wine worker calibration: bounded paired search");
+        }
+        return;
+    }
     let mut adapt = held(&ADAPT);
     let adapt = adapt.get_or_insert_with(|| {
         tracing::info!("deferred lists (auto): trying threads of ours and the title's own in turn");
@@ -122,6 +182,7 @@ pub(crate) fn frame(now: std::time::Instant) {
     });
     let verdict = adapt.frame(now, crate::draw::drawn());
     DEFERRING.store(adapt.defer(), Relaxed);
+    CALIBRATING.store(adapt.calibrating(), Relaxed);
     if let Some(v) = verdict {
         tracing::info!(
             ours = v.defer,
@@ -130,7 +191,7 @@ pub(crate) fn frame(now: std::time::Instant) {
             score_ours_over_titles = format_args!("{:.3}", v.ratio),
             "deferred lists (auto): {} translate for the next {} s",
             if v.defer { "threads of ours" } else { "the title's threads" },
-            adapt::HOLD.as_secs(),
+            adapt::hold_duration().as_secs(),
         );
     }
 }
@@ -345,7 +406,7 @@ impl Front {
             ready.idle != 0
         };
         if wake {
-            WORK.notify_one();
+            if WORKER_SWEEP.get().is_some() { WORK.notify_all(); } else { WORK.notify_one(); }
         }
     }
 
@@ -826,7 +887,7 @@ fn boost_owner(rec: &Recording) {
 }
 
 fn wake_workers(wake_count: usize) {
-    if wake_count > 1 {
+    if wake_count > 1 || (wake_count == 1 && WORKER_SWEEP.get().is_some()) {
         WORK.notify_all();
     } else if wake_count == 1 {
         WORK.notify_one();
@@ -1289,10 +1350,12 @@ thread_local! {
 fn fast_cores_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        matches!(
-            std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
-            Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
-        )
+        match std::env::var("LARP_THIN_CORES") {
+            Ok(value) => matches!(value.trim(), "1" | "fast" | "pcores" | "FAST" | "PCORES"),
+            Err(std::env::VarError::NotPresent) => std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+                && std::env::var("VODKA_DEV16_HYBRID").as_deref() == Ok("1"),
+            Err(_) => false,
+        }
     })
 }
 
@@ -1332,6 +1395,7 @@ fn start() {
     let prio_mode = priority_mode();
     let fast_cores = fast_cores_enabled();
     let by_size = largest_first();
+    let mut spawned = 0;
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
@@ -1366,7 +1430,8 @@ fn start() {
                         ready = held(&READY);
                     }
                     loop {
-                        if let Some(r) = take_ready(&mut ready.queue, SUBMITTING.load(Acquire) != 0, by_size) {
+                        if i < WORKER_CAP.load(Relaxed)
+                            && let Some(r) = take_ready(&mut ready.queue, SUBMITTING.load(Acquire) != 0, by_size) {
                             break r;
                         }
                         ready.idle += 1;
@@ -1390,9 +1455,14 @@ fn start() {
         };
         // A draw can make the pipeline it needs on this thread (make_here).
         let thread = crate::pipeline::worker_builder().name(format!("larp-list-{i}"));
-        if let Err(e) = thread.spawn(worker) {
-            tracing::warn!(error = %e, "deferred lists: a thread less to translate them");
+        match thread.spawn(worker) {
+            Ok(_) => spawned += 1,
+            Err(e) => tracing::warn!(error = %e, "deferred lists: a thread less to translate them"),
         }
+    }
+    // If any worker failed to start, IDs may contain gaps. Never gate that pool.
+    if n > 1 && spawned == n && worker_sweep_requested() && AUTO.get() == Some(&true) {
+        let _ = WORKER_SWEEP.set(n);
     }
     tracing::info!(
         threads = n,

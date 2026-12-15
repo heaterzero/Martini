@@ -96,10 +96,14 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn translation_inputs() {
     // build() hashes both the translator and shader_cache.rs itself.
+    // Wine intentionally changes the translator (integer folds and opt-in
+    // live-range shortening). Pin the merged sources, not stock v0.7.2.
+    // The stock pin was independently reproduced before computing this one;
+    // the changed digest means stock/older translations may need rebuilding.
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+        "b4c9aa3fb732a39909728cbfd78a4c737796e755f7b77bf33e261a872b7e6dba",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");

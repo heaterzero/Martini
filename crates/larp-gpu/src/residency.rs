@@ -128,8 +128,7 @@ pub(crate) fn enqueue(device: &ID3D12Device, resource: &ID3D12Resource) -> bool 
 fn prune(p: &mut Paging, retired: &mut Vec<ID3D12Resource>) {
     let mut i = 0;
     while i < p.pending.len() {
-        // SAFETY: a plain query (`u64::MAX` once the device is removed).
-        if unsafe { p.pending[i].fence.GetCompletedValue() } >= p.pending[i].value {
+        if crate::host::checked_completion(&p.pending[i].fence, "texture residency") >= p.pending[i].value {
             let done = p.pending.swap_remove(i);
             retired.push(done.resource);
             p.free.push(PagingFence {
@@ -214,17 +213,11 @@ pub(crate) fn settle(resource: &ID3D12Resource) {
 }
 
 fn wait_for(fence: &ID3D12Fence, value: u64) {
-    // SAFETY: a null event waits synchronously. On failure, poll until
-    // completion or device removal (GetCompletedValue returns u64::MAX).
-    unsafe {
-        if fence
-            .SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default())
-            .is_err()
-        {
-            while fence.GetCompletedValue() < value {
-                std::thread::yield_now();
-            }
-        }
+    // SAFETY: a null event waits synchronously. A removal can also wake
+    // the event, so check the fence even after a successful wait.
+    let _ = unsafe { fence.SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default()) };
+    while crate::host::checked_completion(fence, "texture residency wait") < value {
+        std::thread::yield_now();
     }
 }
 

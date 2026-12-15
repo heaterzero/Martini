@@ -1,0 +1,157 @@
+{
+  "scene": "Repeatable city route with warmed shaders",
+  "visualQualityVerified": false,
+  "matchedSettingsVerified": false,
+  "frameGenerationDisabled": false,
+  "profileMeasurementsVerified": false,
+  "groups": [
+    {
+      "profile": {
+        "textureStability": "streaming",
+        "historyGuard": "on",
+        "pressureRecovery": "on",
+        "pipelineWorkers": "auto",
+        "prepareMode": "full",
+        "rrGuideAge": "auto",
+        "frameTiming": true,
+        "gpuTiming": false,
+        "translatorWorkers": "2",
+        "submissionStrategy": "auto",
+        "anisotropyFloor": "auto",
+        "adaptiveQuality": false,
+        "tlasCache": false
+      },
+      "runs": [
+        {
+          "log": "workers-2-1.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-2-2.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-2-3.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        }
+      ]
+    },
+    {
+      "profile": {
+        "textureStability": "streaming",
+        "historyGuard": "on",
+        "pressureRecovery": "on",
+        "pipelineWorkers": "auto",
+        "prepareMode": "full",
+        "rrGuideAge": "auto",
+        "frameTiming": true,
+        "gpuTiming": false,
+        "translatorWorkers": "4",
+        "submissionStrategy": "auto",
+        "anisotropyFloor": "auto",
+        "adaptiveQuality": false,
+        "tlasCache": false
+      },
+      "runs": [
+        {
+          "log": "workers-4-1.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-4-2.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-4-3.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        }
+      ]
+    },
+    {
+      "profile": {
+        "textureStability": "streaming",
+        "historyGuard": "on",
+        "pressureRecovery": "on",
+        "pipelineWorkers": "auto",
+        "prepareMode": "full",
+        "rrGuideAge": "auto",
+        "frameTiming": true,
+        "gpuTiming": false,
+        "translatorWorkers": "6",
+        "submissionStrategy": "auto",
+        "anisotropyFloor": "auto",
+        "adaptiveQuality": false,
+        "tlasCache": false
+      },
+      "runs": [
+        {
+          "log": "workers-6-1.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-6-2.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-6-3.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        }
+      ]
+    },
+    {
+      "profile": {
+        "textureStability": "streaming",
+        "historyGuard": "on",
+        "pressureRecovery": "on",
+        "pipelineWorkers": "auto",
+        "prepareMode": "full",
+        "rrGuideAge": "auto",
+        "frameTiming": true,
+        "gpuTiming": false,
+        "translatorWorkers": "8",
+        "submissionStrategy": "auto",
+        "anisotropyFloor": "auto",
+        "adaptiveQuality": false,
+        "tlasCache": false
+      },
+      "runs": [
+        {
+          "log": "workers-8-1.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-8-2.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        },
+        {
+          "log": "workers-8-3.log",
+          "session": 1,
+          "skip": 10,
+          "seconds": 90
+        }
+      ]
+    }
+  ]
+}

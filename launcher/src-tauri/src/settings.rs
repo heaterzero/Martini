@@ -68,7 +68,9 @@ fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
         .map(|choice| choice.text)
 }
 
-fn parse(text: &str) -> Values {
+fn parse(text: &str) -> Values { parse_with_ini_only(text, false) }
+
+fn parse_with_ini_only(text: &str, include_ini_only: bool) -> Values {
     let mut values = Values::new();
     for (key, value) in text
         .trim_start_matches('\u{feff}')
@@ -77,7 +79,7 @@ fn parse(text: &str) -> Values {
     {
         if let Some(def) = SETTINGS
             .iter()
-            .find(|def| !def.at_launch() && !def.ini_only() && def.key == key)
+            .find(|def| !def.at_launch() && (include_ini_only || !def.ini_only()) && def.key == key)
             && let Some(value) = parse_value(def, value)
         {
             if value == DEFAULT {
@@ -123,6 +125,10 @@ pub fn path(data_dir: &Path) -> std::path::PathBuf {
 
 pub fn load(data_dir: &Path) -> Result<Values> {
     Ok(parse(&read_optional(&path(data_dir))?))
+}
+
+pub(crate) fn load_effective(data_dir: &Path) -> Result<Values> {
+    Ok(parse_with_ini_only(&read_optional(&path(data_dir))?, true))
 }
 
 fn comment_only(line: &str) -> Option<String> {

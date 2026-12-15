@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Frame report · VODKA fork</title>
+<style>
+:root{color-scheme:dark;--base:#0d1014;--card:#151a20;--line:#2c323c;--gray:#a3aebc;--a:#c4f784;--b:#77cfff;--warn:#ffd2a9}
+*{box-sizing:border-box}body{background:var(--base);color:#ecf0f6;font:15px/1.5 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{width:min(1100px,94%);margin:auto;padding:26px 0 44px}header,.row,.brand,.fields,label,.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{border-bottom:1px solid var(--line);padding-bottom:18px}
+.brand,.tag,th,.metric small{font:600 12px ui-monospace,Consolas,monospace;letter-spacing:.09em;text-transform:uppercase}
+.brand svg{color:var(--a)}.status{color:var(--gray);font-size:13px}.status:before{content:'';display:inline-block;background:var(--a);height:7px;width:7px;border-radius:50%;margin-right:8px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,4vw,45px);letter-spacing:-.05em;line-height:1.15;margin:30px 0 8px}h2{font-size:19px;letter-spacing:-.025em}h3{font-size:16px}
+p,small,label,summary{color:var(--gray)}small,label{font-size:13px}b,strong{color:#eff4f9}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:22px 0 16px}.pane,.box,.metrics{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0}
+.pane,.box{padding:20px}.pane{--color:var(--a)}#b{--color:var(--b)}.top{margin-bottom:14px}.tag{color:var(--color);padding:4px 8px;border:1px solid;border-radius:5px}.file{color:var(--gray);font-size:13px;overflow-wrap:anywhere;max-width:100%}
+button,select,input{font:inherit;color:inherit;background:#0f1319;border:1px solid #404957;padding:8px 11px;border-radius:7px;max-width:100%}button{cursor:pointer;font-size:14px;font-weight:600}button.primary{background:var(--color);color:#101519;border-color:transparent}button:hover{filter:brightness(1.15);border-color:#adb9c9}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--b);outline-offset:3px}
+.fields{margin-top:13px;align-items:end}.fields label{gap:6px;display:grid;flex:1;min-width:95px}.fields input,.fields select{width:100%;font-size:14px;color:#edf3fa}.fields label:nth-child(1){flex-basis:100%}
+.error{color:var(--warn);font-size:13px;margin-top:6px;overflow-wrap:anywhere}.empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;min-height:235px;border:1px dashed #38414e;border-radius:14px;text-align:center;padding:18px}.empty svg{color:#748194;margin-bottom:8px}
+[hidden]{display:none!important}.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:14px 0;overflow:hidden}
+.metric{padding:17px 20px;border-right:1px solid var(--line);display:grid;gap:6px}.metric:last-child{border-right:0}.metric em{font-size:29px;font-style:normal;font-weight:600;letter-spacing:-.04em}.a{color:var(--a)}.b{color:var(--b)}
+.box{margin-top:14px}.box>p,.box .row+p{font-size:13px;margin-top:6px}.plot{position:relative;height:242px;margin:10px 0}
+canvas{width:100%;height:100%;display:block}.hover{font:13px ui-monospace,monospace;color:#c2cedd;min-height:1.5em}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:11px 5px;text-align:right;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{color:var(--gray)}td:not(:first-child){white-space:nowrap}tr:last-child td{border:0}
+details{margin-top:14px;font-size:14px}summary{cursor:pointer}details p{padding-top:8px;max-width:90ch}
+footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-top:10px;font-size:13px;color:var(--gray)}#warning{color:var(--warn)}
+@media(max-width:740px){.grid{grid-template-columns:1fr;gap:10px}.metrics{grid-template-columns:1fr 1fr}.metric{border-bottom:1px solid var(--line);padding:14px}.pane,.box{padding:15px}.plot{height:190px}h1{margin-top:20px}td,th{font-size:12px}.metric em{font-size:24px}}
+</style>
+<main>
+<header><div class="brand"><svg width="35" height="24" viewBox="0 0 35 24" aria-hidden="true"><path d="m1 2 11 20h6L7 2h-6Zm13 0 6 11L26 2H14Zm12 20 8-14h-6l-8 14Z" fill="currentColor"/></svg> VODKA &nbsp;/&nbsp; DEVELOPMENT FORK</div><span class="status">Local only · No uploads</span></header>
+<h1>Frame report</h1>
+<p>Find the slowest frames in a run, then compare the same route after a change.</p>
+<div class="grid" id="inputs"></div>
+<template id="panel">
+<section class="pane">
+<div class="top"><span class="tag"></span><h2></h2><span class="file">No log selected</span></div>
+<div class="top" style="margin-bottom:0"><button type="button" class="primary">Open launcher.log</button><input type="file" hidden><button class="reuse" disabled>Use A’s log</button><button class="clear" hidden>Clear</button></div>
+<div class="fields" hidden>
+<label>Session<select></select></label>
+<label>Skip (seconds)<input class="skip" type="number" value="0" min="0" step="1"></label>
+<label>Length (seconds)<input class="length" type="number" min="1" step="1" placeholder="All remaining"></label>
+</div>
+<p class="error" role="status"></p><p class="subtle"></p>
+</section>
+</template>
+<section class="empty" id="empty">
+<svg viewBox="0 0 128 44" width="126" height="44" fill="none" aria-hidden="true"><path d="M1 34h25l6-14 7 16 10-8h13L70 4l8 30 9-6 8 6h32" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>
+<h2>Start with a completed run</h2>
+<p>In VODKA, choose <strong>Console → Open Logs Folder</strong> and select <strong>launcher.log</strong> above.<br>One file can contain several play sessions.</p>
+</section>
+<div id="results" hidden>
+<p id="warning" role="status"></p>
+<div class="metrics" id="metrics"></div>
+<section class="box"><div class="row"><h2>Performance over time</h2><select id="mode" aria-label="Chart metric"><option value="fps">Average FPS</option><option value="p99">Window p99 · ms</option><option value="worst">Longest frame · ms</option></select></div>
+<p>Each segment covers one complete log window, usually about five seconds. Time starts at the first included window.</p>
+<div class="plot"><canvas aria-label="Time series of selected sessions"></canvas></div>
+<div class="hover" id="hover"></div>
+</section>
+<section class="box"><h2>Run details</h2><div class="scroll"><table id="summary"></table></div>
+<p>Frame rate uses the title’s present intervals. Generated display frames are excluded. Hitch and DLSS pause counts cover logged events only.</p>
+<p id="coverage"></p>
+</section>
+<section id="hitches" class="box"></section>
+</div>
+<footer><details><summary>How to read the numbers</summary>
+<p>The two texture counts show interventions by the streaming guard. Withheld chains include first uploads refused in Strict mode; they do not necessarily retain an earlier texture. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
+<p>Average FPS uses the total interval count divided by elapsed time. The chart’s p99 comes from each window. A run-wide p99 and 1% low need verified raw samples from every selected window. The 1% low is the reciprocal of the mean duration of the slowest 1% of intervals, rounded up to a whole number of frames, with at least 100 samples.</p>
+<p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
+<p>Memory reports span their own sampling periods and are grouped by when the runtime wrote them. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
+<p>Stock v0.7.1 reports long frames after startup at 65 ms by default. Changing <code>LARP_HITCH_MS</code> changes which events appear. On this fork, set <code>LARP_LOG_FRAME_SAMPLES=1</code> before launch for detailed timing. Unfinished windows at exit are excluded. No log contents leave this page.</p>
+</details></footer>
+</main>
+<script id="engine">
+'use strict';
+const windowRE=/times between presents over (\d+) frames: shortest [\d.]+ ms, median [\d.]+, 95th percentile [\d.]+, 99th (\d+(?:\.\d+)?), longest (\d+(?:\.\d+)?);.*?total interval (\d+) us/;
+function fields(line){
+  const map=Object.create(null);
+  for(const m of line.matchAll(/\b([a-z_]+)=(-?\d+(?:\.\d+)?)(?=\s|$|,)/g)) map[m[1]]=Number(m[2]);
+  return map;
+}
+function makeReader(){
+  const sessions=[];
+  let run,pending,raw;
+  function resetWindow(){ pending={events:[],pauses:0,memory:[],pressure:[],tails:null,fgOrNr:null};raw=null }
+  function begin(id=''){
+    run={id,windows:[],elapsed:0,bad:0,date:''};
+    resetWindow();
+  }
+  begin();
+  function line(text){
+    const s=text.replace(/\x1b\[[0-9;]*m/g,'');
+    if(/\[launcher\] (?:Play|Prepare Shaders|NVIDIA Shader Profile)\s+•/.test(s)){begin();return}
+    const session=s.match(/^\[launcher\] Wine Dev19 session: id=([a-f0-9]{56})\s*$/);
+    if(session){
+      if(run.windows.length||run.launchId)run.bad++;
+      else run.launchId=session[1];
+      return;
+    }
+    const runtime=s.match(/Wine calibration runtime: fg_or_nr=([01])\s*$/);
+    if(runtime){
+      if(pending.fgOrNr!==null)run.bad++;
+      pending.fgOrNr=runtime[1]==='1';return;
+    }
+    if(/(?:DLSS|FSR|XeSS) frame generation: (?:running|on[,;]|context made)|frame generation by .* at the start/i.test(s))run.fgConflict=true;
+    const trial=s.match(/^\[launcher\] Wine Dev18 calibration: context=([a-f0-9]{64}) adapter=([a-f0-9:]{70}) candidate=([a-z0-9-]+) target=(30|45|60)\s*$/);
+    if(trial){
+      if(run.windows.length||run.graphicsTrial)run.bad++;
+      else run.graphicsTrial={context:trial[1],adapter:trial[2],candidate:trial[3],target:+trial[4]};
+      return;
+    }
+    const end=s.match(/^\[launcher\] Wine Dev18 calibration end: context=([a-f0-9]{64}) candidate=([a-z0-9-]+) clean=([01])\s*$/);
+    if(end){
+      if(run.graphicsTrial?.context===end[1]&&run.graphicsTrial.candidate===end[2]&&run.graphicsClean===undefined)run.graphicsClean=end[3]==='1';
+      else run.bad++;
+      return;
+    }
+    const id=s.match(/VODKA-BUILD-ID:([a-z0-9._-]{1,80});/i);
+    if(id){
+      if(run.windows.length) begin(id[1]);
+      else run.id=id[1];
+      return;
+    }
+    if(s.includes('frame report v1:')){
+      if(raw)run.bad++;
+      const m=s.match(/frame report v1: dropped=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
+      raw=null;
+      if(m){
+        const values=m[3].split(',').map(v=>/^\s*\d{1,10}\s*$/.test(v)?Number(v):NaN);
+        if(values.every(v=>v>=0&&v<=4294967295)&&Number.isSafeInteger(+m[1])&&Number.isSafeInteger(+m[2]))
+          raw={values,dropped:+m[1],limit:+m[2]};
+      }
+      if(!raw)run.bad++;
+    } else if(s.includes('times between presents over')){
+      const m=s.match(windowRE);
+      if(!m||!Number.isSafeInteger(+m[1])||+m[1]<2||!Number.isSafeInteger(+m[4])||+m[4]<=0||
+          !Number.isFinite(+m[2])||!Number.isFinite(+m[3])||+m[2]>+m[3]){
+        run.bad++;resetWindow();return;
+      }
+      const frames=+m[1], us=+m[4];
+      if(raw&&(raw.values.length!==frames||raw.values.reduce((a,b)=>a+b,0)!==us)){
+        run.bad++;raw=null;
+      }
+      if(!run.windows.length){
+        sessions.push(run);
+        run.date=s.match(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d/)?.[0].replace('T',' ')||'';
+      }
+      const start=run.elapsed;
+      run.elapsed+=us;
+      run.windows.push({...pending,start,end:run.elapsed,frames,us,p99:+m[2],worst:+m[3],fps:frames*1e6/us,raw});
+      resetWindow();
+    } else if(s.includes('texture stability: partial chain events')){
+      const {clamped,kept}=fields(s);
+      if([clamped,kept].every(x=>Number.isSafeInteger(x)&&x>=0)){
+        pending.tails={clamped,kept};
+      }
+    } else if(s.includes('hitch: frame interval exceeded threshold')){
+      const f=fields(s);
+      if(Number.isFinite(f.dt_ms)&&f.dt_ms>0){
+        pending.events.push(f);
+        if(Number.isFinite(f.texture_pressure))pending.pressure.push(f.texture_pressure);
+      }
+    } else if(s.includes('DLSS frame generation: paused for frame'))pending.pauses++;
+    else if(s.includes('card memory summary')){
+      const f=fields(s);
+      if(Number.isFinite(f.min_headroom_mb))pending.memory.push(f.min_headroom_mb);
+      if(Number.isFinite(f.level))pending.pressure.push(f.level);
+    } else if(s.includes('streaming pressure:')){
+      const level=s.match(/thinned to level (\d+) of/);
+      if(level)pending.pressure.push(+level[1]);
+    }
+  }
+  return {line,sessions};
+}
+async function loadLog(file){
+  const reader=makeReader();
+  const tag=new Uint8Array(await file.slice(0,2).arrayBuffer());
+  const encoding=tag[0]===255&&tag[1]===254?'utf-16le':tag[0]===254&&tag[1]===255?'utf-16be':'utf-8';
+  const decoder=new TextDecoder(encoding);
+  let rest='';
+  const chunk=1024*1024;
+  for(let i=0;i<file.size;i+=chunk){
+    const buf=await file.slice(i,i+chunk).arrayBuffer();
+    const lines=(rest+decoder.decode(buf,{stream:i+chunk<file.size})).split('\n');
+    rest=lines.pop();
+    if(rest.length>2*chunk)throw Error('The file contains an unusually long line. Choose a plain-text launcher log.');
+    for(const line of lines)reader.line(line);
+  }
+  if(rest)reader.line(rest);
+  if(!reader.sessions.length)throw Error('No complete VODKA timing windows found. Use launcher.log after playing for at least a few seconds.');
+  return reader.sessions;
+}
+function aggregate(run,skip=0,seconds=Infinity){
+  const windows=run.windows.filter(w=>w.start>=skip*1e6&&w.end<=(skip+seconds)*1e6);
+  if(!windows.length)return null;
+  const start=windows[0].start,us=windows.at(-1).end-start;
+  const total=fn=>windows.reduce((n,w)=>n+fn(w),0);
+  const frames=total(w=>w.frames);
+  const events=windows.flatMap(w=>w.events.map(f=>({f,at:(w.start-start)/1e6}))).sort((a,b)=>b.f.dt_ms-a.f.dt_ms);
+  const min=windows.flatMap(w=>w.memory).reduce((a,b)=>a==null?b:Math.min(a,b),null);
+  const pressure=windows.flatMap(w=>w.pressure).reduce((a,b)=>a==null?b:Math.max(a,b),null);
+  const exact=run.bad===0&&windows.every(w=>w.raw!==null);
+  let low=null,p99=null,drops=null,limit=null;
+  if(exact){
+    const values=windows.flatMap(w=>w.raw.values).sort((a,b)=>b-a);
+    drops=total(w=>w.raw.dropped);
+    if(windows.every(w=>w.raw.limit===windows[0].raw.limit))limit=windows[0].raw.limit;
+    if(frames>=100){
+      const k=Math.ceil(frames/100);
+      low=k*1e6/values.slice(0,k).reduce((a,b)=>a+b,0);
+      p99=values[frames-1-Math.round((frames-1)*.99)]/1000;
+    }
+  }
+  return {windows,start,frames,duration:us/1e6,fps:frames*1e6/us,
+    worst:windows.reduce((n,w)=>Math.max(n,w.worst),0),events,
+    hitches:events.length,perMin:events.length*60e6/us,pauses:total(w=>w.pauses),
+    clamped:windows.every(w=>w.tails)?total(w=>w.tails.clamped):null,
+    kept:windows.every(w=>w.tails)?total(w=>w.tails.kept):null,
+    min,pressure,low,p99,drops,limit,exact,bad:run.bad};
+}
+</script>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const nodes={},colors={A:'#c4f784',B:'#77cfff'};
+let current=[];
+const fmt=(n,places=1,unit='')=>Number.isFinite(n)?n.toFixed(places)+unit:'—';
+const el=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
+function mount(key){
+  const root=$('#panel').content.firstElementChild.cloneNode(true);
+  const get=s=>root.querySelector(s);
+  const state={root,get,key,seq:0,runs:[],name:''};
+  nodes[key]=state;
+  root.id=key.toLowerCase();
+  get('.tag').textContent=key;
+  get('h2').textContent=key==='A'?'Baseline':'Comparison';
+  get('.reuse').hidden=key==='A';
+  const file=get('[type=file]'),select=get('select');
+  function set(name,runs,idx){
+    state.runs=runs;state.name=name;
+    get('.file').textContent=name||'No log selected';
+    get('.error').textContent='';
+    select.replaceChildren();
+    runs.forEach((run,i)=>{
+      const title=['Run '+(i+1),run.date,run.id.split('-')[0],Math.round(run.elapsed/1e6)+'s'].filter(Boolean).join(' · ');
+      select.add(new Option(title,i));
+    });
+    select.selectedIndex=idx;
+    get('.clear').hidden=get('.fields').hidden=!runs.length;
+    get('.skip').value='0';get('.length').value='';
+    if(nodes.B)nodes.B.get('.reuse').disabled=!nodes.A.runs.length;
+    render();
+  }
+  get('.primary').onclick=()=>file.click();
+  file.onchange=async()=>{
+    const f=file.files[0];if(!f)return;
+    file.value='';
+    const seq=++state.seq;
+    set('',[],-1);
+    get('.error').textContent='Reading log…';
+    try{
+      const runs=await loadLog(f);
+      if(seq===state.seq)set(f.name,runs,runs.length-1);
+    }catch(err){if(seq===state.seq)get('.error').textContent=err.message}
+  };
+  get('.clear').onclick=()=>{state.seq++;set('',[],-1)};
+  get('.reuse').onclick=()=>{
+    const a=nodes.A;if(!a.runs.length)return;
+    state.seq++;
+    const i=a.get('select').selectedIndex;
+    set(a.name,a.runs,i>0?i-1:a.runs.length-1);
+  };
+  select.onchange=()=>{get('.skip').value='0';get('.length').value='';render()};
+  get('.skip').oninput=get('.length').oninput=render;
+  $('#inputs').append(root);
+}
+function read(state){
+  const {key,get,runs}=state;
+  get('.subtle').textContent='';
+  if(!runs.length)return null;
+  const run=runs[get('select').selectedIndex],ignore=get('.skip'),length=get('.length');
+  const data=ignore.validity.valid&&length.validity.valid?aggregate(run,+ignore.value,+length.value||Infinity):null;
+  get('.error').textContent=data?'':'Choose a range that contains at least one complete timing window.';
+  if(!data)return null;
+  get('.subtle').textContent='Using '+fmt(data.start/1e6)+'–'+fmt(data.start/1e6+data.duration,1,' s')+' · '+data.frames.toLocaleString()+' intervals · '+(data.exact?'raw samples':'summary only');
+  return {...data,key,run};
+}
+function row(table,items,header=false){
+  const tr=table.insertRow();
+  for(const text of items)tr.append(el(header?'th':'td',text));
+}
+function render(){
+  current=[read(nodes.A),read(nodes.B)].filter(Boolean);
+  $('#empty').hidden=!!current.length;
+  $('#results').hidden=!current.length;
+  if(!current.length)return;
+  const [a,b]=current,notes=[];
+  if(b&&a.run===b.run)notes.push('Both selections use the same session.');
+  if(b&&Math.abs(a.duration-b.duration)>Math.max(6,.1*Math.min(a.duration,b.duration)))notes.push('The selected runs differ in length. Match the same route before comparing.');
+  if(b&&a.limit!==null&&b.limit!==null&&a.limit!==b.limit)notes.push('The two hitch thresholds differ. Avoid comparing event counts.');
+  if(current.some(d=>d.bad))notes.push('A malformed report was found. Check the original log for gaps.');
+  if(current.some(d=>d.limit===0))notes.push('Hitch logging was disabled for a selected run.');
+  $('#warning').textContent=notes.join(' ');
+  const metrics=$('#metrics');metrics.replaceChildren();
+  for(const [title,field,unit] of [['Average FPS','fps',''],['1% low FPS','low',''],['Longest frame','worst',' ms'],['Hitches / min','perMin','']]){
+    const m=el('div','','metric');m.append(el('small',title));
+    for(const d of current){
+      const value=field==='perMin'&&d.limit===0?null:d[field];
+      m.append(el('em',(b?d.key+'  ':'')+fmt(value,1,unit),d.key.toLowerCase()));
+    }
+    metrics.append(m);
+  }
+  const table=$('#summary');table.replaceChildren();
+  row(table,['Metric',...current.map(d=>'Run '+d.key),...(b?['B − A']:[])],true);
+  for(const [label,key,places,unit,delta] of [
+    ['Measured time','duration',1,' s'],['Frame intervals','frames',0,''],
+    ['Average FPS','fps',2,'',true],['1% low FPS','low',2,'',true],['Run p99','p99',2,' ms',true],
+    ['Longest frame','worst',1,' ms',true],['Logged hitches','hitches',0,''],
+    ['Hitches per minute','perMin',2,'',true],['Hitch threshold','limit',0,' ms'],
+    ['DLSS pause events','pauses',0,''],['Lowest reported VRAM headroom','min',0,' MiB'],
+    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped draws','drops',0,''],
+    ['Partial textures limited to ready levels','clamped',0,''],['Unusable replacements withheld','kept',0,'']
+  ]){
+    const value=d=>d.limit===0&&['perMin','hitches'].includes(key)?null:d[key];
+    const diff=b&&delta&&Number.isFinite(value(a))&&Number.isFinite(value(b))&&
+      !(key==='perMin'&&a.limit!==b.limit)?value(b)-value(a):null;
+    row(table,[label,...current.map(d=>fmt(value(d),places,unit)),...(b?[(diff>0?'+':'')+fmt(diff,places,unit)]:[])]);
+  }
+  $('#coverage').textContent=current.some(d=>!d.exact)?
+    'A dash means data is unavailable. Stock logs lack individual intervals and exact dropped-draw totals. Use the same hitch threshold for both runs.':
+    'Sample counts and elapsed microseconds match the runtime summaries. Run p99 and 1% low need at least 100 intervals.';
+  const box=$('#hitches');box.replaceChildren(el('h2','Longest logged hitches'));
+  const labels={gpu_wait_ms:'GPU wait',pso_wait_ms:'Pipeline wait',prep_ms:'Preparation',pre_prep_ms:'Before prep',thin_wait_ms:'Translation wait',present_ms:'Present',dlssfg_ms:'DLSS FG',reflex_ms:'Reflex',frame_wait_ms:'Frame wait',heapfeed_ms:'Heap feed',copies_ms:'Copies',copyback_ms:'Copy back'};
+  for(const d of current){
+    if(!d.events.length){box.append(el('p','Run '+d.key+' has no hitch records in the selected windows.'));continue}
+    const scroll=el('div','','scroll'),t=el('table','');
+    row(t,['Run '+d.key+' · window start','Frame','Largest logged counter','Pressure'],true);
+    for(const {at,f} of d.events.slice(0,5)){
+      const top=Object.keys(labels).filter(k=>Number.isFinite(f[k])&&f[k]>0).sort((x,y)=>f[y]-f[x])[0];
+      row(t,[fmt(at,1,' s'),fmt(f.dt_ms,1,' ms'),top?labels[top]+' · '+fmt(f[top],1,' ms'):'—',fmt(f.texture_pressure,0,' / 4')]);
+    }
+    scroll.append(t);box.append(scroll);
+  }
+  box.append(el('p','Counters overlap and can exceed the frame duration. Treat the largest one as a lead for a repeat test. Window start is relative to the selected range.'));
+  draw();
+}
+const canvas=$('canvas');
+function draw(pointer){
+  if(!current.length)return;
+  const w=canvas.clientWidth,h=canvas.clientHeight,ratio=window.devicePixelRatio||1;
+  if(w<80||h<60)return;
+  const mode=$('#mode').value,unit=mode==='fps'?' fps':' ms',ctx=canvas.getContext('2d');
+  canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);ctx.scale(ratio,ratio);
+  const left=56,end=w-18,base=h-27,pad=14,maxT=Math.max(...current.map(d=>d.duration));
+  const high=current.reduce((n,d)=>d.windows.reduce((v,j)=>Math.max(v,j[mode]),n),1);
+  const step=Math.pow(10,Math.floor(Math.log10(high/4))),max=4*Math.ceil(high/4/step)*step;
+  const x=s=>left+s/maxT*(end-left),y=v=>base-(base-pad)*v/max;
+  ctx.font='12px Consolas,monospace';ctx.fillStyle='#a3aebc';ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const v=max*i/4,at=y(v);ctx.strokeStyle='#303842';ctx.beginPath();ctx.moveTo(left,at);ctx.lineTo(end,at);ctx.stroke();
+    ctx.textAlign='right';ctx.fillText(String(+v.toFixed(1)),left-10,at+4);
+    ctx.textAlign='center';ctx.fillText(Math.round(maxT*i/4)+'s',x(maxT*i/4),h-5);
+  }
+  for(const d of current){
+    ctx.beginPath();ctx.lineWidth=2.3;ctx.strokeStyle=colors[d.key];ctx.lineJoin='round';
+    for(const j of d.windows){ctx.lineTo(x((j.start-d.start)/1e6),y(j[mode]));ctx.lineTo(x((j.end-d.start)/1e6),y(j[mode]))}
+    ctx.stroke();
+  }
+  let text='Move over the chart to inspect a window.';
+  if(Number.isFinite(pointer)){
+    const pos=Math.max(left,Math.min(end,pointer)),time=(pos-left)/(end-left)*maxT;
+    ctx.strokeStyle='#8995a6';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(pos,pad);ctx.lineTo(pos,base);ctx.stroke();
+    text=fmt(time,1,' s');
+    for(const d of current){
+      const j=d.windows.find(v=>(v.end-d.start)/1e6>=time);
+      text+='   ·   '+d.key+'  '+(j?fmt(j[mode],1,unit):'—');
+    }
+  }
+  $('#hover').textContent=text;
+}
+mount('A');mount('B');
+$('#mode').onchange=()=>draw();
+canvas.onpointermove=e=>draw(e.clientX-canvas.getBoundingClientRect().left);
+canvas.onpointerleave=()=>draw();
+window.onresize=()=>draw();
+</script>
+</html>

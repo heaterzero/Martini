@@ -109,7 +109,7 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn ask(on: Option<bool>) {
-    if on.unwrap_or(false) {
+    if on.unwrap_or(false) && std::env::var("VODKA_HARDWARE_AUTO").as_deref() != Ok("1") {
         let _ = EPOCH.compare_exchange(0, PENDING, Relaxed, Relaxed);
     } else {
         EPOCH.store(0, Relaxed);

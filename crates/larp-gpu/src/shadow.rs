@@ -1671,19 +1671,19 @@ pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, 
 /// (offset, bytes) in order. On several threads ([`wide`]), in pieces of
 /// work of about [`WIDE_JOB`] bytes that hold whole pieces.
 fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usize, usize)>> {
-    // What a job finds: (which scan, its place among that scan's jobs, the
-    // pieces).
-    type Found = Vec<(usize, usize, Vec<(usize, usize)>)>;
-    // A job's part of a scan: the scan, then which and place.
-    type Part = (usize, usize, usize, usize, usize, usize, usize);
-    let mut groups: Vec<Vec<Part>> = Vec::new();
+    // Jobs are created in scan order. Each job produces results in its own
+    // piece order, so merging in job order reproduces the old (scan, place)
+    // sort without a shared append lock or sorting finished work.
+    type Found = Vec<(usize, Vec<(usize, usize)>)>;
+    type Part = (usize, usize, usize, usize, usize, usize);
+    let mut groups: Vec<(usize, Vec<Part>)> = Vec::new();
     let mut group: Vec<Part> = Vec::new();
     let mut bytes = 0;
     let count = scans.len();
     for (which, (data, before, start, from, to)) in scans.into_iter().enumerate() {
-        let (mut at, mut place) = (from, 0);
+        let mut at = from;
         while at < to {
-            // Cut where pieces end, so that every job sees whole pieces.
+            // Preserve the exact existing grouping and piece boundaries.
             let room = (WIDE_JOB - bytes).max(PIECE);
             let mut next = (at + room).min(to);
             if next < to {
@@ -1692,32 +1692,27 @@ fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usiz
                     next = (at + PIECE - (start + at) % PIECE).min(to);
                 }
             }
-            group.push((data, before, start, at, next, which, place));
+            group.push((data, before, start, at, next, which));
             bytes += next - at;
-            place += 1;
             at = next;
             if bytes >= WIDE_JOB {
-                groups.push(std::mem::take(&mut group));
+                groups.push((groups.len(), std::mem::take(&mut group)));
                 bytes = 0;
             }
         }
     }
     if !group.is_empty() {
-        groups.push(group);
+        groups.push((groups.len(), group));
     }
-    let found: Arc<Mutex<Found>> = Arc::default();
-    let found_work = found.clone();
-    wide_for_each(groups, move |group| {
-        let mut mine: Found = Vec::with_capacity(group.len());
-        for (data, before, start, from, to, which, place) in group {
+    let scan = |group: Vec<Part>| -> Found {
+        let mut mine = Vec::with_capacity(group.len());
+        for (data, before, start, from, to, which) in group {
             let mut pieces = Vec::new();
             let mut at = from;
             while at < to {
                 let n = (PIECE - (start + at) % PIECE).min(to - at);
-                // SAFETY: inside the copy's mapping and its snapshot
-                // (which holds the copy's bytes at the copy's offsets);
-                // nothing writes either while a submission's results
-                // are compared.
+                // SAFETY: inside the copy's mapping and its snapshot, which
+                // remain held until the comparison returns, as before.
                 let (now, old) = unsafe {
                     (
                         std::slice::from_raw_parts((data + at) as *const u8, n),
@@ -1729,15 +1724,39 @@ fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usiz
                 }
                 at += n;
             }
-            mine.push((which, place, pieces));
+            mine.push((which, pieces));
         }
-        found_work.lock().unwrap_or_else(|e| e.into_inner()).extend(mine);
-    });
-    let mut found = std::mem::take(&mut *found.lock().unwrap_or_else(|e| e.into_inner()));
-    found.sort_unstable_by_key(|f| (f.0, f.1));
+        mine
+    };
     let mut out = vec![Vec::new(); count];
-    for (which, _, pieces) in found {
-        out[which].extend(pieces);
+    let mut append = |found: Found| {
+        for (which, pieces) in found {
+            if out[which].is_empty() {
+                out[which] = pieces;
+            } else {
+                out[which].extend(pieces);
+            }
+        }
+    };
+    if groups.len() <= 1 {
+        // The worker pool already ran this case inline; skip all shared
+        // result allocations and locks as well.
+        if let Some((_, group)) = groups.pop() {
+            append(scan(group));
+        }
+        return out;
+    }
+    // One slot per job, never shared by two writers. The pool joins all
+    // jobs (or propagates panic) before any result is consumed. Keep slots
+    // behind Arc because workers may still retain their completed batch.
+    let slots: Arc<Vec<Mutex<Option<Found>>>> = Arc::new((0..groups.len()).map(|_| Mutex::new(None)).collect());
+    let worker_slots = slots.clone();
+    wide_for_each(groups, move |(index, group)| {
+        let found = scan(group);
+        *worker_slots[index].lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+    });
+    for slot in slots.iter() {
+        append(slot.lock().unwrap_or_else(|e| e.into_inner()).take().expect("completed scan job"));
     }
     out
 }
@@ -6990,6 +7009,33 @@ mod wide_pool_tests {
     use crate::watch::PAGE;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn parallel_piece_results_match_scalar_oracle_across_jobs_and_empty_scans() {
+        let n = super::WIDE_JOB * 4 + 31;
+        let old = vec![0u8; n];
+        let mut now = old.clone();
+        for at in (5..n).step_by(super::PIECE + 19) {
+            now[at] = 1;
+        }
+        let base = 37usize;
+        let cases = [(0, 0), (3, 65), (17, n), (n - 5, n)];
+        for batch in [&cases[..0], &cases[1..2], &cases[..]] {
+            let scans = batch.iter().map(|&(a, b)| (now.as_ptr() as usize, old.as_ptr() as usize, base, a, b)).collect();
+            let actual = super::find_pieces(scans);
+            let expected: Vec<Vec<(usize, usize)>> = batch.iter().map(|&(a, b)| {
+                let mut result = Vec::new();
+                let mut at = a;
+                while at < b {
+                    let len = (super::PIECE - (base + at) % super::PIECE).min(b - at);
+                    if now[at..at + len] != old[at..at + len] { result.push((at, len)); }
+                    at += len;
+                }
+                result
+            }).collect();
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn wide_for_each_handles_empty_single_and_large_batches() {

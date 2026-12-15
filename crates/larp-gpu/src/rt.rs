@@ -162,6 +162,8 @@ const NONE: u32 = u32::MAX;
 /// the empty top level and the counters' buffer.
 struct Ready {
     device: ID3D12Device5,
+    tlas_sizes: Mutex<TlasSizes>,
+    blas_sizes: Mutex<BTreeMap<BlasBatchKey, [u64; 3]>>,
     rt_host: RtHost,
     decode: Pass,
     positions: Pass,
@@ -292,6 +294,8 @@ fn make_ready() -> Option<Ready> {
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
     Some(Ready {
         device,
+        tlas_sizes: Mutex::new(TlasSizes::default()),
+        blas_sizes: Mutex::new(BTreeMap::new()),
         rt_host: RtHost { wine: crate::host::on_wine(), nvidia: larp_shader::emit::host_nvidia() },
         decode,
         positions,
@@ -3632,23 +3636,25 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
 /// build sets later (transforms, decoded indices and positions, the instances) present.
 fn size_job(ready: &Ready, job: &mut Job) {
     let stand_in = ready.empty_gpu;
-    let mut geometries = job.geometries.clone();
+    // No allocation or descriptor copy for a job with no substituted
+    // addresses. Copy once, only if prebuild needs a stand-in. The driver
+    // still receives exactly the same descriptors and effective flags.
+    let mut geometries = std::borrow::Cow::Borrowed(job.geometries.as_slice());
     for g in job.transforms.iter().map(|t| t.0) {
-        geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
+        geometries.to_mut()[g].Anonymous.Triangles.Transform3x4 = stand_in;
     }
     for g in job.decodes.iter().map(|d| d.0) {
-        geometries[g].Anonymous.Triangles.IndexBuffer = stand_in;
+        geometries.to_mut()[g].Anonymous.Triangles.IndexBuffer = stand_in;
     }
     for g in job.positions.iter().map(|p| p.0) {
-        geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
+        geometries.to_mut()[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
     }
     let instances = if job.top && job.count > 0 { stand_in } else { 0 };
     // Recording fills in GPU addresses but preserves the presence of each
     // transform. Only presence, never the stand-in address, enters the hash.
     job.geom_sig = geom_signature(job.top, job.count, &geometries);
     let inputs = host_inputs(job.top, job.flags & !PERFORM_UPDATE, job.count, &geometries, instances);
-    // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-    unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut job.info) };
+    job.info = prebuild_info(ready, &inputs);
 }
 
 thread_local! {
@@ -4072,6 +4078,186 @@ fn host_inputs(
     }
 }
 
+// TLAS size queries depend on CPU-visible input fields, including whether
+// InstanceDescs is null, not the contents of that GPU address. Cache only
+// exact keys, for this Ready/device; BLAS caching uses its own opt-in key.
+// https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device5-getraytracingaccelerationstructureprebuildinfo
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TlasKey { flags: i32, count: u32, layout: i32, non_null: bool }
+const TLAS_CACHE_LIMIT: usize = 1024;
+#[derive(Default)]
+struct TlasSizes(BTreeMap<TlasKey, [u64; 3]>);
+impl TlasSizes {
+    fn get(&self, key: TlasKey) -> Option<[u64; 3]> { self.0.get(&key).copied() }
+    fn remember(&mut self, key: TlasKey, sizes: [u64; 3]) {
+        // Full cache: keep the existing entries; uncommon keys are queried.
+        // Never memoize invalid/zero result sizes.
+        if sizes[0] != 0 && self.0.len() < TLAS_CACHE_LIMIT { let _ = self.0.entry(key).or_insert(sizes); }
+    }
+}
+
+// Bounded ordered triangle geometry descriptions; no key heap allocation or
+// hash collision. GPU virtual addresses are not read by prebuild, but their
+// nullness is significant. All other CPU-visible fields participate exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BlasKey {
+    build_flags: i32,
+    geometry_flags: i32,
+    index_format: i32,
+    vertex_format: i32,
+    indices: u32,
+    vertices: u32,
+    stride: u64,
+    present: u8,
+}
+const BLAS_CACHE_LIMIT: usize = 2048;
+const BLAS_GEOMETRY_LIMIT: usize = 4;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BlasBatchKey([Option<BlasKey>; BLAS_GEOMETRY_LIMIT]);
+fn blas_batch_key(flags: i32, geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC]) -> Option<BlasBatchKey> {
+    if geometries.is_empty() || geometries.len() > BLAS_GEOMETRY_LIMIT { return None; }
+    let mut key = [None; BLAS_GEOMETRY_LIMIT];
+    for (slot, geom) in key.iter_mut().zip(geometries) { *slot = Some(blas_key(flags,geom)?); }
+    Some(BlasBatchKey(key))
+}
+fn blas_key(flags: i32, geom: &D3D12_RAYTRACING_GEOMETRY_DESC) -> Option<BlasKey> {
+    if geom.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES { return None; }
+    // SAFETY: the discriminant is TRIANGLES.
+    let t = unsafe { geom.Anonymous.Triangles };
+    Some(BlasKey { build_flags: flags, geometry_flags: geom.Flags.0,
+        index_format: t.IndexFormat.0, vertex_format: t.VertexFormat.0,
+        indices: t.IndexCount, vertices: t.VertexCount, stride: t.VertexBuffer.StrideInBytes,
+        present: u8::from(t.Transform3x4 != 0) | (u8::from(t.IndexBuffer != 0) << 1)
+            | (u8::from(t.VertexBuffer.StartAddress != 0) << 2) })
+}
+
+fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS)
+    -> D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO
+{
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let cache = *ENABLED.get_or_init(|| std::env::var("VODKA_TLAS_CACHE").is_ok_and(|v| v == "1"));
+    let key = if cache && inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL {
+        // SAFETY: this member is selected by the top-level type.
+        let non_null = unsafe { inputs.Anonymous.InstanceDescs } != 0;
+        Some(TlasKey { flags: inputs.Flags.0, count: inputs.NumDescs, layout: inputs.DescsLayout.0, non_null })
+    } else { None };
+    if let Some(key) = key {
+        if let Ok(sizes) = ready.tlas_sizes.try_lock() {
+            if let Some([result, scratch, update]) = sizes.get(key) {
+                return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+                    ResultDataMaxSizeInBytes: result, ScratchDataSizeInBytes: scratch, UpdateScratchDataSizeInBytes: update,
+                };
+            }
+        }
+    }
+    static BLAS_ENABLED: OnceLock<bool> = OnceLock::new();
+    static BLAS_VERIFY: OnceLock<bool> = OnceLock::new();
+    static BLAS_REJECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let blas = if *BLAS_ENABLED.get_or_init(|| std::env::var("VODKA_DEV16_BLAS_CACHE").as_deref() == Ok("1"))
+        && !BLAS_REJECTED.load(Ordering::Acquire)
+        && inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
+        && (1..=BLAS_GEOMETRY_LIMIT as u32).contains(&inputs.NumDescs)
+        && inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY
+    {
+        // SAFETY: both callers construct inputs via host_inputs with a live
+        // geometry slice; the checked discriminant selects pGeometryDescs.
+        let ptr = unsafe { inputs.Anonymous.pGeometryDescs };
+        if ptr.is_null() { None } else {
+            blas_batch_key(inputs.Flags.0, unsafe { std::slice::from_raw_parts(ptr, inputs.NumDescs as usize) })
+        }
+    } else { None };
+    let cached = blas.and_then(|key| ready.blas_sizes.try_lock().ok().and_then(|sizes| sizes.get(&key).copied()));
+    let verify = *BLAS_VERIFY.get_or_init(|| std::env::var("VODKA_DEV17_BLAS_VERIFY").as_deref() == Ok("1"));
+    if let Some([result, scratch, update]) = cached && !verify && !BLAS_REJECTED.load(Ordering::Acquire) {
+        return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+            ResultDataMaxSizeInBytes: result, ScratchDataSizeInBytes: scratch, UpdateScratchDataSizeInBytes: update,
+        };
+    }
+    let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+    // SAFETY: callers supply live CPU-side descriptions; the driver does not read GPU addresses.
+    // Do not hold the cache lock while entering the driver.
+    unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(inputs, &mut info) };
+    if let Some(key) = key {
+        if let Ok(mut sizes) = ready.tlas_sizes.try_lock() {
+            sizes.remember(key, [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
+        }
+    }
+    let actual = [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes];
+    if verify && cached.is_some_and(|sizes| sizes != actual) {
+        BLAS_REJECTED.store(true, Ordering::Release);
+        tracing::warn!(?cached, ?actual, "Wine BLAS size cache mismatch: disabled for the process; returning driver sizes");
+    }
+    if let Some(key) = blas
+        && !BLAS_REJECTED.load(Ordering::Acquire)
+        && info.ResultDataMaxSizeInBytes != 0
+        && let Ok(mut sizes) = ready.blas_sizes.try_lock()
+        && sizes.len() < BLAS_CACHE_LIMIT
+    {
+        sizes.entry(key).or_insert([info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
+    }
+    info
+}
+
+#[cfg(test)]
+#[test]
+fn single_blas_key_checks_every_triangle_field_except_address_values() {
+    let mut t = D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
+        Transform3x4: 8, IndexFormat: DXGI_FORMAT_R16_UINT, VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
+        IndexCount: 9, VertexCount: 3, IndexBuffer: 16,
+        VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 32, StrideInBytes: 12 },
+    };
+    let desc = |triangles| D3D12_RAYTRACING_GEOMETRY_DESC {
+        Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+        Flags: D3D12_RAYTRACING_GEOMETRY_FLAGS(0),
+        Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 { Triangles: triangles },
+    };
+    let k = blas_key(4, &desc(t)).unwrap();
+    t.Transform3x4 = 256; t.IndexBuffer = 512; t.VertexBuffer.StartAddress = 1024;
+    assert_eq!(blas_key(4, &desc(t)), Some(k));
+    assert_ne!(blas_key(5, &desc(t)), Some(k));
+    let mut g = desc(t); g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAGS(1);
+    assert_ne!(blas_key(4, &g), Some(k));
+    for other in [
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { Transform3x4: 0, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexBuffer: 0, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexFormat: DXGI_FORMAT_R32_UINT, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexFormat: DXGI_FORMAT_R32G32_FLOAT, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexCount: 12, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexCount: 4, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 0, StrideInBytes: 12 }, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 1024, StrideInBytes: 16 }, ..t },
+    ] { assert_ne!(blas_key(4, &desc(other)), Some(k)); }
+    let a = desc(t);
+    let b = desc(D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexCount: 8, ..t });
+    let key = blas_batch_key(4,&[a,b]).unwrap();
+    assert_ne!(blas_batch_key(4,&[b,a]),Some(key));
+    assert_ne!(blas_batch_key(4,&[a]),Some(key));
+    assert_ne!(blas_batch_key(5,&[a,b]),Some(key));
+    assert!(blas_batch_key(4,&[]).is_none());
+    assert!(blas_batch_key(4,&[a;5]).is_none());
+    let mut unknown = a;
+    unknown.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS;
+    assert!(blas_batch_key(4,&[a,unknown]).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn tlas_prebuild_cache_is_bounded_and_keys_every_input() {
+    let mut cache = TlasSizes::default();
+    let k = TlasKey { flags: 4, count: 50, layout: 0, non_null: true };
+    cache.remember(k, [0, 100, 200]);
+    assert_eq!(cache.get(k), None);
+    cache.remember(k, [256, 512, 0]);
+    assert_eq!(cache.get(k), Some([256, 512, 0]));
+    for other in [TlasKey { flags: 5, ..k }, TlasKey { count: 51, ..k }, TlasKey { layout: 1, ..k }, TlasKey { non_null: false, ..k }] {
+        assert_eq!(cache.get(other), None);
+    }
+    for count in 100..(100 + TLAS_CACHE_LIMIT as u32) { cache.remember(TlasKey { count, ..k }, [256, 512, 0]); }
+    assert_eq!(cache.0.len(), TLAS_CACHE_LIMIT);
+    assert_eq!(cache.get(k), Some([256, 512, 0]));
+    assert_eq!(cache.get(TlasKey { count: 99999, ..k }), None);
+}
+
 /// In place of the DLL's `GetRaytracingAccelerationStructurePrebuildInfo(inputs, stream,
 /// info)`: the sizes (result, scratch, update scratch) the title is told for a structure of the
 /// 24-byte D3D12 inputs at `inputs` (descriptions as the build's, [`header`] and [`describe`]),
@@ -4112,9 +4298,7 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
         }
         let instances = if h.top && h.count > 0 { stand_in } else { 0 };
         let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
-        let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-        unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+        let info = prebuild_info(ready, &inputs);
         Ok((h.top, h.top.then_some(h.count), info))
     });
     match sized {
@@ -4594,6 +4778,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // The distinct destination resources of `descs`, for scoped UAV barriers
     // around the builds (several builds may share one block resource).
     let mut build_resources: Vec<ID3D12Resource> = Vec::new();
+    let mut build_seen = UniqueResources::default();
     // Each build's scratch: the title's (a host address) or a range of the layer's buffer (an
     // offset in it, for a rehydrate).
     let mut build_memory = Vec::new();
@@ -4731,7 +4916,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 scratch_len += need.max(1).next_multiple_of(256);
             }
             build_memory.push((scratch, need, size));
-            collect_build_resource(&mut build_resources, &resource);
+            if build_seen.insert(resource.as_raw() as usize) { build_resources.push(resource.clone()); }
             // Its compacted size's qword.
             let slot = post_for_job.map(|p| {
                 slots += 1;
@@ -5524,12 +5709,10 @@ fn resource_uav_barrier(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
 /// One scoped UAV barrier per distinct resource in `resources` (several
 /// builds may write ranges of one block resource), in first-seen order.
 fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> Vec<D3D12_RESOURCE_BARRIER> {
-    let mut seen: Vec<*mut core::ffi::c_void> = Vec::new();
+    let mut seen = UniqueResources::default();
     let mut barriers = Vec::new();
     for resource in resources {
-        let ptr = resource.as_raw();
-        if !seen.contains(&ptr) {
-            seen.push(ptr);
+        if seen.insert(resource.as_raw() as usize) {
             barriers.push(resource_uav_barrier(resource));
         }
     }
@@ -5558,11 +5741,44 @@ fn build_barriers(
     uav_barriers_or_global(resources.iter().chain(scratch))
 }
 
-/// Adds `resource` to the distinct build destinations `resources`.
-fn collect_build_resource(resources: &mut Vec<ID3D12Resource>, resource: &ID3D12Resource) {
-    if resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
-        resources.push(resource.clone());
+/// First-seen identity tracking for a build batch. Most batches share a
+/// handful of block resources; large batches switch to hashed membership.
+/// Addresses are never dereferenced here, and the existing holds keep all
+/// resources alive for the barrier call. No changes to DXR flags or barriers.
+#[derive(Default)]
+struct UniqueResources {
+    inline: [usize; 16],
+    len: usize,
+    many: Option<std::collections::HashSet<usize>>,
+}
+
+impl UniqueResources {
+    fn insert(&mut self, id: usize) -> bool {
+        if let Some(many) = &mut self.many { return many.insert(id); }
+        if self.inline[..self.len].contains(&id) { return false; }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = id;
+            self.len += 1;
+            return true;
+        }
+        let mut many: std::collections::HashSet<_> = self.inline.into_iter().collect();
+        let added = many.insert(id);
+        self.many = Some(many);
+        added
     }
+}
+
+#[cfg(test)]
+#[test]
+fn resource_identity_tracking_matches_linear_first_seen_order() {
+    let mut fast = UniqueResources::default();
+    let mut reference = Vec::new();
+    for id in (0..1000usize).map(|n| (n * 37) % 97).chain([0, 1, 96, 99]) {
+        let expected = !reference.contains(&id);
+        if expected { reference.push(id); }
+        assert_eq!(fast.insert(id), expected);
+    }
+    assert!(fast.many.is_some());
 }
 
 fn pool_uav_barrier(pool: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {

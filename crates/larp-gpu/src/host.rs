@@ -24,6 +24,7 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod frame_report;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -396,6 +397,11 @@ static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
+// Diagnostic only. Coherent batch updates; never held across a driver call.
+// Excludes the optional compute-scatter path and other upload mechanisms.
+static COPY_PLAN_TOTAL: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+
+
 /// What a copy on the copy queue carries (for the counts only).
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -461,6 +467,12 @@ fn copy_spans(places: impl ExactSizeIterator<Item = (usize, u64, u64)>) -> Vec<C
     let mut spans: Vec<CopySpan> = Vec::with_capacity(starts.len());
     let mut active = std::collections::BinaryHeap::new();
     for buffer in starts.chunk_by(|a, b| a.0 == b.0) {
+        // Sorting is already necessary for the general fallback. Disjoint
+        // destinations need no active heap: all bytes survive unchanged.
+        if buffer.windows(2).all(|w| w[0].3 <= w[1].1) {
+            spans.extend(buffer.iter().map(|&(_, from, copy, to)| CopySpan { copy, from, to }));
+            continue;
+        }
         let mut next = buffer.iter().peekable();
         let mut at = buffer[0].1;
         loop {
@@ -500,6 +512,31 @@ mod copy_span_tests {
     use super::copy_spans;
 
     #[test]
+    fn unordered_disjoint_and_overlapping_destinations_match_byte_oracle() {
+        for seed in 0..128usize {
+            let uploads: Vec<_> = (0..40usize).map(|i| {
+                let buffer = (i * 17 + seed) % 4;
+                let at = ((i * 13 + seed * 7) % 48) as u64;
+                let len = if buffer == 0 { 1 } else { ((i + seed) % 7) as u64 };
+                (buffer, at, len)
+            }).collect();
+            let mut expected = [[None; 56]; 4];
+            for (i, &(buffer, at, len)) in uploads.iter().enumerate() {
+                for pos in at..at+len { expected[buffer][pos as usize] = Some(i); }
+            }
+            let mut actual = [[None; 56]; 4];
+            for span in copy_spans(uploads.iter().copied()) {
+                let (buffer, at, len) = uploads[span.copy];
+                assert!(at <= span.from && span.from < span.to && span.to <= at+len);
+                for pos in span.from..span.to {
+                    assert!(actual[buffer][pos as usize].replace(span.copy).is_none());
+                }
+            }
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
     fn batches_match_uploads_applied_in_order() {
         // Nested overwrites, a covered upload, a partial overwrite, an
         // adjacent range, a gap and an independent destination.
@@ -528,6 +565,13 @@ mod copy_span_tests {
 /// submissions put behind it ([`Host::behind_copies`]) with those it had
 /// not reached. Said only when there is something to say.
 pub(crate) fn copy_line(frames: f64) {
+    if crate::cardzones::times() {
+        let [batches, input, input_bytes, output, output_bytes] =
+            std::mem::take(&mut *COPY_PLAN_TOTAL.lock().unwrap_or_else(|e| e.into_inner()));
+        if batches != 0 {
+            tracing::info!("Wine copy plan (LARP_CARD_TIMES): frames={frames:.0} batches={batches} input_calls={input} input_bytes={input_bytes} output_calls={output} output_bytes={output_bytes}");
+        }
+    }
     let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
     let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
     if c.iter().all(|&v| v == 0) && waits == [0, 0] {
@@ -1525,7 +1569,7 @@ fn presents_ahead_line() {
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> f64 {
+fn card_clock_line(frames: f64, ms: f64) -> (f64, f64, f64) {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1537,7 +1581,7 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    busy
+    (busy, behind, graphics.max(compute))
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -1814,6 +1858,17 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         Some(report) => report(&text),
         None => std::process::abort(),
     }
+}
+
+/// UINT64_MAX means device removal, not retired GPU work. Never use it
+/// to release resources or skip dependencies. This process owns one device.
+pub(crate) fn checked_completion(fence: &ID3D12Fence, operation: &'static str) -> u64 {
+    // SAFETY: the caller holds a live COM fence; this is a plain query.
+    let value = unsafe { fence.GetCompletedValue() };
+    if value == u64::MAX {
+        fail(format_args!("device removed while checking {operation}"));
+    }
+    value
 }
 
 /// `VKD3D_CONFIG`, if it asks vkd3d-proton for its fault report or its
@@ -2287,6 +2342,35 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         }
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+            let identity = selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|driver| format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
+                desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
+                desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
+            if let Some(id) = &identity { crate::adaptive_fps::set_adapter_identity(id.clone()); }
+            if let Ok(expected) = std::env::var("VODKA_DEV18_TRIAL_ADAPTER")
+                && !expected.is_empty() && identity.as_deref() != Some(expected.as_str()) {
+                tracing::error!("Wine calibration: selected adapter differs from the verified launch; stopping before title execution");
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x8000_4005u32 as i32)).into());
+            }
+        }
+        // Query the actual selected device once, rather than using a guessed GPU tier.
+        // Unknown queries stay unknown; these facts do not enable new shader code.
+        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+            let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+            let mut base = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+            let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+            let mut vrs = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+            let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+            let uma = device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32).ok().map(|_| arch.UMA.as_bool());
+            let binding = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut base).cast(), size_of_val(&base) as u32).ok().map(|_| base.ResourceBindingTier.0);
+            let dxr = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut rt).cast(), size_of_val(&rt) as u32).ok().map(|_| rt.RaytracingTier.0);
+            let vrs = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, (&raw mut vrs).cast(), size_of_val(&vrs) as u32).ok().map(|_| vrs.VariableShadingRateTier.0);
+            let mesh = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut mesh).cast(), size_of_val(&mesh) as u32).ok().map(|_| (mesh.MeshShaderTier.0, mesh.SamplerFeedbackTier.0));
+            // OPTIONS22 layout matches the existing byte-offset-view probe.
+            let mut options22 = [0i32; 4];
+            let ser = device.CheckFeatureSupport(D3D12_FEATURE(65), options22.as_mut_ptr().cast(), size_of_val(&options22) as u32).ok().map(|_| options22[0] != 0);
+            tracing::info!(?uma, ?binding, ?dxr, ?vrs, ?mesh, ?ser, "Wine Auto: selected-device capabilities (SER support is not shader integration)");
+        }
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
@@ -4210,7 +4294,7 @@ impl HeapScatter {
             return;
         }
         // SAFETY: the signal is already on graphics before this wait.
-        if unsafe { self.fence.GetCompletedValue() } < value
+        if checked_completion(&self.fence, "heap scatter") < value
             && let Err(e) = unsafe { host.copy_queue.Wait(&self.fence, value) }
         {
             fail(format_args!("the copy queue could not wait for heap scatter ({e})"));
@@ -5168,8 +5252,23 @@ fn inflight_tickets_landed(plans: &[&CardPlan]) {
 /// first flight it has not run. A later flight never lands before an
 /// earlier one, whichever queue each ran on, and what follows a flight (its
 /// bottom-of-pipe writes, signals) never before the flight.
-fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> usize {
-    line.iter().position(|f| f.is_some_and(|(q, f)| f > completed[q])).unwrap_or(line.len())
+fn first_unfinished(line: impl IntoIterator<Item = Option<(usize, u64)>>, completed: [u64; 2]) -> Option<(usize, (usize, u64))> {
+    line.into_iter().enumerate().find_map(|(i, flight)| {
+        flight.filter(|&(q, value)| value > completed[q]).map(|f| (i, f))
+    })
+}
+
+#[test]
+fn relay_scan_stops_at_first_unfinished_flight_in_queue_order() {
+    use std::cell::Cell;
+    let visited = Cell::new(0);
+    let pending = [None, Some((0, 5)), None, Some((1, 8)), Some((0, 6))];
+    let first = first_unfinished(pending.into_iter().inspect(|_| visited.set(visited.get() + 1)), [6, 7]);
+    assert_eq!(first, Some((3, (1, 8))));
+    assert_eq!(visited.get(), 4);
+    assert_eq!(first_unfinished(pending, [6, 8]), None);
+    assert_eq!(first_unfinished([Some((1, 8)), None], [9, 7]), Some((0, (1, 8))));
+    assert_eq!(first_unfinished([], [0, 0]), None);
 }
 
 /// For one plan of copies in the card's memory, with [`late`]: `flags`
@@ -5180,8 +5279,17 @@ fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> usize {
 /// 64 KiB piece; the compare hashes the whole piece for each and stores
 /// the hash, so the second of them may find it stored already and not
 /// flag it.
-fn flagged_pieces(flags: &[(usize, u32, bool)]) -> std::collections::HashSet<(usize, u32)> {
-    flags.iter().filter(|f| f.2).map(|f| (f.0, f.1)).collect()
+fn flagged_pieces(flags: impl IntoIterator<Item = (usize, u32, bool)>) -> std::collections::HashSet<(usize, u32)> {
+    flags.into_iter().filter(|f| f.2).map(|f| (f.0, f.1)).collect()
+}
+
+#[test]
+fn flagged_piece_iterator_keeps_overlapping_flagged_ranges() {
+    let flags = [(1, 8, true), (1, 8, false), (2, 8, false), (1, 9, false), (2, 9, true)];
+    let got = flagged_pieces(flags);
+    assert_eq!(got.len(), 2);
+    assert!(got.contains(&(1, 8)) && got.contains(&(2, 9)));
+    assert!(flagged_pieces([]).is_empty());
 }
 
 /// The most host lists in the air before the submitting thread waits for
@@ -5241,23 +5349,31 @@ fn closed_in_line(closed: &[Closed]) -> impl Iterator<Item = (usize, usize, usiz
 /// still in the air declared it is said (`crate::shadow::RACE` 0), and
 /// ranges that were released twice are counted (1) either way.
 fn release(flight: &Flight) {
-    let mut all: Vec<Declared> = flight.back.clone();
-    for (shadow, ranges, _) in &flight.closed {
-        match all.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-            Some((_, list)) => {
-                for range in ranges {
-                    if list.contains(range) {
-                        let number = flight.number;
-                        crate::shadow::race(1, || format!("flight {number}: {range:x?} both written and closed, or closed twice"));
-                    } else {
-                        list.push(*range);
+    // No extra card-copy ranges: the original declarations already contain
+    // exactly the ranges to release. Avoid cloning every Arc and range vector.
+    let mut merged;
+    let all: &[Declared] = if flight.closed.is_empty() {
+        &flight.back
+    } else {
+        merged = flight.back.clone();
+        for (shadow, ranges, _) in &flight.closed {
+            match merged.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
+                Some((_, list)) => {
+                    for range in ranges {
+                        if list.contains(range) {
+                            let number = flight.number;
+                            crate::shadow::race(1, || format!("flight {number}: {range:x?} both written and closed, or closed twice"));
+                        } else {
+                            list.push(*range);
+                        }
                     }
                 }
+                None => merged.push((shadow.clone(), ranges.clone())),
             }
-            None => all.push((shadow.clone(), ranges.clone())),
         }
-    }
-    for (shadow, ranges) in &all {
+        &merged
+    };
+    for (shadow, ranges) in all {
         shadow.copy_back_done(ranges);
     }
     #[cfg(feature = "diagnostics")]
@@ -6849,7 +6965,10 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
     use std::sync::Arc;
     // Per copy, the span of what is refreshed (a flush brings that much
     // up to date at most).
-    let mut spans: Vec<(Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans: smallvec::SmallVec<[(Arc<crate::shadow::Shadow>, usize, usize); 8]> = smallvec::SmallVec::new();
+    // Preserve first-seen order: the merge below shares a finite run budget.
+    // Larger batches index the exact Arc identity instead of rescanning.
+    let mut indices: Option<FastMap<usize, usize>> = None;
     for list in runs {
         for step in &list.deferred().copies {
             // A range brought up to date exactly by the engine's size
@@ -6863,9 +6982,23 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
             if let Some((shadow, address, len)) = refreshed
                 && shadow.writes_pending()
             {
-                match spans.iter_mut().find(|s| Arc::ptr_eq(&s.0, shadow)) {
-                    Some(s) => (s.1, s.2) = (s.1.min(*address), s.2.max(*address + *len)),
-                    None => spans.push((shadow.clone(), *address, *address + *len)),
+                let key = Arc::as_ptr(shadow) as usize;
+                let index = if let Some(indices) = &indices {
+                    indices.get(&key).copied()
+                } else {
+                    spans.iter().position(|s| Arc::ptr_eq(&s.0, shadow))
+                };
+                if let Some(i) = index {
+                    let s = &mut spans[i];
+                    (s.1, s.2) = (s.1.min(*address), s.2.max(*address + *len));
+                } else {
+                    if indices.is_none() && spans.len() == 8 {
+                        indices = Some(spans.iter().enumerate().map(|(i, s)| (Arc::as_ptr(&s.0) as usize, i)).collect());
+                    }
+                    if let Some(indices) = &mut indices {
+                        indices.insert(key, spans.len());
+                    }
+                    spans.push((shadow.clone(), *address, *address + *len));
                 }
             }
         }
@@ -7223,21 +7356,15 @@ fn relay_worker() {
                     line = RELAY_MOVED.wait(line).unwrap_or_else(|e| e.into_inner());
                     continue;
                 }
-                let fences: Vec<Option<(usize, u64)>> = line
-                    .line
-                    .iter()
-                    .map(|l| match l {
-                        Late::Run(flight) => Some((flight.queue, flight.fence)),
-                        _ => None,
-                    })
-                    .collect();
-                // SAFETY: plain queries.
-                let completed = host.fences.each_ref().map(|f| unsafe { f.GetCompletedValue() });
-                let n = landable(&fences, completed);
-                if n == 0 {
-                    // The first thing is a flight the card has not run.
-                    break Err(fences[0].unwrap_or((crate::queues::GRAPHICS, 0)));
+                let completed = host.fences.each_ref().map(|f| checked_completion(f, "relay flight retirement"));
+                let first = first_unfinished(line.line.iter().map(|item| match item {
+                    Late::Run(flight) => Some((flight.queue, flight.fence)),
+                    _ => None,
+                }), completed);
+                if let Some((0, wait)) = first {
+                    break Err(wait);
                 }
+                let n = first.map_or(line.line.len(), |(i, _)| i);
                 line.settling = true;
                 let items: Vec<Late> = line.line.drain(..n).collect();
                 line.in_hand = items
@@ -7277,16 +7404,17 @@ fn relay_worker() {
 fn relay_hand_back(back: &[Declared]) {
     let _zone = larp_tracy::zone!("relay: hand back what shaders wrote");
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
             continue;
         }
-        let mut spans: Vec<(usize, usize)> = Vec::new();
+        spans.clear();
         join_ranges(&mut spans, declared.iter().copied());
         for &(from, to) in &spans {
             shadow.relay_compared(from, to - from);
         }
-        work.extend(spans.into_iter().map(|(from, to)| (shadow.clone(), from, to)));
+        work.extend(spans.iter().copied().map(|(from, to)| (shadow.clone(), from, to)));
     }
     if work.is_empty() {
         return;
@@ -7608,6 +7736,29 @@ fn push_declared_range<T>(
     }
 }
 
+/// Merge whole declaration lists in first-seen order, retaining the first
+/// list verbatim and ignoring subsequent exact duplicates. Never merge merely
+/// overlapping ranges here: those are still distinct flight declarations.
+fn merge_declared_ranges<T>(
+    out: &mut Vec<(T, Vec<(usize, usize)>)>,
+    by_key: &mut FastMap<usize, usize>,
+    key: usize,
+    make: impl FnOnce() -> T,
+    ranges: &[(usize, usize)],
+) {
+    if let Some(&idx) = by_key.get(&key) {
+        let all = &mut out[idx].1;
+        for &range in ranges {
+            if !all.contains(&range) {
+                all.push(range);
+            }
+        }
+    } else {
+        by_key.insert(key, out.len());
+        out.push((make(), ranges.to_vec()));
+    }
+}
+
 /// The ranges the shaders of `runs` may write, per host copy, as declared.
 /// One list's lock at a time: a submission may name a list twice.
 fn declared_writes(runs: &[&HostList]) -> Vec<Declared> {
@@ -7689,21 +7840,23 @@ fn hand_back(back: &[Declared]) {
     // touch are joined: what lies between two was not given to shaders
     // (the snapshot does not hold it).
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
+    let mut spans = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
             // Done before (`Host::card_back`).
             continue;
         }
-        let mut sorted = declared.clone();
-        sorted.sort_unstable();
-        let mut spans: Vec<(usize, usize)> = Vec::new();
-        for (from, to) in sorted {
-            match spans.last_mut() {
-                Some(last) if from <= last.1 => last.1 = last.1.max(to),
-                _ => spans.push((from, to)),
+        spans.clear();
+        spans.extend_from_slice(declared);
+        spans.sort_unstable();
+        spans.dedup_by(|next, prev| {
+            if next.0 > prev.1 {
+                return false;
             }
-        }
-        work.extend(spans.into_iter().map(|(from, to)| (shadow.clone(), from, to)));
+            prev.1 = prev.1.max(next.1);
+            true
+        });
+        work.extend(spans.iter().copied().map(|(from, to)| (shadow.clone(), from, to)));
     }
     #[cfg(feature = "diagnostics")]
     let scanning = std::time::Instant::now();
@@ -7741,7 +7894,7 @@ struct PreludeSends {
     lists: Vec<Option<ID3D12CommandList>>,
     /// Loaded mip handles whose upload was deferred in `lists`; notified via
     /// `crate::mips::sent` immediately after `ExecuteCommandLists`.
-    mips_sent: Vec<u64>,
+    mips_sent: Vec<(u64, std::sync::Arc<crate::texevents::Hosted>)>,
     heap_scatter: Option<&'static HeapScatter>,
 }
 
@@ -8273,7 +8426,14 @@ impl Host {
         if owned.is_empty() {
             return;
         }
-        let (owned, up): (Vec<_>, Vec<_>) = owned.into_iter().partition(|send| send.copy.readback().is_some());
+        // Most batches belong entirely to one queue. Keep the original
+        // allocation in that case; mixed batches retain stable partitioning.
+        let first_readback = owned[0].copy.readback().is_some();
+        let (owned, up): (Vec<_>, Vec<_>) = if owned.iter().all(|send| send.copy.readback().is_some() == first_readback) {
+            if first_readback { (owned, Vec::new()) } else { (Vec::new(), owned) }
+        } else {
+            owned.into_iter().partition(|send| send.copy.readback().is_some())
+        };
         // Flush any pending alias-pool tile mappings on the graphics queue
         // ahead of uploads into newly created tiled alias-pool buffers
         // (`shadow::owned_copy`), and order the copy queue behind `tiles_fence`
@@ -8605,6 +8765,16 @@ impl Host {
             fail(format_args!("copies could not be sent on the copy queue ({e})"));
         }
         keep_copy(number, (lease, list));
+        if crate::cardzones::times() {
+            let input = copies.iter().filter(|c| c.len != 0).count() as u64;
+            let input_bytes = copies.iter().map(|c| c.len).sum::<u64>();
+            let output = counts.chunks_exact(2).map(|c| c[0]).sum::<u64>();
+            let output_bytes = counts.chunks_exact(2).map(|c| c[1]).sum::<u64>();
+            let mut totals = COPY_PLAN_TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+            for (total, value) in totals.iter_mut().zip([1, input, input_bytes, output, output_bytes]) {
+                *total = total.saturating_add(value);
+            }
+        }
         for (counter, count) in COPY_COUNTS.iter().zip(counts) {
             if count != 0 {
                 counter.fetch_add(count, Ordering::Relaxed);
@@ -8649,7 +8819,7 @@ impl Host {
         waited[queue] = value;
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
         // SAFETY: a plain query.
-        if unsafe { self.copy_fence.GetCompletedValue() } >= value {
+        if checked_completion(&self.copy_fence, "copy queue") >= value {
             return;
         }
         // SAFETY: our queue and the copy queue's fence, at a value whose
@@ -9093,9 +9263,9 @@ impl Host {
         // Publish the card reads only after ExecuteCommandLists, including
         // when this prelude is coalesced with a later graphics submission.
         if let Some(batch) = coalesce.as_deref_mut() {
-            batch.mips_sent.extend_from_slice(&handles);
+            batch.mips_sent.extend_from_slice(&shows);
         } else {
-            crate::mips::sent(&handles);
+            crate::mips::sent(&shows);
         }
         if ahead {
             self.card_sent(crate::queues::GRAPHICS);
@@ -9465,10 +9635,10 @@ impl Host {
         // the queue is held, which the line's lock must not be taken under.
         let air = self
             .flights(crate::queues::COMPUTE, 0, |flights, waited| {
-                let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
-                let latest = live.last()?.0;
+                let live = || flights.iter().filter(move |f| f.0 > waited);
+                let latest = live().next_back()?.0;
                 let mut named: Option<FastSet<usize>> = Some(FastSet::default());
-                for (_, t) in &live {
+                for (_, t) in live() {
                     match (t, named.as_mut()) {
                         (Some(t), Some(n)) => n.extend(
                             t.held.iter().chain(t.reads.keys()).chain(t.writes.keys()).chain(t.steps.keys()).chain(t.card.iter()).copied(),
@@ -10005,17 +10175,12 @@ impl Host {
             let differs = unsafe { std::slice::from_raw_parts(differs as *const u32, dwords) };
             let mut seen = std::collections::HashSet::new();
             for plan in plans {
-                let flags: Vec<(usize, u32, bool)> = plan
-                    .ranges
-                    .iter()
-                    .flat_map(|r| {
-                        (0..r.span.pieces).map(move |p| {
-                            let flagged = !r.compared || differs.get((r.at + p) as usize).is_none_or(|&d| d != 0);
-                            (std::sync::Arc::as_ptr(&r.shadow) as usize, r.span.first + p, flagged)
-                        })
+                let fetched = flagged_pieces(plan.ranges.iter().flat_map(|r| {
+                    (0..r.span.pieces).map(move |p| {
+                        let flagged = !r.compared || differs.get((r.at + p) as usize).is_none_or(|&d| d != 0);
+                        (std::sync::Arc::as_ptr(&r.shadow) as usize, r.span.first + p, flagged)
                     })
-                    .collect();
-                let fetched = flagged_pieces(&flags);
+                }));
                 for r in &plan.ranges {
                     let copy = std::sync::Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
@@ -10223,7 +10388,6 @@ impl Host {
                 }
                 // Pieces (copy, number) the compare flagged, with their ticket.
                 let mut tickets: std::collections::HashMap<(usize, u32), u32> = std::collections::HashMap::new();
-                let mut flags: Vec<(usize, u32, bool)> = Vec::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
@@ -10241,26 +10405,23 @@ impl Host {
                             }
                             tickets.insert((copy, r.span.first + p), entry);
                         }
-                        flags.push((copy, r.span.first + p, flag != 0));
                     }
                 }
-                let fetched = flagged_pieces(&flags);
                 let mut seen = std::collections::HashSet::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
                     for p in 0..r.span.pieces {
                         let piece = r.span.first + p;
-                        if !fetched.contains(&(copy, piece)) {
+                        // Tickets exist for every flagged piece, including one
+                        // flagged by a different overlapping range in this plan.
+                        let Some(&k) = tickets.get(&(copy, piece)) else {
                             continue;
-                        }
+                        };
                         let (lo, hi) = r.shadow.card_piece(&r.span, p);
                         if lo >= hi || !seen.insert((copy, lo, hi)) {
                             continue;
                         }
                         let from = inflight_piece_from(&r.span, p);
-                        let Some(&k) = tickets.get(&(copy, piece)) else {
-                            return false;
-                        };
                         if lo < from || (hi - from) as u64 > INFLIGHT_SLOT {
                             return false;
                         }
@@ -10318,7 +10479,7 @@ impl Host {
         let landing = std::time::Instant::now();
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::RelayLand);
         {
-            let flights: Vec<&Flight> = items
+            let flights: smallvec::SmallVec<[&Flight; 8]> = items
                 .iter()
                 .filter_map(|l| match l {
                     Late::Run(flight) => Some(flight),
@@ -10345,24 +10506,24 @@ impl Host {
                         last_notes(&runs)
                     ));
                 }
-                let plans: Vec<&CardPlan> = flights.iter().filter_map(|f| f.card.as_ref()).collect();
+                let plans: smallvec::SmallVec<[&CardPlan; 8]> = flights.iter().filter_map(|f| f.card.as_ref()).collect();
                 self.relay_card_back(&plans, fetch);
-                let mut back: Vec<Declared> = Vec::new();
-                for flight in &flights {
-                    for (shadow, ranges) in &flight.back {
-                        match back.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-                            Some((_, all)) => {
-                                for range in ranges {
-                                    if !all.contains(range) {
-                                        all.push(*range);
-                                    }
-                                }
-                            }
-                            None => back.push((shadow.clone(), ranges.clone())),
+                if let [flight] = flights.as_slice() {
+                    // declared_writes already groups this flight by shadow.
+                    relay_hand_back(&flight.back);
+                } else {
+                    let mut back: Vec<Declared> = Vec::new();
+                    let mut by_shadow = FastMap::default();
+                    for flight in &flights {
+                        for (shadow, ranges) in &flight.back {
+                            // Keep exact ranges and first-seen shadow order. Each
+                            // flight's original declarations are still released separately.
+                            let key = std::sync::Arc::as_ptr(shadow) as usize;
+                            merge_declared_ranges(&mut back, &mut by_shadow, key, || shadow.clone(), ranges);
                         }
                     }
+                    relay_hand_back(&back);
                 }
-                relay_hand_back(&back);
                 // Only now, and flight by flight: a range another flight
                 // in the air declared too stays closed to refreshes.
                 for flight in &flights {
@@ -10592,7 +10753,7 @@ impl Host {
         }
         let mut waited = self.waited.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: a plain query.
-        if value <= waited[queue] || unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {
+        if value <= waited[queue] || checked_completion(&self.fences[crate::queues::other(queue)], "cross-queue order") >= value {
             return false;
         }
         // SAFETY: our queue and the other queue's fence, at a value whose
@@ -10659,7 +10820,7 @@ impl Host {
             let other = crate::queues::other(queue);
             let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue];
             // SAFETY: a plain query.
-            let done = unsafe { self.fences[other].GetCompletedValue() };
+            let done = checked_completion(&self.fences[other], "submission diagnostics");
             crate::queues::sent(queue, self.signalled[other].load(Ordering::Acquire) > waited.max(done));
         }
         #[cfg(not(feature = "diagnostics"))]
@@ -10717,7 +10878,7 @@ impl Host {
             return false;
         }
         // SAFETY: a plain query.
-        let done = unsafe { self.fences[of].GetCompletedValue() };
+        let done = checked_completion(&self.fences[of], "in-flight submissions");
         latest > floor.max(done)
     }
 
@@ -10730,13 +10891,13 @@ impl Host {
         let latest = self.signalled[of].load(Ordering::Acquire);
         let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::queues::other(of)];
         // SAFETY: a plain query.
-        let done = unsafe { self.fences[of].GetCompletedValue() };
+        let done = checked_completion(&self.fences[of], "in-flight submissions");
         let floor = floor.max(done);
         if latest <= floor {
             return None;
         }
         let line = line();
-        let flights: Vec<(u64, Option<&Touch>)> = line
+        let flights: smallvec::SmallVec<[(u64, Option<&Touch>); 8]> = line
             .line
             .iter()
             .filter_map(|item| match item {
@@ -10849,7 +11010,7 @@ impl Host {
         }
         self.tiles_waited.store(value, Ordering::Relaxed);
         // SAFETY: a plain query.
-        if unsafe { self.tiles_fence.GetCompletedValue() } >= value {
+        if checked_completion(&self.tiles_fence, "tile mappings") >= value {
             return;
         }
         // SAFETY: our queue and a fence of ours, at a value whose signal is
@@ -10976,7 +11137,7 @@ impl Host {
         };
         let Some((fence, value)) = mark else { return };
         // SAFETY: a plain query.
-        if unsafe { fence.GetCompletedValue() } >= value {
+        if checked_completion(&fence, "relay fetch") >= value {
             return;
         }
         // SAFETY: our queue and the relay's fence, at a value whose signal
@@ -15578,6 +15739,10 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    interval_steps: Vec<u32>,
+    log_frame_samples: bool,
+    interval_drops: u64,
+    interval_fg_or_nr: bool,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -15597,6 +15762,10 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            interval_steps: Vec::new(),
+            log_frame_samples: std::env::var("LARP_LOG_FRAME_SAMPLES").as_deref() == Ok("1"),
+            interval_drops: 0,
+            interval_fg_or_nr: false,
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -15611,11 +15780,24 @@ impl Meter {
     /// so what shows as uneven motion is the change from
     /// one time to the next.
     fn intervals_line(&mut self) {
-        let mut times = std::mem::take(&mut self.intervals);
+        let times = &mut self.intervals;
+        let dropped = std::mem::take(&mut self.interval_drops);
+        let fg_or_nr = std::mem::take(&mut self.interval_fg_or_nr);
         if times.len() >= 2 {
-            let mut steps: Vec<u32> = times.windows(2).map(|w| w[0].abs_diff(w[1])).collect();
-            times.sort_unstable();
-            steps.sort_unstable();
+            // One optional batch per report. Keep order and microsecond precision
+            // before sorting. Consumers validate length and sum against the
+            // standard report that follows. No per-present I/O or extra timer.
+            if self.log_frame_samples {
+                tracing::info!("Wine calibration runtime: fg_or_nr={}", u8::from(fg_or_nr));
+                tracing::info!(
+                    "frame report v1: dropped={} hitch_ms={} samples_us={:?}",
+                    dropped,
+                    hitch_threshold_us() / 1000,
+                    times,
+                );
+            }
+            let steps = &mut self.interval_steps;
+            frame_report::sort_for_summary(times, steps);
             let at = |sorted: &[u32], share: f64| {
                 f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
             };
@@ -15636,29 +15818,33 @@ impl Meter {
             );
         }
         times.clear();
-        self.intervals = times;
     }
 
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
-        let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+        let thresh = hitch_threshold_us();
+        // The threshold is process-constant. With logging disabled no worker
+        // records hitch time, so skip the exchanges and sharded draw scan too.
+        let (h_us, frame_draws, copies, back) = if thresh != 0 {
+            let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+            let drawn_now = crate::draw::drawn();
+            let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
+            let copies = self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed)));
+            let back = self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed)));
+            (h_us, frame_draws, copies, back)
+        } else {
+            ([0; HITCH_US.len()], 0, [0; 2], [0; 2])
+        };
         #[cfg(feature = "diagnostics")]
         let fence_waits = crate::fence::waits::drain();
-        let drawn_now = crate::draw::drawn();
-        let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
-        let thresh = hitch_threshold_us();
-        let [copies, back] = if thresh != 0 {
-            [
-                self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
-                self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed))),
-            ]
-        } else {
-            [[0; 2]; 2]
-        };
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            if self.log_frame_samples {
+                self.interval_fg_or_nr |= crate::dlssfg::asked() != 0 || crate::dlssfg::generated_each() != 0
+                    || crate::xefg::on() || crate::dlss::nr::asked();
+            }
             if thresh > 0 && u64::from(dt_us) >= thresh && !crate::pipeline::startup_active() {
                 // Samples overlap across workers and nested waits. They
                 // cannot be summed or subtracted from wall-clock time.
@@ -15679,6 +15865,7 @@ impl Meter {
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
                     draws = frame_draws,
+                    texture_pressure = crate::cardmem::pressure_level(),
                     making = crate::pipeline::making(),
                     "hitch: frame interval exceeded threshold"
                 );
@@ -15732,6 +15919,7 @@ impl Meter {
         let [copy_ms, copy_mb] = [0, 1].map(|i| prep[i] as f64 / [1e3, 1e6][i] / frames);
         let [back_ms, back_mb] = [0, 1].map(|i| back[i] as f64 / [1e3, 1e6][i] / frames);
         let dropped_count = crate::draw::take_dropped();
+        self.interval_drops = self.interval_drops.saturating_add(dropped_count);
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect_count = crate::list::take_indirect();
@@ -15838,7 +16026,9 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        let (card_busy, submission_idle, queue_wait) = card_clock_line(frames, ms);
+        crate::overlay::perf::second(card_busy, copy_mb);
+        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws, ms, submission_idle, queue_wait);
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);
@@ -15904,6 +16094,9 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            if crate::stability::mode().enabled() {
+                crate::mips::log_tail_stats();
+            }
             self.intervals_line();
             crate::submitahead::line(frames);
             crate::reflex::line();
@@ -16699,12 +16892,29 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
     }
 }
 
+fn is_device_loss_status(code: u32) -> bool {
+    matches!(code, 0x887A_0005 | 0x887A_0006 | 0x887A_0007 | 0x887A_0020)
+}
+
+#[test]
+fn present_failure_distinguishes_device_loss_from_nonfatal_status() {
+    for code in [0x887A_0005, 0x887A_0006, 0x887A_0007, 0x887A_0020] {
+        assert!(is_device_loss_status(code));
+    }
+    for code in [0, 0x087A_0001, 0x887A_0001, 0x887A_000A] {
+        assert!(!is_device_loss_status(code));
+    }
+}
+
 /// The result of a swap chain's Present: one other than plain success is
 /// said once for each result, since a swap chain that shows nothing says
 /// why only there.
 pub(crate) fn presented(result: windows::core::HRESULT) {
-    crate::overlay::perf::presented();
+    if is_device_loss_status(result.0 as u32) {
+        fail(format_args!("swap chain Present reported GPU failure ({:#010x})", result.0 as u32));
+    }
     if result.0 == 0 {
+        crate::overlay::perf::presented();
         return;
     }
     static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
@@ -18841,6 +19051,27 @@ mod lazy_touch_and_submit_tests {
             }
             None => out.push((key, vec![range])),
         }
+    }
+
+    #[test]
+    fn merged_declaration_batches_match_linear_reference_including_empty_and_duplicate_ranges() {
+        let mut out = Vec::new();
+        let mut keys = FastMap::default();
+        let mut expected: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut seed = 39u64;
+        for i in 0..1024 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let key = ((seed >> 24) % 53) as usize;
+            let a = ((seed >> 32) % 12) as usize * 64;
+            let ranges = [(a, a + 64), (a, a + 64), (a, a + 128)];
+            let ranges = &ranges[..i % 4];
+            match expected.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, all)) => for &r in ranges { if !all.contains(&r) { all.push(r); } },
+                None => expected.push((key, ranges.to_vec())),
+            }
+            merge_declared_ranges(&mut out, &mut keys, key, || key, ranges);
+        }
+        assert_eq!(out, expected);
     }
 
     #[test]

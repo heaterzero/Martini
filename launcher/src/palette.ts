@@ -38,8 +38,8 @@ export const PALETTE_PRESETS: PalettePreset[] = [
   {
     id: 'ember',
     backendPreset: 'ember',
-    name: 'Ember',
-    tagline: 'Dark volcanic charcoal & orange',
+    name: 'Wine Red',
+    tagline: 'Dark charcoal & wine red',
     scheme: 'dark',
     tokens: {
       bg: '#0c0b0a',
@@ -51,8 +51,8 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       fg: '#f5f2ee',
       'fg-muted': '#a89f96',
       'fg-subtle': '#736a62',
-      accent: '#f97316',
-      'accent-fg': '#140900',
+      accent: '#8b2029',
+      'accent-fg': '#ffffff',
       ok: '#4ade80',
       warn: '#fbbf24',
       danger: '#f87171',
@@ -100,7 +100,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#141413',
       'accent-fg': '#fdfdfc',
       ok: '#3f6b4b',
-      warn: '#7e5b20',
+      warn: '#8f6c2e',
       danger: '#943d3d',
     },
   },
@@ -124,7 +124,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       'accent-fg': '#18181b',
       ok: '#7ea68d',
       warn: '#c2a46e',
-      danger: '#c67d81',
+      danger: '#c2787c',
     },
   },
   {
@@ -146,7 +146,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#1a1a1a',
       'accent-fg': '#f5f5f3',
       ok: '#386144',
-      warn: '#755318',
+      warn: '#876428',
       danger: '#8c3838',
     },
   },
@@ -271,5 +271,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* VODKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* Wine Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

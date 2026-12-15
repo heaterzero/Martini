@@ -576,3 +576,32 @@ fn queued_array_recovery_waits_for_incomplete_growth() {
         assert!(store.by_name.is_empty());
     }
 }
+
+#[test]
+fn complete_read_repairs_a_partial_source_even_when_base_matches_delta() {
+    let mut store = Store::default();
+    let mut r = texture_2d();
+    let end = levels_of(&r);
+    fresh(&mut r, (BASE.first, end));
+    r.changes[0].done.remove(&(BASE.first, 0));
+    advance_with(&mut store, HANDLE, &mut r, |_, _, _, _, _, _| {});
+    assert!(!r.shown_whole);
+    assert_eq!(r.shown.as_ref().unwrap().0, BASE.first);
+    let delta = (1, BASE.first);
+    fresh(&mut r, delta);
+    let c = &r.changes[0];
+    let shape = c.shape.as_ref().unwrap();
+    let bytes = shape.layout().size as usize;
+    assert_eq!(read_levels_for(&r, c, shape, 0, bytes, false), delta);
+    assert_eq!(read_levels_for(&r, c, shape, 0, bytes - 1, true), delta);
+    assert_eq!(read_levels_for(&r, c, shape, 1, bytes, true), delta);
+    let full = read_levels_for(&r, c, shape, 0, bytes, true);
+    assert_eq!(full, (1, end));
+    let c = &mut r.changes[0];
+    record_pieces(c, full, 1, (1..end - 1).map(|n| (n, 0)).collect());
+    assert_eq!(c.new, delta);
+    record_pieces(c, full, 1, vec![(end - 1, 0)]);
+    assert_eq!(c.new, full);
+    advance_with(&mut store, HANDLE, &mut r, |_, _, _, _, _, ops| assert!(ops.is_empty()));
+    assert!(r.shown_whole);
+}

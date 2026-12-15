@@ -78,6 +78,10 @@ mod ds_input {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
+    pub performance_mode: String,
+    /// Derived for a single operation; never saved or supplied by the frontend.
+    #[serde(skip)]
+    pub(crate) auto_plan: Option<crate::auto_profile::Plan>,
     pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
@@ -90,6 +94,18 @@ pub struct LaunchOptions {
     pub dlss_int8: String,
     pub rt: String,
     pub mip_bias: Option<f32>,
+    pub anisotropy_floor: String,
+    pub texture_stability: String,
+    pub pipeline_workers: String,
+    pub translator_workers: String,
+    pub submission_strategy: String,
+    pub history_guard: String,
+    pub pressure_recovery: String,
+    pub adaptive_quality: bool,
+    pub tlas_cache: bool,
+    pub rr_guide_age: String,
+    pub frame_timing: bool,
+    pub gpu_timing: bool,
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
@@ -115,9 +131,30 @@ pub struct LaunchOptions {
     pub mfg_unlocker: PathBuf,
 }
 
+impl LaunchOptions {
+    /// Apply only to the launch snapshot, never the saved manual preferences.
+    pub(crate) fn apply_performance_mode(&mut self, logical_cores: usize) {
+        if self.performance_mode == "manual" { return; }
+        self.texture_stability = "streaming".into();
+        self.history_guard = "on".into();
+        self.pressure_recovery = "on".into();
+        self.pipeline_workers = if logical_cores <= 8 { "1" } else { "auto" }.into();
+        self.translator_workers = "auto".into();
+        self.submission_strategy = "auto".into();
+        self.prepare_mode = "full".into();
+        self.stream_budget = None;
+        self.card_budget = None;
+        self.kept_mips_mb = None;
+        self.adaptive_quality = self.performance_mode == "adaptive" || crate::auto_profile::target(&self.performance_mode).is_some();
+        self.tlas_cache = false;
+    }
+}
+
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
+            performance_mode: "automatic".into(),
+            auto_plan: None,
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
@@ -130,6 +167,18 @@ impl Default for LaunchOptions {
             dlss_int8: "off".into(),
             rt: "hardware".into(),
             mip_bias: None,
+            anisotropy_floor: "auto".into(),
+            texture_stability: "off".into(),
+            pipeline_workers: "auto".into(),
+            translator_workers: "auto".into(),
+            submission_strategy: "auto".into(),
+            history_guard: "auto".into(),
+            pressure_recovery: "auto".into(),
+            adaptive_quality: false,
+            tlas_cache: false,
+            rr_guide_age: "auto".into(),
+            frame_timing: false,
+            gpu_timing: false,
             subrender_workers: 8,
             lazy_pipelines: false,
             prepare_mode: "full".into(),
@@ -172,7 +221,21 @@ impl Default for Theme {
     }
 }
 
-pub(crate) use crate::platform::system_language;
+/// Use the Windows display language, which may differ from the regional format.
+pub fn system_language() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+        let mut name = [0u16; 85];
+        // SAFETY: the default sort ID is zero. The binding supplies the buffer length.
+        let n = unsafe { LCIDToLocaleName(u32::from(GetUserDefaultUILanguage()), Some(&mut name), 0) };
+        if n > 1 {
+            return String::from_utf16(&name[..n as usize - 1]).ok();
+        }
+    }
+    None
+}
+
 fn default_language() -> String {
     "auto".into()
 }
@@ -189,62 +252,103 @@ pub const SUPPORTED_GAME_LANGUAGES: &[&str] = &[
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Config {
-    #[cfg(target_os = "linux")]
-    pub(crate) linux: crate::platform::Options,
     pub paths: Paths,
     pub launch: LaunchOptions,
     pub theme: Theme,
     #[serde(default = "default_language")]
     pub language: String,
-    #[serde(rename = "rememberWindowState")]
-    pub remember_window_state: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            #[cfg(target_os = "linux")]
-            linux: Default::default(),
             paths: Paths::default(),
             launch: LaunchOptions::default(),
             theme: Theme::default(),
             language: default_language(),
-            remember_window_state: true,
         }
     }
 }
 
 impl Config {
     pub fn initial(base: &Path) -> Self {
-        crate::platform::initial(base)
+        let from_env = |key| {
+            env::var_os(key)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        let cwd = env::current_dir().ok();
+        let launcher = env::current_exe().ok();
+        let beside = launcher.as_deref().and_then(Path::parent);
+        let game_dir = from_env("LARP_GAME_DIR")
+            .or_else(|| {
+                [cwd.as_deref(), beside, beside.and_then(Path::parent)]
+                    .into_iter()
+                    .flatten()
+                    .find(|dir| dir.join(GAME_EXE).is_file())
+                    .map(Path::to_owned)
+            })
+            .unwrap_or_default();
+        let larp_exe = [beside, cwd.as_deref(), Some(game_dir.as_path())]
+            .into_iter()
+            .flatten()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .flat_map(|dir| {
+                [
+                    dir.join("vodka.exe"),
+                    dir.join("bin").join("vodka.exe"),
+                    dir.join("larp.exe"),
+                    dir.join("bin").join("larp.exe"),
+                ]
+            })
+            .find(|file| file.is_file())
+            .unwrap_or_default();
+        let bindings = from_env("LARP_MNK_BINDINGS").unwrap_or_else(|| {
+            let file = game_dir.join("bindings.ini");
+            if file.is_absolute() && file.is_file() {
+                file
+            } else {
+                PathBuf::new()
+            }
+        });
+        let data_dir = from_env("LARP_DATA_DIR")
+            .or_else(|| existing_subdir(&game_dir, "data"))
+            .or_else(|| beside.and_then(|dir| existing_subdir(dir, "data")))
+            .unwrap_or_else(|| base.join("data"));
+        // A portable install keeps its cache beside the launcher (#709).
+        let cache_dir = from_env("LARP_CACHE_DIR")
+            .or_else(|| beside.and_then(|dir| existing_subdir(dir, "cache")))
+            .unwrap_or_else(|| base.join("cache"));
+        Self {
+            paths: Paths {
+                game_dir,
+                larp_exe,
+                data_dir,
+                bindings,
+                cache_dir,
+                shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
+                mods_dir: PathBuf::new(),
+            },
+            ..Self::default()
+        }
     }
 
-    /// Read saved settings without migrating anything. Updates use this while they
-    /// own settings, and window restoration uses it before bootstrap takes the lock.
-    pub fn read_saved(base: &Path) -> Result<Option<Self>> {
+    pub fn load(base: &Path) -> Result<Self> {
         let path = base.join("launcher-config.json");
         match fs::read(&path) {
             Ok(bytes) => {
                 // serde_json rejects a UTF-8 byte order mark, which Windows editors add.
                 let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-                serde_json::from_slice(json)
-                    .map(Some)
-                    .with_context(|| format!("Reading {}", path.display()))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error).with_context(|| format!("Opening {}", path.display())),
-        }
-    }
-
-    pub fn load(base: &Path) -> Result<Self> {
-        match Self::read_saved(base)? {
-            Some(mut config) => {
-                #[cfg(target_os = "linux")]
-                crate::platform::Environment::capture().populate(&mut config)?;
+                let mut config: Self = serde_json::from_slice(json)
+                    .with_context(|| format!("Reading {}", path.display()))?;
                 let beside = env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
-                let mut dirty = crate::platform::migrate_core(&mut config.paths, beside.as_deref());
+                let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
+                if config.launch.performance_mode == "adaptive" {
+                    config.launch.performance_mode = "performance".into();
+                    dirty = true;
+                }
                 let clamped = config.launch.subrender_workers.clamp(5, 8);
                 if clamped != config.launch.subrender_workers {
                     config.launch.subrender_workers = clamped;
@@ -267,27 +371,19 @@ impl Config {
                 }
                 Ok(config)
             }
-            None => {
-                crate::platform::ready(base)?;
-                Ok(Self::initial(base))
-            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::initial(base)),
+            Err(error) => Err(error).with_context(|| format!("Opening {}", path.display())),
         }
     }
 
     pub fn save(&self, base: &Path) -> Result<()> {
         self.validate()?;
-        #[cfg(target_os = "linux")]
-        let saved = &crate::platform::for_storage(self);
-        #[cfg(windows)]
-        let saved = self;
-        let mut bytes = serde_json::to_vec_pretty(saved)?;
+        let mut bytes = serde_json::to_vec_pretty(self)?;
         bytes.push(b'\n');
         settings::atomic_write(&base.join("launcher-config.json"), &bytes)
     }
 
     pub fn validate(&self) -> Result<()> {
-        #[cfg(target_os = "linux")]
-        self.linux.overrides()?;
         let options = &self.launch;
         ensure!(
             matches!(options.console.as_str(), "series-x" | "series-s"),
@@ -336,6 +432,21 @@ impl Config {
             SUPPORTED_GAME_LANGUAGES.contains(&options.game_language.as_str()),
             "Choose a supported game language"
         );
+        ensure!(matches!(options.performance_mode.as_str(), "automatic" | "quality" | "balanced" | "performance" | "adaptive" | "manual"), "Invalid performance mode");
+        ensure!(
+            matches!(options.texture_stability.as_str(), "off" | "streaming" | "strict" | "balanced" | "soft"),
+            "Choose a supported texture stability mode"
+        );
+        ensure!(
+            matches!(options.pipeline_workers.as_str(), "auto" | "1" | "2" | "3"),
+            "Choose Auto or 1 to 3 pipeline workers"
+        );
+        ensure!(matches!(options.translator_workers.as_str(), "auto" | "1" | "2" | "4" | "6" | "8" | "10" | "12" | "16"), "Invalid command translation worker count");
+        ensure!(matches!(options.submission_strategy.as_str(), "auto" | "unsplit" | "two" | "three"), "Invalid CPU submission strategy");
+        ensure!(matches!(options.history_guard.as_str(), "auto" | "on" | "off"), "Invalid temporal history policy");
+        ensure!(matches!(options.pressure_recovery.as_str(), "auto" | "on" | "off"), "Invalid memory recovery policy");
+        ensure!(matches!(options.anisotropy_floor.as_str(), "auto" | "4" | "8" | "16"), "Invalid anisotropy floor");
+        ensure!(matches!(options.rr_guide_age.as_str(), "auto" | "1" | "2" | "4"), "Invalid RR guide age");
         ensure!(
             options.mip_bias.is_none_or(f32::is_finite),
             "Mip bias must be a finite number"
@@ -408,11 +519,14 @@ pub fn writable_dir(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// `<dir>/<name>` when `dir` is absolute and already holds that folder:
+/// the `data` and `cache` folders of a packaged or portable install.
+fn existing_subdir(dir: &Path, name: &str) -> Option<PathBuf> {
+    let sub = dir.join(name);
+    (sub.is_absolute() && sub.is_dir()).then_some(sub)
+}
+
 pub fn data_dir(path: &Path) -> Result<PathBuf> {
-    ensure!(
-        !path.as_os_str().is_empty(),
-        "Choose the data directory in Settings → Folders first."
-    );
     let dir = writable_dir(path)?;
     writable_dir(&dir.join("7952987A"))?;
     Ok(dir)
@@ -427,12 +541,12 @@ pub fn validate_runner_target(path: &Path) -> Result<()> {
 
 fn check_runner_names(path: &Path, resolved: Option<&Path>) -> Result<()> {
     const LAUNCHER: &str =
-        "That is the launcher itself. Check the VODKA core in Settings → Folders.";
+        "That is the launcher itself (vodka-launcher.exe). Select vodka.exe instead.";
     for candidate in std::iter::once(path).chain(resolved) {
         if let Some(name) = candidate.file_name() {
             ensure!(
                 !name.eq_ignore_ascii_case(GAME_EXE),
-                "Check the VODKA core in Settings → Folders."
+                "Select the VODKA executable (vodka.exe)"
             );
             ensure!(
                 !name.eq_ignore_ascii_case("vodka-launcher.exe")
@@ -463,7 +577,7 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Check the VODKA core in Settings → Folders."
+                "Select the VODKA executable (vodka.exe)"
             );
             validate_runner_target(path)?;
         }
@@ -501,7 +615,6 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(windows,test))]
 pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     let is_legacy_name = paths
         .larp_exe
@@ -531,6 +644,76 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn performance_modes_preserve_quality_and_manual_preferences() {
+        use super::*;
+        let saved = LaunchOptions { console: "series-x".into(), resolution: "1920x1080".into(),
+            stream_budget: Some(2048), texture_stability: "strict".into(), ..Default::default() };
+        let mut automatic = saved.clone();
+        automatic.apply_performance_mode(8);
+        assert_eq!(automatic.console, saved.console);
+        assert_eq!(automatic.resolution, saved.resolution);
+        assert_eq!(automatic.texture_stability, "streaming");
+        assert_eq!(automatic.pipeline_workers, "1");
+        assert_eq!(automatic.stream_budget, None);
+        assert!(automatic.adaptive_quality);
+        assert_eq!(saved.stream_budget, Some(2048));
+        let mut adaptive = saved.clone();
+        adaptive.performance_mode = "adaptive".into();
+        adaptive.apply_performance_mode(16);
+        assert!(adaptive.adaptive_quality);
+        assert_eq!(adaptive.pipeline_workers, "auto");
+        let mut manual = saved;
+        manual.performance_mode = "manual".into();
+        let before = manual.clone();
+        manual.apply_performance_mode(4);
+        assert_eq!(manual, before);
+    }
+    #[test]
+    fn stability_legacy_config_and_validation() {
+        let mut cfg: Config = serde_json::from_str(r#"{"launch":{"mipBias":-0.25}}"#).unwrap();
+        assert_eq!(cfg.launch.texture_stability, "off");
+        assert!(!cfg.launch.adaptive_quality);
+        assert!(!cfg.launch.tlas_cache);
+        assert_eq!(cfg.launch.pipeline_workers, "auto");
+        assert_eq!(cfg.launch.translator_workers, "auto");
+        assert_eq!(cfg.launch.submission_strategy, "auto");
+        assert_eq!(cfg.launch.anisotropy_floor, "auto");
+        cfg.launch.anisotropy_floor = "32".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.anisotropy_floor = "8".into();
+        cfg.validate().unwrap();
+        cfg.launch.translator_workers = "32".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.translator_workers = "6".into();
+        cfg.launch.submission_strategy = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.submission_strategy = "two".into();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.launch.history_guard, "auto");
+        assert_eq!(cfg.launch.pressure_recovery, "auto");
+        assert_eq!(cfg.launch.rr_guide_age, "auto");
+        assert!(!cfg.launch.frame_timing && !cfg.launch.gpu_timing);
+        cfg.launch.history_guard = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.history_guard = "on".into();
+        cfg.launch.pressure_recovery = "invalid".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.pressure_recovery = "off".into();
+        cfg.launch.rr_guide_age = "3".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.rr_guide_age = "2".into();
+        assert_eq!(cfg.launch.mip_bias, Some(-0.25));
+        cfg.launch.texture_stability = "balanced".into();
+        cfg.launch.pipeline_workers = "2".into();
+        cfg.validate().unwrap();
+        cfg.launch.pipeline_workers = "4".into();
+        assert!(cfg.validate().is_err());
+        cfg.launch.pipeline_workers = "1".into();
+        cfg.launch.texture_stability = "unknown".into();
+        assert!(cfg.validate().is_err());
+    }
+
     use super::*;
 
     #[test]
@@ -698,7 +881,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn existing_subdir_finds_portable_folders_only_when_present() {
         let install = tempfile::tempdir().unwrap();
@@ -706,17 +888,17 @@ mod tests {
         fs::write(install.path().join("data"), b"").unwrap();
 
         assert_eq!(
-            crate::platform::existing_subdir(install.path(), "cache"),
+            existing_subdir(install.path(), "cache"),
             Some(install.path().join("cache"))
         );
         assert_eq!(
-            crate::platform::existing_subdir(install.path(), "data"),
+            existing_subdir(install.path(), "data"),
             None,
             "a file is not a folder"
         );
-        assert_eq!(crate::platform::existing_subdir(install.path(), "missing"), None);
+        assert_eq!(existing_subdir(install.path(), "missing"), None);
         assert_eq!(
-            crate::platform::existing_subdir(Path::new(""), "src"),
+            existing_subdir(Path::new(""), "src"),
             None,
             "an unset directory never resolves against the working directory"
         );

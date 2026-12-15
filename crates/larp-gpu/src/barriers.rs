@@ -1020,6 +1020,8 @@ fn dedup_globals_with(kept: &mut Vec<Global>, merge_enabled: bool) {
         if kept.contains(&FULL) {
             // `FULL` covers every non-split entry; split halves keep
             // their pairing beside it.
+            // There was at least one non-split (FULL), so reinserting it
+            // never grows the original allocation. Retain split order.
             kept.retain(|&g| has_split(g));
             kept.insert(0, FULL);
             return;

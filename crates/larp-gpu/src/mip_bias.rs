@@ -1,6 +1,7 @@
 //! `LARP_MIP_BIAS`: an opt-in texture LOD bias added to the samplers the title
 //! makes (`CreateSampler` and `CreateSamplerX`), off by default. Unset or
-//! empty: the title's own bias, the descriptor untouched.
+//! empty: keep the title's bias unless VODKA_TEXTURE_STABILITY selects a
+//! floor. Balanced and Soft apply their floor after adding the offset.
 //!
 //! - `auto`: NVIDIA's advice for DLSS (Programming Guide 3.5, `DlssMipLevelBias
 //!   = NativeBias + log2(render width / display width) - 1.0`): the title's
@@ -130,7 +131,12 @@ enum Verdict {
 
 /// `desc` with `offset` added to its bias, or as it was when it is one of the
 /// kinds kept.
-fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verdict) {
+#[cfg(test)]
+fn apply(desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verdict) {
+    apply_guarded(desc, offset, None)
+}
+
+fn apply_guarded(mut desc: D3D12_SAMPLER_DESC, offset: f32, floor: Option<f32>) -> (D3D12_SAMPLER_DESC, Verdict) {
     let filter = desc.Filter.0;
     let reduction = (filter >> 7) & 3;
     let verdict = if reduction == 1 || desc.ComparisonFunc != D3D12_COMPARISON_FUNC_NEVER {
@@ -141,11 +147,12 @@ fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verd
         Verdict::FlatLod
     } else if filter & 0x40 == 0 && filter & 0x14 == 0 {
         Verdict::Point
-    } else if offset == 0.0 {
+    } else if offset == 0.0 && floor.is_none() {
         Verdict::Same
     } else {
         let bias = if desc.MipLODBias.is_nan() { 0.0 } else { desc.MipLODBias };
-        let new = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+        let min_bias = floor.unwrap_or(D3D12_MIP_LOD_BIAS_MIN);
+        let new = (bias + offset).clamp(min_bias, D3D12_MIP_LOD_BIAS_MAX);
         if new == desc.MipLODBias {
             Verdict::Same
         } else {
@@ -210,15 +217,42 @@ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     adjust(crate::sampler::console(words))
 }
 
-/// The sampler the title made, with the switch's offset on its bias. Off (the
-/// default): `desc` as it came, at the cost of one `OnceLock` read.
+/// Parse the opt-in minimum for ordinary dynamic anisotropic samplers.
+fn parse_anisotropy(value: &str) -> Option<u32> {
+    match value.trim() {
+        "4" => Some(4), "8" => Some(8), "16" => Some(16), _ => None,
+    }
+}
+
+fn anisotropy_floor() -> Option<u32> {
+    static FLOOR: OnceLock<Option<u32>> = OnceLock::new();
+    *FLOOR.get_or_init(|| std::env::var("LARP_ANISOTROPY_FLOOR").ok().and_then(|v| parse_anisotropy(&v)))
+}
+
+// Never convert a filter or affect comparison/reduction/static samplers.
+// Only raise existing ordinary anisotropic filtering with a usable mip range.
+fn apply_anisotropy(mut desc: D3D12_SAMPLER_DESC, floor: Option<u32>) -> D3D12_SAMPLER_DESC {
+    if let Some(floor) = floor
+        && desc.Filter == D3D12_FILTER_ANISOTROPIC
+        && desc.MinLOD.is_finite() && desc.MaxLOD.is_finite() && desc.MinLOD < desc.MaxLOD
+        && (1..=16).contains(&desc.MaxAnisotropy)
+    {
+        desc.MaxAnisotropy = desc.MaxAnisotropy.max(floor);
+    }
+    desc
+}
+
+/// Apply the optional anisotropy minimum, offset and selected stability floor.
+/// With all three policies off, return the descriptor unchanged.
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    let desc = apply_anisotropy(desc, anisotropy_floor());
     let mode = mode();
-    if mode == Mode::Off {
+    let floor = crate::stability::mode().bias_floor();
+    if mode == Mode::Off && floor.is_none() {
         return desc;
     }
     let ratio = render_ratio();
-    let (out, verdict) = apply(desc, offset(mode, ratio));
+    let (out, verdict) = apply_guarded(desc, offset(mode, ratio), floor);
     if SUMMARISED.load(Relaxed) {
         return out;
     }
@@ -245,6 +279,28 @@ pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anisotropy_floor_changes_only_existing_plain_anisotropic_samplers() {
+        let original = D3D12_SAMPLER_DESC { Filter: D3D12_FILTER_ANISOTROPIC,
+            MaxAnisotropy: 4, MinLOD: 0.0, MaxLOD: 12.0, ..Default::default() };
+        assert_eq!(apply_anisotropy(original, None).MaxAnisotropy, 4);
+        assert_eq!(apply_anisotropy(original, Some(8)).MaxAnisotropy, 8);
+        assert_eq!(apply_anisotropy(original, Some(4)).MaxAnisotropy, 4);
+        let stronger = D3D12_SAMPLER_DESC { MaxAnisotropy: 16, ..original };
+        assert_eq!(apply_anisotropy(stronger, Some(8)).MaxAnisotropy, 16);
+        for filter in [D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_FILTER_COMPARISON_ANISOTROPIC,
+            D3D12_FILTER_MINIMUM_ANISOTROPIC, D3D12_FILTER_MAXIMUM_ANISOTROPIC] {
+            let desc = D3D12_SAMPLER_DESC { Filter: filter, ..original };
+            assert_eq!(apply_anisotropy(desc, Some(16)).MaxAnisotropy, 4);
+        }
+        for max_lod in [0.0, f32::NAN, f32::INFINITY] {
+            let desc = D3D12_SAMPLER_DESC { MaxLOD: max_lod, ..original };
+            assert_eq!(apply_anisotropy(desc, Some(16)).MaxAnisotropy, 4);
+        }
+        for invalid in ["auto", "0", "32", "-1", "bad"] { assert_eq!(parse_anisotropy(invalid), None); }
+        assert_eq!(parse_anisotropy("16"), Some(16));
+    }
 
     fn desc(words: impl FnOnce(&mut [u32; 27])) -> D3D12_SAMPLER_DESC {
         let mut w = [0u32; 27];
@@ -328,10 +384,20 @@ mod tests {
         assert_eq!(apply(desc(|w| (w[11], w[1], w[2], w[13]) = (bias, 3, 3, 8)), -2.0).1, Verdict::Changed);
     }
 
+    #[test]
+    fn combined_bias_guard_protects_filtered_textures_and_excludes_shadow_comparisons() {
+        let original = desc(|w| w[11] = (-1.25f32).to_bits());
+        assert_eq!(apply_guarded(original, -1.0, Some(-0.5)).0.MipLODBias, -0.5);
+        assert_eq!(apply_guarded(original, 0.0, Some(0.0)).0.MipLODBias, 0.0);
+        assert_eq!(apply_guarded(original, 2.0, Some(0.0)).0.MipLODBias, 0.75);
+        let shadow = desc(|w| (w[11], w[16]) = ((-1.0f32).to_bits(), 4));
+        assert_eq!(apply_guarded(shadow, 0.0, Some(0.0)).0.MipLODBias, -1.0);
+    }
+
     /// Off (the default) hands the description back as it came.
     #[test]
     fn unset_leaves_the_descriptor_alone() {
-        if mode() != Mode::Off {
+        if mode() != Mode::Off || crate::stability::mode().bias_floor().is_some() {
             return; // the environment sets it
         }
         for d in [

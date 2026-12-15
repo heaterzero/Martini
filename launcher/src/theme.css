@@ -34,8 +34,10 @@
   --fg: #f5f2ee;
   --fg-muted: #a89f96;
   --fg-subtle: #736a62;
-  --accent: #f97316;
-  --accent-fg: #140900;
+  --accent: #8b2029;
+  /* Dark red fills; warm, readable accent ink on the charcoal canvas. */
+  --accent-ink: color-mix(in srgb, var(--accent) 38%, #ff9675);
+  --accent-fg: #ffffff;
   --ok: #4ade80;
   --warn: #fbbf24;
   --danger: #f87171;
@@ -73,7 +75,7 @@
   --accent: #141413;
   --accent-fg: #fdfdfc;
   --ok: #3f6b4b;
-  --warn: #7e5b20;
+  --warn: #8f6c2e;
   --danger: #943d3d;
 }
 
@@ -92,7 +94,7 @@
   --accent-fg: #18181b;
   --ok: #7ea68d;
   --warn: #c2a46e;
-  --danger: #c67d81;
+  --danger: #c2787c;
 }
 
 :root[data-theme="chalk"] {
@@ -109,7 +111,7 @@
   --accent: #1a1a1a;
   --accent-fg: #f5f5f3;
   --ok: #386144;
-  --warn: #755318;
+  --warn: #876428;
   --danger: #8c3838;
 }
 
@@ -130,3 +132,5 @@
   --warn: #b8b8b8;
   --danger: #ffffff;
 }
+
+:root:not([data-theme="ember"])[data-theme] { --accent-ink: var(--accent); }

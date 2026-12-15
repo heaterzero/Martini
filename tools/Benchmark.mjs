@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { openAsBlob } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+import { validateProfile } from '../launcher/src/stabilityProfiles.ts';
+
+export function summarize(runs) {
+  if (!Array.isArray(runs) || runs.length < 3) throw Error('At least three measured runs are required per group.');
+  if (runs.some(r => !r || !Number.isFinite(r.duration) || r.duration <= 0 || !Number.isFinite(r.fps) || r.fps <= 0)) throw Error('Invalid run metrics.');
+  const metric = key => {
+    const xs = runs.map(r => r[key]);
+    if (!xs.every(Number.isFinite)) return null;
+    xs.sort((a,b)=>a-b);
+    const middle = Math.floor(xs.length/2);
+    return { median: xs.length%2 ? xs[middle] : (xs[middle-1]+xs[middle])/2, min: xs[0], max: xs.at(-1) };
+  };
+  return Object.fromEntries(['fps','low','p99','perMin','min','pressure','drops','clamped','kept'].map(k=>[k,metric(k)]));
+}
+// Independent counters can overlap. Summaries are clues, not exclusive wall-clock attribution.
+const hitchFields=['present_ms','dlssfg_ms','prep_ms','pre_prep_ms','gpu_wait_ms','thin_wait_ms','reflex_ms','frame_wait_ms','heapfeed_ms','pso_wait_ms','copies_ms','copyback_ms'];
+export function hitchBreakdown(runs) {
+  const events=runs.flatMap(r=>Array.isArray(r.events)?r.events:[]);
+  const result={};
+  for (const key of hitchFields) {
+    const values=events.map(e=>e.f?.[key]).filter(v=>Number.isFinite(v)&&v>=0).sort((a,b)=>a-b);
+    if(values.length) result[key]={samples:values.length, events:events.length, median:values[Math.floor((values.length-1)/2)], maximum:values.at(-1)};
+  }
+  return result;
+}
+export function compare(a,b) {
+  const A=summarize(a),B=summarize(b);
+  const comparable = [...a,...b].every(r => Number.isFinite(r.limit) && r.limit === a[0].limit);
+  if(!comparable) { A.perMin=null; B.perMin=null; }
+  const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
+  return { baseline:A, candidate:B, difference:delta, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
+}
+// A conservative suggestion only. Reject an obvious regression; do not
+// call overlapping repeat ranges a win or silently change game settings.
+export function recommendation(result, qualityVerified = false) {
+  if (qualityVerified !== true) return { verdict: 'hold', reason: 'Visual quality and matched-route verification required.' };
+  const { baseline: a, candidate: b } = result;
+  const fields = ['fps','low','p99','perMin'];
+  if (!fields.every(k => a[k] && b[k])) return { verdict: 'hold', reason: 'Complete FPS, low, p99 and matched hitch metrics required.' };
+  if (a.drops && b.drops && b.drops.max > 0 && b.drops.max > a.drops.max)
+    return { verdict: 'retain-baseline', reason: 'Candidate introduced or increased dropped draws.' };
+  if (a.pressure && b.pressure && b.pressure.min > a.pressure.max)
+    return { verdict: 'retain-baseline', reason: 'Candidate increased texture pressure beyond observed repeat ranges.' };
+  if (a.min && b.min && a.min.min >= 0 && b.min.min < 0)
+    return { verdict: 'hold', reason: 'Candidate exceeded the reported VRAM budget in at least one run.' };
+  if (b.fps.max < a.fps.min || b.low.max < a.low.min || b.p99.min > a.p99.max || b.perMin.min > a.perMin.max)
+    return { verdict: 'retain-baseline', reason: 'At least one candidate metric regressed beyond observed repeat ranges.' };
+  if (b.fps.min > a.fps.max && b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median)
+    return { verdict: 'candidate-for-confirmation', reason: 'Native FPS improved beyond observed repeat ranges without median pacing regressions. Confirm with another scene.' };
+  return { verdict: 'hold', reason: 'No unambiguous performance improvement; repeat or investigate tradeoffs.' };
+}
+// Select exactly one experimentally varied policy. The manifest's explicit
+// confirmation is a user attestation, not a measurement of visual quality.
+// Do not emit a usable tuning profile from mixed builds or incomplete evidence.
+export function tuningProfile(result, manifest) {
+  if (manifest.profileMeasurementsVerified !== true || manifest.visualQualityVerified !== true) return null;
+  const a = validateProfile(manifest.baselineProfile), b = validateProfile(manifest.candidateProfile);
+  if (!a || !b || a.adaptiveQuality || b.adaptiveQuality || a.frameTiming !== b.frameTiming || a.gpuTiming !== b.gpuTiming) return null;
+  if (Object.keys(a).filter(k => a[k] !== b[k]).length !== 1) return null;
+  const builds = [...(result.baselineBuilds ?? []), ...(result.candidateBuilds ?? [])];
+  if (builds.length !== 2 || !builds[0] || builds[0] !== builds[1]) return null;
+  const verdict = recommendation(result, true).verdict;
+  if (verdict !== 'candidate-for-confirmation' && verdict !== 'retain-baseline') return null;
+  return { version: 1, verdict, profile: verdict === 'candidate-for-confirmation' ? b : a };
+}
+// Explicit attestation is necessary but not proof. Do not automatically
+// recommend a candidate from mixed build groups or unverified quality/FG.
+export function matchedRecommendation(result, manifest) {
+  if (manifest.matchedSettingsVerified !== true || manifest.frameGenerationDisabled !== true)
+    return { verdict: 'hold', reason: 'Confirm matched settings/route and frame generation disabled for both groups.' };
+  if (![result.baselineBuilds, result.candidateBuilds].every(b => Array.isArray(b) && b.length === 1 && typeof b[0] === 'string' && b[0].trim()))
+    return { verdict: 'hold', reason: 'Each group must contain one identified build.' };
+  return recommendation(result, manifest.visualQualityVerified);
+}
+export async function evaluateManifest(manifest, base) {
+  if(typeof manifest.scene!=='string' || !manifest.scene.trim()) throw Error('Specify the matched scene in benchmark.json.');
+  const html=await readFile(new URL('./Frame-Report.html',import.meta.url),'utf8');
+  const code=html.match(/<script id="engine">([\s\S]*?)<\/script>/)?.[1];
+  if(!code) throw Error('Missing report parser.');
+  const {loadLog,aggregate}=vm.runInNewContext(code+'\n;({loadLog,aggregate})',{TextDecoder});
+  const seen=new Set();
+  const readGroup=async group=>{
+    if(!Array.isArray(group)||group.length<3) throw Error('Provide at least three distinct sessions in each group.');
+    const runs=[];
+    for(const r of group){
+      if(typeof r.log!=='string'||!Number.isSafeInteger(r.session)||r.session<1||!Number.isFinite(r.skip)||r.skip<0||!Number.isFinite(r.seconds)||r.seconds<=0) throw Error('Each run needs log, 1-based session, skip and seconds.');
+      const log=resolve(base,r.log), key=JSON.stringify([log.toLowerCase(),r.session]);
+      if(seen.has(key)) throw Error('A log session was selected more than once.');
+      seen.add(key);
+      const sessions=await loadLog(await openAsBlob(log));
+      const s=sessions[r.session-1];
+      if(!s) throw Error('Session not found: '+log+' #'+r.session);
+      const a=aggregate(s,r.skip,r.seconds);
+      if(!a || a.duration < r.seconds*.85) throw Error('Insufficient complete windows for requested route: '+log);
+      if(a.bad) throw Error('Malformed or incomplete timing record: '+log);
+      runs.push({...a,build:s.id});
+    }
+    return runs;
+  };
+  const a=await readGroup(manifest.baseline),b=await readGroup(manifest.candidate);
+  const requested=[...manifest.baseline,...manifest.candidate].map(r=>r.seconds);
+  if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
+  const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
+  result.recommendation = matchedRecommendation(result, manifest);
+  result.tuning = result.recommendation.verdict === "hold" ? null : tuningProfile(result, manifest);
+  return result;
+}
+async function main(path) {
+  if(!path) throw Error('Usage: node tools/Benchmark.mjs benchmark.json');
+  const file=resolve(path), manifest=JSON.parse(await readFile(file,'utf8'));
+  process.stdout.write(JSON.stringify(await evaluateManifest(manifest,dirname(file)),null,2)+'\n');
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=1});

@@ -12,7 +12,9 @@ pub(crate) mod gbuffer;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
-use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+use windows::Win32::Graphics::Direct3D12::{ID3D12Resource, D3D12_RESOURCE_DIMENSION, D3D12_RESOURCE_DIMENSION_TEXTURE2D};
+#[cfg(test)]
+use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE3D;
 
 use crate::host::HostList;
 
@@ -336,6 +338,9 @@ impl View {
             world_to_view[3][j] = -(position[0] * rotation[0][j] + position[1] * rotation[1][j] + position[2] * rotation[2][j]);
         }
         world_to_view[3][3] = 1.0;
+        if !world_to_view[3].iter().all(|v| v.is_finite()) {
+            return None;
+        }
         Some(View { world_to_view, view_to_world: inverse, position, scale })
     }
 }
@@ -373,6 +378,13 @@ fn translation_off() -> bool {
 fn hit_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     turned_off(&OFF, "LARP_RR_HIT", Some("DARNER_RR_HIT"))
+}
+
+// Keep optional camera/hit data from a different recorded frame out of
+// a guarded guide set. Matching frame numbers are necessary, not proof
+// that the buffers belong to the same camera or pass.
+fn optional_guide_range(fresh: std::ops::RangeInclusive<u64>, bound_frame: u64, guarded: bool) -> std::ops::RangeInclusive<u64> {
+    if guarded { bound_frame..=bound_frame } else { fresh }
 }
 
 fn view(fresh: &std::ops::RangeInclusive<u64>) -> Option<View> {
@@ -470,6 +482,10 @@ fn fallback(why: &str) -> Option<Guides> {
     None
 }
 
+fn guide_shape(dimension: D3D12_RESOURCE_DIMENSION, slices: u16, samples: u32) -> bool {
+    dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && slices == 1 && samples == 1
+}
+
 fn prepared_texture(
     list: &HostList,
     resource: usize,
@@ -487,6 +503,9 @@ fn prepared_texture(
     };
     // SAFETY: live D3D12 resource.
     let desc = unsafe { tex.GetDesc() };
+    if !guide_shape(desc.Dimension, desc.DepthOrArraySize, desc.SampleDesc.Count) {
+        return Err(format!("{name}: expected a single-sample, non-array 2D guide"));
+    }
     if desc.Width < u64::from(least[0]) || desc.Height < least[1] {
         return Err(format!("{name} is {}x{}, smaller than render {}x{}", desc.Width, desc.Height, least[0], least[1]));
     }
@@ -527,6 +546,7 @@ pub(crate) fn gather(
     if !fresh.contains(&bound.frame) {
         return fallback(&format!("G-buffer {} not bound in the last {limit} frames", gbuffer::pass_key(&map.pass)));
     }
+    let fresh = optional_guide_range(fresh, bound.frame, crate::stability::history_guard());
     let mut held = Vec::new();
     let mut hit_tex = None;
     if !hit_off() {
@@ -622,7 +642,8 @@ pub(crate) fn gather(
             Err(why) => return fallback(&why),
         },
     };
-    let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok());
+    let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok())
+        .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
     let hit = hit_tex.filter(|t| {
         // SAFETY: live texture.
         let desc = unsafe { t.GetDesc() };
@@ -646,6 +667,20 @@ pub(crate) fn gather(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_shape_rejects_incompatible_srv_dimensions() {
+        assert!(guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 1, 1));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 2, 1));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 1, 4));
+        assert!(!guide_shape(D3D12_RESOURCE_DIMENSION_TEXTURE3D, 1, 1));
+    }
+
+    #[test]
+    fn guarded_optional_guides_match_the_gbuffer_frame() {
+        assert_eq!(optional_guide_range(10..=14, 12, true), 12..=12);
+        assert_eq!(optional_guide_range(10..=14, 12, false), 10..=14);
+    }
 
     #[test]
     fn fade_override_can_only_shorten_the_guide_lifetime() {

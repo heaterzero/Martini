@@ -785,6 +785,17 @@ impl Hosted {
         self.present.swap(present, Relaxed)
     }
 
+    /// For a partially uploaded handle, views may sample only the verified
+    /// suffix. The shape and the subresource numbering stay unchanged.
+    /// Called before the registry can expose this allocation to a draw.
+    pub(crate) fn set_handle_tail(&self, first: u32) {
+        self.present.store(first, Relaxed);
+    }
+
+    pub(crate) fn handle_tail(&self) -> u32 {
+        self.present.load(Relaxed)
+    }
+
     /// The texture, made now if none needed it before (`by`: who asks; one
     /// that asks while another makes it waits for that one's). `None`:
     /// the host had no memory for it, and has none at any later ask.

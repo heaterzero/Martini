@@ -226,6 +226,27 @@ pub(crate) fn figures() -> Option<Figures> {
 /// levels through its own jobs and sets its own views. Textures loaded
 /// whole with their resource have no bands and keep every level.
 static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
+// Transient, opt-in floor, separate from the player's requested setting.
+static AUTO_TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn temporary_texture_relief() -> bool {
+    AUTO_TEXTURE_DROP.load(Relaxed) != 0 || pressure_level() != 0
+}
+
+fn adaptive_quality_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("VODKA_ADAPTIVE_QUALITY").is_ok_and(|v| v == "1"))
+}
+
+fn step_quality(frame: u64, evidence: Option<crate::quality_governor::Evidence>) {
+    if !adaptive_quality_enabled() || !TEXTURE_DROP_PLACED.load(Relaxed) { return; }
+    static GOVERNOR: std::sync::OnceLock<Mutex<crate::quality_governor::Governor>> = std::sync::OnceLock::new();
+    let Ok(mut g) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
+    if let Some(reduced) = g.observe(frame, Instant::now(), evidence) {
+        AUTO_TEXTURE_DROP.store(u64::from(reduced), Relaxed);
+        tracing::info!(reduced, "adaptive quality: transient one-level texture floor changed; manual preference preserved");
+    }
+}
 
 /// Whether the title's band choice is the layer's (`stream_band` placed).
 static TEXTURE_DROP_PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -257,7 +278,7 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    texture_drop().max(AUTO_TEXTURE_DROP.load(Relaxed) as u32).max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -313,13 +334,14 @@ pub(crate) struct Pressure {
     /// Frames in a row under pressure, and calm.
     hot: u32,
     calm: u32,
+    margin_hold: u32,
     /// Lowerings undone soon after, which lengthen the calm asked for.
     bounces: u32,
     /// Frames since the last lowering (saturating).
     since_lower: u32,
 }
 
-/// One frame's figures for [`Pressure::step`].
+/// One frame's figures for [`Pressure::step_with_hold`].
 /// (LarpCity PR #5691.)
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
@@ -338,6 +360,8 @@ const CARD_OVER_MOST: u32 = 2;
 const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
 const BOUNCE_FRAMES: u32 = 300;
+// Limit the extra fork-only delay; genuine memory pressure still blocks recovery.
+const MAX_MARGIN_HOLD: u32 = 900;
 const MOST_BOUNCES: u32 = 3;
 
 impl Default for Pressure {
@@ -348,15 +372,21 @@ impl Default for Pressure {
 
 impl Pressure {
     /// At level 0, with no lowering behind it.
-    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
+    const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, margin_hold: 0, bounces: 0, since_lower: u32::MAX };
 
     /// Steps by one frame's figures; the new level if it changed.
+    #[cfg(test)]
     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
+        self.step_with_hold(s, false)
+    }
+
+    fn step_with_hold(&mut self, s: Sample, hold: bool) -> Option<u32> {
         self.since_lower = self.since_lower.saturating_add(1);
         // Use the same floor for raising and recovery. A return to the
         // margin allows levels 4 and 3 to unwind while still holding 2.
         let floor = if s.refused > 0 { MOST_PRESSURE } else { s.card_floor };
         if self.level < floor {
+            self.margin_hold = 0;
             self.calm = 0;
             self.hot += 1;
             if self.hot >= RAISE_FRAMES {
@@ -371,13 +401,20 @@ impl Pressure {
         }
         self.hot = 0;
         if s.pool_milli >= 900 || self.level == floor {
+            self.margin_hold = 0;
             self.calm = 0;
             return None;
         }
-        self.calm += 1;
+        if hold && self.margin_hold < MAX_MARGIN_HOLD {
+            self.margin_hold += 1;
+            self.calm = 0;
+            return None;
+        }
+        self.calm = self.calm.saturating_add(1);
         if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
             self.calm = 0;
             self.level -= 1;
+            self.margin_hold = 0;
             self.since_lower = 0;
             if self.level == 0 {
                 self.bounces = self.bounces.saturating_sub(1);
@@ -462,7 +499,10 @@ pub(crate) fn pressure_tick(frame: u64) {
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };
-    let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else { return };
+    let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else {
+        step_quality(frame, None);
+        return;
+    };
     let (p, seen, window) = &mut *g;
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
@@ -470,7 +510,12 @@ pub(crate) fn pressure_tick(frame: u64) {
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    // Do not clear a real refusal or raise pressure from this margin.
+    // The 3/4 emergency levels can still recover toward the normal ceiling.
+    let hold = p.level > 0 && p.level <= CARD_OVER_MOST && crate::stability::pressure_recovery()
+        && card.is_some_and(|f| crate::stability::hold_recovery(f.budget, f.target(), f.used));
+    let sample = Sample { refused: shortage, pool_milli, card_floor };
+    if let Some(level) = p.step_with_hold(sample, hold) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -484,6 +529,9 @@ pub(crate) fn pressure_tick(frame: u64) {
              chooses); the nearest keep their detail longest"
         );
     }
+    step_quality(frame, card.filter(|_| budget > 0).map(|f| crate::quality_governor::Evidence {
+        budget: f.budget, used: f.used, target: f.target(), pool_milli, pressure: p.level, refused,
+    }));
     if let Some((f, interval)) = window.observe(frame, card, refused) {
         let level = p.level;
         drop(g);
@@ -568,7 +616,11 @@ pub fn texture_drop_placed() {
 /// The texture detail's line for the menu: empty when it takes effect.
 pub fn texture_drop_status() -> String {
     if TEXTURE_DROP_PLACED.load(Relaxed) {
-        String::new()
+        if AUTO_TEXTURE_DROP.load(Relaxed) != 0 {
+            "Adaptive quality: temporary one-level floor; manual preference kept.".to_owned()
+        } else {
+            String::new()
+        }
     } else {
         "not in effect: the title's band choice is not the layer's on this build".to_owned()
     }
@@ -860,6 +912,36 @@ mod tests {
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
         (0..frames).filter_map(|_| p.step(s)).collect()
+    }
+
+    #[test]
+    fn headroom_hold_delays_recovery_but_never_suppresses_a_refusal() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [1]);
+        for _ in 0..=LOWER_FRAMES {
+            assert_eq!(p.step_with_hold(CALM, true), None);
+        }
+        assert_eq!(p.level, 1);
+        let raise: Vec<_> = (0..RAISE_FRAMES).filter_map(|_| p.step_with_hold(PRESSED, true)).collect();
+        assert_eq!(raise, [2]);
+        assert_eq!(run(&mut p, CALM, LOWER_FRAMES), [1]);
+        p.level = MOST_PRESSURE;
+        p.hot = u32::MAX;
+        assert_eq!(p.step(PRESSED), None);
+        p.level = 0;
+        p.calm = u32::MAX;
+        assert_eq!(p.step(CALM), None);
+    }
+
+    #[test]
+    fn margin_alone_cannot_permanently_trap_texture_quality() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES), [1]);
+        for _ in 0..MAX_MARGIN_HOLD + LOWER_FRAMES - 1 {
+            assert_eq!(p.step_with_hold(CALM, true), None);
+        }
+        assert_eq!(p.step_with_hold(CALM, true), Some(0));
+        assert_eq!(p.margin_hold, 0);
     }
 
     #[test]

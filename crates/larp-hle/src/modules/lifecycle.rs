@@ -322,6 +322,16 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    // Instrumented builds only: TerminateProcess skips the profiling
+    // runtime's atexit writer. Do not flush from a GPU-failure path.
+    #[cfg(wine_pgo_training)]
+    {
+        unsafe extern "C" { fn __llvm_profile_write_file() -> std::ffi::c_int; }
+        // SAFETY: linked by rustc's -Cprofile-generate. The lifecycle lock
+        // serializes this final writer; normal release builds omit the call.
+        let result = unsafe { __llvm_profile_write_file() };
+        tracing::info!(result, "Wine PGO: final profile write (0 means success)");
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

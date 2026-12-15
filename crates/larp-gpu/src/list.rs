@@ -218,9 +218,9 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
 /// earlier parts (cut at its value writes and waits), then its current
 /// one. For a submission that runs them at once, which takes only lists
 /// without waits.
-pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
+pub(crate) fn host_lists_of<'a>(this: This) -> smallvec::SmallVec<[&'a crate::host::HostList; 4]> {
     if this.is_null() {
-        return Vec::new();
+        return smallvec::SmallVec::new();
     }
     // SAFETY: the title passes one of our lists, closed: nothing records
     // into it.
@@ -3013,6 +3013,8 @@ pub(crate) fn thin_on() -> bool {
 
 /// A frame the title presented (`LARP_DEFER_LISTS=auto` chooses who
 /// translates from them).
+pub(crate) fn thin_calibrating() -> bool { thin::calibrating() }
+
 pub(crate) fn thin_frame(now: std::time::Instant) {
     thin::frame(now);
 }

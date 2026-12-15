@@ -14,13 +14,13 @@ export type Language =
   | 'pl'
   | 'tr'
   | 'ko'
-export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Logs'
+export type Tab = 'Play' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
-export type SettingsTab = 'graphics' | 'upscaling' | 'quality' | 'effects' | 'keybinds' | 'controller' | 'game' | 'folders' | 'advanced' | 'experimental'
+export type SettingsTab = 'graphics' | 'upscaling' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
-export type LogFilter = 'all' | 'game' | 'shaders' | 'launcher' | 'problems'
+export type LogFilter = 'all' | 'game' | 'shaders'
 export type PresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
 export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
 
@@ -35,6 +35,7 @@ export interface Paths {
 }
 
 export interface LaunchOptions {
+  performanceMode: 'automatic' | 'quality' | 'balanced' | 'performance' | 'adaptive' | 'manual'
   console: string
   resolution: string
   skipIntro: boolean
@@ -47,6 +48,18 @@ export interface LaunchOptions {
   dlssInt8: string
   rt: string
   mipBias: number | null
+  anisotropyFloor: 'auto' | '4' | '8' | '16'
+  textureStability: 'off' | 'streaming' | 'strict' | 'balanced' | 'soft'
+  pipelineWorkers: 'auto' | '1' | '2' | '3'
+  translatorWorkers: 'auto' | '1' | '2' | '4' | '6' | '8' | '10' | '12' | '16'
+  submissionStrategy: 'auto' | 'unsplit' | 'two' | 'three'
+  historyGuard: 'auto' | 'on' | 'off'
+  pressureRecovery: 'auto' | 'on' | 'off'
+  adaptiveQuality: boolean
+  tlasCache: boolean
+  rrGuideAge: 'auto' | '1' | '2' | '4'
+  frameTiming: boolean
+  gpuTiming: boolean
   subrenderWorkers: number
   lazyPipelines: boolean
   prepareMode: 'full' | 'balanced' | 'fast'
@@ -76,44 +89,7 @@ export interface Theme {
   colors: Values
 }
 
-export interface LinuxOptions {
-  runner: 'proton' | 'wine'
-  proton: string
-  wine: string
-  protonPrefix: string
-  winePrefix: string
-  fsr: string
-  gameFile: string
-  automatic?: Partial<Record<'gameDir' | 'dataDir' | 'cacheDir', string>>
-  pins: Partial<Record<'frame_rate' | 'display_mode' | 'upscaler' | 'upscaler_mode' | 'frame_generation', string>>
-}
-
-export interface PlatformFacts {
-  updateMode: 'automatic' | 'manual'
-  archive: string
-  profile: boolean
-  agility: boolean
-  shortcut: boolean
-  requiredChecks: string[]
-  actions: string[]
-  runtimeDir: string | null
-  core: string
-  shaderDir: string | null
-  dataDir: string
-  cacheDir: string
-  logs: string
-  runnerChoices: LinuxOptions['runner'][]
-  defaultPins: LinuxOptions['pins']
-  pickers: [string, 'directory' | 'fileOrDirectory' | 'file' | 'exe'][]
-  prefixes: [string, string] | null
-  importPath: string | null
-  keyHints: [string, string][]
-  messages: [string, string][]
-}
-
 export interface Config {
-  linux?: LinuxOptions
-  rememberWindowState: boolean
   paths: Paths
   launch: LaunchOptions
   theme: Theme
@@ -131,9 +107,6 @@ export interface Definition {
 }
 
 export interface Bootstrap {
-  platform: PlatformFacts
-  startupStatus: import('./api/diagnostics').DiagnosticStatus | null
-  firstRun: boolean
   appVersion: string
   systemLanguage: string | null
   config: Config
@@ -169,6 +142,17 @@ export interface Hardware {
   vendorId: number | null
   vramBytes: number | null
   logicalCores: number
+  physicalCores?: number | null
+  efficiencyClasses?: [number, number][] | null
+  refreshHz?: number | null
+  budgetBytes?: number | null
+  ramBytes?: number | null
+  displayWidth?: number | null
+  displayHeight?: number | null
+  driverVersion?: string | null
+  cpu?: string | null
+  adapterIdentity?: string | null
+  deviceId?: number | null
   os: string
 }
 
@@ -186,6 +170,11 @@ export interface ProcessStatus {
 export interface LogLine {
   source: string
   text: string
+}
+
+export interface StoredLogLine extends LogLine {
+  category: 'game' | 'shaders'
+  timestamp: string
 }
 
 export interface Package {
@@ -206,7 +195,6 @@ export interface RuntimeProgress {
 }
 
 export interface PathCheckState {
-  version?: string
   state: 'ok' | 'missing' | 'optional' | 'error'
   detail: string
 }
@@ -216,6 +204,11 @@ export interface LiveTelemetry {
   fps: number | null
   frameMs: number | null
   hasIntervalTotal?: boolean
+  p99Ms?: number
+  cardMb?: number
+  cardBudgetMb?: number
+  texturePressure?: number
+  minHeadroomMb?: number
 }
 
 export interface Bindings {

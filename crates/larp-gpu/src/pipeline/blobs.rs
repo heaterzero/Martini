@@ -394,7 +394,7 @@ impl DiskIndex {
                 let Ok(entries) = std::fs::read_dir(path) else {
                     continue;
                 };
-                let keys: Vec<_> = entries
+                let keys: HashSet<_> = entries
                     .flatten()
                     .filter_map(|entry| {
                         let name = entry.file_name();
@@ -411,10 +411,17 @@ impl DiskIndex {
                         Some(key)
                     })
                     .collect();
-                index.0[usize::from(*prefix)]
+                // The index is unpublished until all scoped workers join.
+                // Usually there is one directory per prefix: move its set
+                // directly. Merge if case-distinct directories share a key.
+                let mut bucket = index.0[usize::from(*prefix)]
                     .write()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .extend(keys);
+                    .unwrap_or_else(|e| e.into_inner());
+                if bucket.is_empty() {
+                    *bucket = keys;
+                } else {
+                    bucket.extend(keys);
+                }
             }
         };
         std::thread::scope(|scope| {

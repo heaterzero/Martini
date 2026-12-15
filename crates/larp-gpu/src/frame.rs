@@ -164,7 +164,7 @@ pub(crate) extern "system" fn set_interval(
 }
 
 /// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
+pub(crate) fn clock_interval() -> Duration {
     clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
 }
 

@@ -28,6 +28,11 @@ Shared <commit12>-<yyyyMMddHHmmss> identity. Required for a fresh -WithLinux bui
 With -SkipBuild the staged Windows executables provide the identity.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
+.PARAMETER PgoMode
+Normal is the original release. Generate builds a training runtime; Use merges
+completed training profiles and builds a PGO candidate. Separate portable directories.
+.PARAMETER PgoSession
+Training session name, matched to the same commit and compiler. Default: city.
 .EXAMPLE
 .\scripts\build-release.ps1 -TargetDir F:\DevCaches\vodka-fat
 #>
@@ -41,6 +46,10 @@ param(
     [string]$LinuxLauncherSha256,
     [string]$BuildId,
     [switch]$AllowDirty,
+    [ValidateSet('Normal', 'Generate', 'Use')]
+    [string]$PgoMode = 'Normal',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')]
+    [string]$PgoSession = 'city',
     [switch]$Help
 )
 
@@ -155,6 +164,13 @@ function Invoke-Build([string]$Dir, [hashtable]$Env, [scriptblock]$Command) {
 }
 
 $repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+if ($PgoMode -ne 'Normal') {
+    if ($SkipBuild -or $AllowDirty -or $WithLinux -or $PSBoundParameters.ContainsKey('TargetDir')) {
+        throw 'PGO requires a clean checkout, a fresh build, Windows portable packaging and its own target directory.'
+    }
+    $SkipInstaller = $true
+    $TargetDir = Join-Path $repo "target\pgo-build\$PgoSession\$PgoMode"
+}
 if (-not $TargetDir) { $TargetDir = Join-Path $repo 'target' }
 $TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
 $launcherTargetDir = Join-Path $TargetDir 'launcher'
@@ -172,6 +188,16 @@ if (-not $AllowDirty) {
     if ($dirty) {
         throw "The checkout has uncommitted changes:`n$($dirty -join "`n")`nCommit them or pass -AllowDirty."
     }
+}
+
+# Prepare the profile flags only after checking source identity. Never use a
+# different commit, toolchain, target, or a failed training build.
+$runtimeFlags = @('-C', 'target-cpu=x86-64-v3')
+$pgo = $null
+if ($PgoMode -ne 'Normal') {
+    . (Join-Path $PSScriptRoot 'pgo.ps1')
+    $pgo = Initialize-Pgo $repo $commit $targetTriple $PgoMode $PgoSession
+    $runtimeFlags += $pgo.Flags
 }
 
 # One version everywhere: the launcher reads its own to offer updates.
@@ -195,6 +221,7 @@ if ($BuildId -and $BuildId -cnotmatch ('^' + $commit.Substring(0, 12) + '-[0-9]{
     throw 'BuildId must match the current commit and a 14-digit UTC timestamp.'
 }
 if ($WithLinux) {
+    throw 'Dev19 retains the Windows Wine launcher; native Linux launcher integration is pending.'
     if (-not $LinuxLauncher -or $LinuxLauncherSha256 -notmatch '^[a-f0-9]{64}$') {
         throw 'Pass -LinuxLauncher and -LinuxLauncherSha256 from the trusted native build.'
     }
@@ -271,8 +298,8 @@ if ($SkipBuild) {
     # vodka.exe: fat LTO and one codegen unit, as the published builds are.
     Invoke-Build $repo @{
         DXC = $dxc
-        RUSTFLAGS = '-C target-cpu=x86-64-v3'
-        CARGO_ENCODED_RUSTFLAGS = $null
+        RUSTFLAGS = $null
+        CARGO_ENCODED_RUSTFLAGS = ($runtimeFlags -join [char]31)
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
@@ -361,6 +388,7 @@ $zipName = "$package.zip"
 $setupName = 'VODKA-Setup.exe'
 $linuxName = 'vodka-linux-x86_64.tar.gz'
 $dist = Join-Path $repo 'dist'
+if ($pgo) { $dist = Join-Path $dist "pgo-$($PgoMode.ToLowerInvariant())-$PgoSession" }
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package
@@ -547,6 +575,7 @@ try {
     }
 }
 
+if ($pgo) { Complete-Pgo $pgo $commit $targetTriple $buildId $release }
 $installerNote = if ($makensis) { ", $(Join-Path $dist $setupName)" } else { '' }
 $linuxNote = if ($WithLinux) { ", $(Join-Path $dist $linuxName)" } else { '' }
 Write-Host "Wrote $(Join-Path $dist $zipName)$installerNote$linuxNote and SHA256SUMS.txt: v$version, build $buildId ($($shaderFiles.Count) shader files)."
