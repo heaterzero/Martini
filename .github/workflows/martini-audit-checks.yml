@@ -12,7 +12,7 @@ jobs:
   source-checks:
     if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-consolidated-audit'
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         shell: powershell
@@ -37,6 +37,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
             pnpm run build
             if ($LASTEXITCODE -ne 0) { throw 'Frontend compilation failed' }
+          } finally { Pop-Location }
+      - name: Runner naming and migration regression tests
+        run: |
+          Push-Location launcher/src-tauri
+          try {
+            cargo test --locked config::tests
+            if ($LASTEXITCODE -ne 0) { throw 'Runner/config tests failed' }
           } finally { Pop-Location }
       - name: Offline diagnostic and benchmark regressions
         run: |

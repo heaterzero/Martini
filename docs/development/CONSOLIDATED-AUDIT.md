@@ -11,6 +11,22 @@ Baseline: Signature commit `3d7e28e2a90dc32a83bdb367861f51d756a03348`. The recur
 | A03 | `launcher/src/actionbar.ts`, `shell.ts`: launch UI omitted the mod-operation lock enforced by launch execution and the preparation control did not own its path guard. | Align launch/footer/process button guards with operation and import locks; recheck after pending writes. | Footer regression added; CI pending. |
 | A04 | `tools/Benchmark.mjs`: textual path dedup could count hardlinks or symlinks as independent benchmark sessions. | Resolve canonical path and use available filesystem identity plus session index. | Hardlink regression added; CI pending. |
 
+## Executable branding — mandatory release gate
+
+The Signature Windows archive still contains `vodka.exe` and `vodka-launcher.exe`. This is confirmed by the packager's copy destinations and the user's extracted archive. The consolidated candidate must ship `martini.exe` and `martini-launcher.exe` instead, not merely rename the outer ZIP or add duplicate executable copies.
+
+Initial migration support is staged: fresh discovery prefers Martini in each searched installation; an existing selected VODKA/custom runner remains intact; a missing old runner can recover to a Martini sibling; the new launcher filename is rejected as a core executable. Rust regression coverage is added. This is a prerequisite, not completion of the rename.
+
+Before changing the archive names, audit and update the following together:
+
+- Windows packaging copy destinations, strict root inventory, executable build-ID verifier, packaging fixture tests and artifact checks.
+- Updater allowlist, package pair recognition, transactional installation, restart target, rollback to old packages and collision handling (reject mixed or duplicate executable pairs; do not remove unrelated user files).
+- Windows discovery, installer and shortcut targets, driver application-profile association, process detection, runtime/mod scripts and portable markers. Keep compatibility-sensitive build IDs and environment variables unless independently validated.
+- Linux compatibility packaging and inherited helpers: retain or migrate their private legacy naming contract independently; do not claim native Linux support.
+- Test a fresh install, missing legacy core, existing explicitly selected core, custom paths, upgrades, rollback and a failed update, preserving saves, settings, mods, bindings and caches. Verify exact names and paired build identity in the final ZIP.
+
+No change to the already verified v0.3.0 artifact. Final packaging rename remains open until those checks pass.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |
