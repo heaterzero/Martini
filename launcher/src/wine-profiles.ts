@@ -10,7 +10,7 @@ import type { LaunchOptions } from './types'
 import { views } from './views'
 
 function locked(): boolean {
-  return isBusyProcess() || state.stopping || state.modsBusy || state.runtimeBusy || state.setupBusy || state.updateInstalling || !!state.boot?.platform?.importPath
+  return isBusyProcess() || state.stopping || state.modsBusy || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || !!state.boot?.platform?.importPath
 }
 const slotKey = (slot: string) => `vodka.stability.profile.v1.${slot}`
 

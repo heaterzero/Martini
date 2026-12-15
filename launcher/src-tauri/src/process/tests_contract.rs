@@ -108,7 +108,7 @@ fn assert_command(child: &Command, root: &Path, args: &[&str], env: Env) {
     let env = match args.first().copied() {
         Some("run") => wine_common(env, true),
         Some("prepare-shaders" | "translate") => wine_common(env, false),
-        _ => env, // nvprofile probe does not use the launcher plan
+        _ => env, // Explicit Profile includes its policy at the call site; the raw probe does not.
     };
     let expected = env
         .into_iter()
@@ -463,7 +463,7 @@ fn explicit_profile_and_play_probe_have_different_guards_and_environments() {
         &action(&config, root, Kind::Profile, false),
         root,
         &["nvprofile"],
-        Env::from([("LARP_LOG", "info"), ("NO_COLOR", "1")]),
+        wine_common(Env::from([("LARP_LOG", "info"), ("NO_COLOR", "1")]), false),
     );
     assert!(!config.paths.cache_dir.exists());
     let exe = &config.paths.larp_exe;
@@ -487,6 +487,13 @@ const MANAGED: &str = "
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX
     TEXTURE_DETAIL DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES
     HEAT_HAZE DRAW_SCALE CROWD_DENSITY TRAFFIC_DENSITY PANEL_SCALE";
+// These title fields use the fork namespace rather than LARP_. They are
+// managed by the same SETTINGS-based clearing mechanism.
+const WINE_MANAGED_TITLE: &[&str] = &[
+    "VODKA_DEV18_LOCAL_SHADOW",
+    "VODKA_DEV18_SUN_SHADOW",
+    "VODKA_DEV18_REFLECTION",
+];
 
 #[test]
 fn every_action_removes_stale_managed_values_and_inherits_user_overrides() {
@@ -511,6 +518,13 @@ fn every_action_removes_stale_managed_values_and_inherits_user_overrides() {
                 "DS_SDL",
                 "MOUSE_RAW_THREAD",
                 "FUTURE_OVERRIDE",
+                "RR_FRESH_FRAMES",
+                "LOG_FRAME_SAMPLES",
+                "CARD_TIMES",
+                "IN_WORLD_PIPELINE_WORKERS",
+                "THIN_THREADS",
+                "SEND_AS_PREPARED",
+                "SEND_AS_PREPARED_PARTS",
             ] {
                 child.env(format!("LARP_{key}"), "override");
             }
@@ -535,6 +549,7 @@ fn every_action_removes_stale_managed_values_and_inherits_user_overrides() {
                 let mut expected: BTreeMap<_, _> = MANAGED
                     .split_whitespace()
                     .map(|key| (format!("LARP_{key}"), None))
+                    .chain(WINE_MANAGED_TITLE.iter().map(|key| ((*key).to_owned(), None)))
                     .collect();
                 expected.extend(
                     wine_common(set, kind == Kind::Play).into_iter()
