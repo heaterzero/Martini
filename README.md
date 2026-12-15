@@ -2,6 +2,15 @@
 
 **Performance. Stability. Fidelity.**
 
+[![Download Martini v0.2.0 Alpha for Windows x64](https://img.shields.io/badge/DOWNLOAD-Martini%20v0.2.0%20Alpha%20%7C%20Windows%20x64-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/releases/download/v0.2.0-alpha/Martini-0.2.0-Alpha-Windows-x64.zip)
+
+[All releases](https://github.com/heaterzero/Martini/releases) · [SHA-256 checksum](https://github.com/heaterzero/Martini/releases/download/v0.2.0-alpha/SHA256SUMS.txt) · [Installation instructions](#getting-started)
+
+[![Signature v0.3.0 testing build](https://img.shields.io/badge/TEST%20BUILD-Signature%20v0.3.0-555b61?style=for-the-badge)](https://github.com/heaterzero/Martini/actions/runs/49545667743/artifacts/16885106693)
+
+The v0.3.0 test build retains legacy executable names, subtle launcher animations, and a reported shader-pack warning that is being investigated. It is not the consolidated redesign.
+
+
 Martini is an independently maintained Windows x64 graphics compatibility layer focused on improving native frame rates, frame pacing and rendering accuracy while retaining graphical quality. **Martini is a fork of VODKA** by skuza, with its own development roadmap and release numbering.
 
 **Project owner and maintainer:** [heaterzero](https://github.com/heaterzero)  
