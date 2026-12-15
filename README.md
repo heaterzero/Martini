@@ -9,16 +9,21 @@ Martini is an independently maintained Windows x64 graphics compatibility layer 
 
 Martini was previously developed under the name Wine. The new identity uses olive green, champagne gold and charcoal, and is independent of WineHQ.
 
-[![Martini v0.2.0 Alpha — development](https://img.shields.io/badge/Martini-v0.2.0%20Alpha%20Development-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/actions)
+[![Martini v0.2.0 Alpha — CI passed](https://img.shields.io/badge/Martini-v0.2.0%20Alpha%20CI%20Passed-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/actions)
 [![License: GPL v3 or later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
 
 [Releases](https://github.com/heaterzero/Martini/releases) · [Report an issue](https://github.com/heaterzero/Martini/issues) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-## Downloads and development status
+## Download Martini v0.2.0 Alpha
 
-**Martini v0.2.0 Alpha is in development, not a published release.** The branch includes the experimental Frame Warp port and rebranding; Windows validation is pending. [View build status](https://github.com/heaterzero/Martini/actions/workflows/martini-v020.yml).
+**Windows x64 — CI-validated development build.** The Windows build, enabled regression tests, stock shader verification and portable packaging checks passed for [source commit 85936be](https://github.com/heaterzero/Martini/tree/85936beb0ffb310f942419fb0ea8fd527805e98e).
 
-The earlier Wine releases are historical builds. The existing release listing uses a legacy v0.1.0 tag with a renamed ZIP; do not treat its filename as evidence that it contains the validated v0.1.1 build. The successful [v0.1.1 CI build](https://github.com/heaterzero/Martini/actions/runs/49509742284) corresponds to [source commit 6802c6a](https://github.com/heaterzero/Martini/tree/6802c6a16c1510285632dacefca7a92175570dfe). No new Martini binary is being advertised as released.
+- [GitHub Releases — permanent downloads when published](https://github.com/heaterzero/Martini/releases)
+- [Successful Windows build and download artifact](https://github.com/heaterzero/Martini/actions/runs/49533093517) — sign in to GitHub and download the Martini Windows x64 artifact under **Artifacts**. The outer artifact contains `Martini-0.2.0-Alpha-Windows-x64.zip` and its matching `SHA256SUMS.txt`. This artifact expires December 29, 2026.
+
+This alpha includes VRAM and RAM pressure-management changes, experimental Ray Reconstruction and Neural Rendering recovery improvements, Frame Warp support and Martini branding. CI does not establish GPU performance gains or real-world rendering stability. Please report reproducible issues with hardware, driver, settings and logs.
+
+Historical Wine-named archives are not the current Martini build. The earlier v0.1.0 tag has a legacy filename mismatch; use the verified v0.2.0 artifact instead.
 
 ## Getting started
 
@@ -51,7 +56,7 @@ These are individual Dev19-era observations, not a controlled performance compar
 
 ## Development
 
-**Next milestone: Martini v0.2.0 Alpha (Dev20).** Priorities include reducing CPU submission overhead, shader and pipeline stalls, texture flicker and memory pressure, and improving frame pacing and graphics feature stability. The new branch retains the earlier Dev20 work and experimental Frame Warp source. Compilation, regression tests and hardware validation are required before publication.
+**Current milestone: Martini v0.2.0 Alpha (Dev20).** Priorities include reducing CPU submission overhead, shader and pipeline stalls, texture flicker and memory pressure, and improving frame pacing and graphics feature stability. The new branch retains the earlier Dev20 work and experimental Frame Warp source. Windows compilation, enabled regression tests and portable packaging have passed. Hardware validation remains outstanding. The next planned milestone is v0.3.0, focusing on the launcher design.
 
 - [Development status](docs/development/DEV20.md) — implementation, tests and outstanding work
 - [Roadmap](ROADMAP.md) — performance and stability goals
