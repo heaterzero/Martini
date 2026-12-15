@@ -3,13 +3,15 @@
 //! already in the OS cache. BCPack uses the separate persistent store.
 use super::{HRESULT, MEMORY_SOURCE, Request, Scratch, SourceBytes, ZLIB};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const SHARDS: usize = 16;
 const MIB: usize = 1 << 20;
 const MAX_ENTRIES: usize = 4096;
 const MAX_RECORD_BYTES: usize = 4 * MIB;
+static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Source {
@@ -39,6 +41,17 @@ impl Shard {
         let (value, used) = self.data.get_mut(key)?;
         *used = true;
         Some(value.clone())
+    }
+
+    // Shrink only decoded copies. Outstanding Arc readers retain their bytes.
+    // A cache miss still decodes the exact same source into the title's destination.
+    fn trim_to(&mut self, budget: usize) {
+        while self.used > budget {
+            let Some(key) = self.order.pop_front() else { break };
+            if let Some((value, _)) = self.data.remove(&key) {
+                self.used -= value.capacity();
+            }
+        }
     }
 
     // Second chance for frequently zoomed assets. A scan of unrelated world
@@ -77,25 +90,81 @@ fn budget_mb(ram: Option<u64>) -> usize {
     }
 }
 
+// Available physical memory, rather than installed capacity alone. Never
+// trim the process working set, title allocations or disk/shader caches.
+#[cfg(windows)]
+fn available_ram() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: initialized structure of the required size.
+    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem.ullAvailPhys)
+}
+
+#[cfg(not(windows))]
+fn available_ram() -> Option<u64> { None }
+
+fn pressure_limit(cap: usize, previous: usize, available: Option<u64>) -> usize {
+    let Some(available) = available else { return previous; };
+    // Hysteresis avoids cache churn near the boundaries.
+    if available < 2 << 30 || (previous == 0 && available < 3 << 30) {
+        0
+    } else if available < 4 << 30 || (previous < cap && available < 5 << 30) {
+        cap / 4
+    } else {
+        cap
+    }
+}
+
+struct Budget {
+    cap: usize,
+    current: AtomicUsize,
+    // Milliseconds from the monotonic origin. A single requester samples per interval.
+    next_sample: AtomicU64,
+    origin: Instant,
+}
+
 fn budget() -> usize {
     #[cfg(test)]
     if let Some(limit) = tests::LIMIT.get() {
         return limit;
     }
-    static BYTES: OnceLock<usize> = OnceLock::new();
-    *BYTES.get_or_init(|| {
+    static BUDGET: OnceLock<Budget> = OnceLock::new();
+    let state = BUDGET.get_or_init(|| {
         let mb = std::env::var("LARP_INFLATE_CACHE_MB")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or_else(|| budget_mb(super::total_ram_gib()))
             .min(2048);
-        tracing::info!(mb, "dstorage: decoded zlib working set");
-        mb * MIB / SHARDS
-    })
+        let cap = mb * MIB / SHARDS;
+        tracing::info!(mb, "dstorage: decoded zlib working set cap");
+        Budget { cap, current: AtomicUsize::new(cap), next_sample: AtomicU64::new(0), origin: Instant::now() }
+    });
+    if state.cap == 0 { return 0; }
+    let now = state.origin.elapsed().as_millis() as u64;
+    let due = state.next_sample.load(Relaxed);
+    if now >= due && state.next_sample.compare_exchange(due, now.saturating_add(1000), Relaxed, Relaxed).is_ok() {
+        let previous = state.current.load(Relaxed);
+        let available = available_ram();
+        let current = pressure_limit(state.cap, previous, available);
+        state.current.store(current, Relaxed);
+        if current < state.cap && let Some(shards) = CACHE.get() {
+            // One shard at a time; no I/O or decoding under a shard lock.
+            for shard in shards {
+                shard.lock().unwrap_or_else(|e| e.into_inner()).trim_to(current);
+            }
+        }
+        if current != previous {
+            tracing::info!(available_mb = available.map(|n| n >> 20),
+                cache_mb = current * SHARDS / MIB, "dstorage: adjusted decoded working set for RAM pressure");
+        }
+    }
+    state.current.load(Relaxed)
 }
 
 fn shard(key: &Key) -> &'static Mutex<Shard> {
-    static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
     let shards = CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()));
     let seed = match key.source {
         Source::File {
@@ -165,10 +234,15 @@ impl Entry<'_> {
 /// handle. A new open always receives a fresh generation, even at the same
 /// path and object address. Memory sources can be overwritten between reads.
 pub(super) fn serve(request: &Request) -> Option<Result<Entry<'_>, HRESULT>> {
-    serve_with_limit(request, budget())
+    serve_with_policy(request, budget(), budget)
 }
 
+#[cfg(test)]
 fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>, HRESULT>> {
+    serve_with_policy(request, limit, || limit)
+}
+
+fn serve_with_policy<'a>(request: &'a Request, limit: usize, refresh_limit: impl FnOnce() -> usize) -> Option<Result<Entry<'a>, HRESULT>> {
     if request.options != ZLIB && request.options != (ZLIB | MEMORY_SOURCE) {
         return None;
     }
@@ -229,10 +303,11 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
         data.truncate(n);
 
         let decoded = Arc::new(data);
-        bucket
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, decoded.clone(), limit);
+        // A long-running decode may have crossed a memory pressure sample.
+        let limit = limit.min(refresh_limit());
+        let mut cache = bucket.lock().unwrap_or_else(|e| e.into_inner());
+        cache.trim_to(limit);
+        cache.insert(key, decoded.clone(), limit);
         Ok(Entry::Decoded(decoded))
     })())
 }
@@ -831,6 +906,30 @@ pub(super) mod tests {
         assert_eq!(changed.as_slice(), &[0x42; 4096]);
         req.options |= super::super::BCPACK;
         assert!(serve_with_limit(&req, MIB).is_none());
+    }
+
+    #[test]
+    fn pressure_budget_shrinks_and_recovers_with_hysteresis() {
+        let cap = 64 * MIB;
+        assert_eq!(pressure_limit(cap, cap, Some(1 << 30)), 0);
+        assert_eq!(pressure_limit(cap, 0, Some(5 << 29)), 0);
+        assert_eq!(pressure_limit(cap, 0, Some(3 << 30)), cap / 4);
+        assert_eq!(pressure_limit(cap, cap / 4, Some(4 << 30)), cap / 4);
+        assert_eq!(pressure_limit(cap, cap / 4, Some(5 << 30)), cap);
+        assert_eq!(pressure_limit(cap, cap / 4, None), cap / 4);
+        assert_eq!(pressure_limit(0, 0, Some(8 << 30)), 0);
+    }
+
+    #[test]
+    fn trimming_cached_copies_preserves_active_readers() {
+        let mut cache = Shard::default();
+        let held = Arc::new(vec![0x5a; 4096]);
+        cache.insert(key(1), held.clone(), MIB);
+        assert!(cache.used >= 4096);
+        cache.trim_to(0);
+        assert_eq!(cache.used, 0);
+        assert!(cache.order.is_empty() && cache.data.is_empty());
+        assert_eq!(held.as_slice(), &[0x5a; 4096]);
     }
 
     #[test]
