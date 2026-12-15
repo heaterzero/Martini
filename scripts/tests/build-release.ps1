@@ -175,22 +175,37 @@ try {
     $assets = @(& $mirror @mirrorArgs)
     if (Compare-Object @('vodka-win64.zip', 'SHA256SUMS.txt') $assets) { throw "Unexpected Windows assets: $assets" }
 
+    # Wine's native Linux launcher is explicitly unsupported at this checkpoint.
+    # The Windows packager must refuse -WithLinux, including valid-looking inputs,
+    # without altering the previous archives. Test the inherited Linux archive
+    # helper independently below so its payload and mirror checks still run.
+    $windowsHash = (Get-FileHash -LiteralPath $zip).Hash
     foreach ($bad in @(
         @{},
         @{ LinuxLauncher = "$native.missing"; LinuxLauncherSha256 = $linuxBuild.LinuxLauncherSha256 },
         @{ LinuxLauncher = $native; LinuxLauncherSha256 = '0' * 64 },
-        @{ LinuxLauncher = $native; LinuxLauncherSha256 = $linuxBuild.LinuxLauncherSha256; BuildId = 'aaaaaaaaaaaa-20260101000001' }
+        @{ LinuxLauncher = $native; LinuxLauncherSha256 = $linuxBuild.LinuxLauncherSha256; BuildId = 'aaaaaaaaaaaa-20260101000001' },
+        $linuxBuild
     )) {
         try {
             & $packager -TargetDir $target -SkipBuild -SkipInstaller -WithLinux @bad
-            throw 'A broken launcher was packaged'
+            throw 'Unsupported Linux packaging was accepted.'
         } catch {
-            if ($_.Exception.Message -notmatch 'Pass -LinuxLauncher|Missing Linux Tauri launcher|SHA-256 mismatch|BuildId differs') { throw }
+            if ($_.Exception.Message -notmatch 'native Linux launcher integration is pending|BuildId must match') { throw }
         }
-        if ([IO.File]::ReadAllText($linuxArchive) -ne 'old archive') { throw 'Failed build replaced the archive' }
+        if ([IO.File]::ReadAllText($linuxArchive) -ne 'old archive') { throw 'Failed build replaced the Linux archive' }
+        if ((Get-FileHash -LiteralPath $zip).Hash -ne $windowsHash) { throw 'Failed Linux build changed the Windows archive' }
     }
-    & $packager -TargetDir $target -SkipBuild -SkipInstaller -WithLinux @linuxBuild
-    $sums = @(Get-Content -LiteralPath (Join-Path $fixture 'dist\SHA256SUMS.txt'))
+
+    # Exercise the inherited helper with the real staged Windows fixture,
+    # not the disabled combined release path. This is an offline test only.
+    $linuxHelper = Join-Path $fixture 'linux\package.py'
+    $payload = Join-Path $fixture 'dist\vodka-win64'
+    & python -B $linuxHelper $payload $linuxArchive --native $native --sha256 $linuxBuild.LinuxLauncherSha256 --commit ('a' * 40) --version '1.2.3' --build-id 'aaaaaaaaaaaa-20260101000000'
+    if ($LASTEXITCODE -ne 0) { throw 'Standalone Linux archive helper failed.' }
+    $sumPath = Join-Path $fixture 'dist\SHA256SUMS.txt'
+    Add-Content -LiteralPath $sumPath -Encoding ascii -Value "$((Get-FileHash -LiteralPath $linuxArchive).Hash)  $linuxName"
+    $sums = @(Get-Content -LiteralPath $sumPath)
     $expectedSums = @(
         "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip"
         "$((Get-FileHash -LiteralPath $linuxArchive).Hash)  $linuxName"

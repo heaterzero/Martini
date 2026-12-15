@@ -76,12 +76,19 @@ jobs:
           if (-not (Test-Path -LiteralPath $marker)) { New-Item -Path $marker -ItemType File | Out-Null }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $portable -ExpectedCommit $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Packaged executable identities failed validation.' }
+      - name: Test inherited Linux archive helper offline
+        run: |
+          python -B -m unittest discover -s linux/tests -p test_package.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Linux archive helper regression tests failed.' }
+      - name: Export Wine-branded release archive
+        run: |
+          .\scripts\export-wine-dev20.ps1
       - uses: actions/upload-artifact@v4
         if: success() && github.event_name != 'pull_request'
         with:
           name: Wine-Dev20-${{ github.sha }}-Windows-x64
           path: |
-            dist/vodka-win64.zip
-            dist/SHA256SUMS.txt
+            dist/Wine-0.7.3-Dev20.2-Windows-x64.zip
+            dist/Wine-Dev20.2-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
