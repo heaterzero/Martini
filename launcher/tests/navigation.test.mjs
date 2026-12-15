@@ -36,6 +36,7 @@ const script = launcherScript([registry, ...handlers].map(node => node.getText()
 
 function fixture() {
   const calls = []
+  const animations = []
   const canvas = { scrollTop: 120, classList: { toggle: (_, active) => { canvas.logs = active } } }
   const pane = { setAttribute: (key, value) => { pane[key] = value } }
   const page = label => ({ render: () => label })
@@ -50,6 +51,8 @@ function fixture() {
       return { focus: () => calls.push('focus ' + id), scrollIntoView: () => calls.push('scroll ' + id) }
     },
     updateChrome() {},
+    animatePage: target => { assert.equal(target, pane); animations.push(state.tab) },
+    animations,
     refreshPcChecks: async () => calls.push('checks'),
     selectedRuntimes: () => ({ pending: [] }), setupChecks: [], t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]),
     refreshSettings() {},
@@ -145,4 +148,14 @@ test('finishing a PC fix unlocks imports if the player switched to Saves', async
   assert.equal(await done, true)
   assert.equal(s.setupBusy, null)
   assert.equal(s.pane.innerHTML, 'saves')
+})
+
+test('navigation animates a newly selected page, never a same-page refresh', () => {
+  const s = fixture()
+  s.selectTab('Settings')
+  s.selectTab('Settings')
+  s.selectTab('System')
+  s.selectTab('Runtimes')
+  s.selectTab('Play')
+  assert.deepEqual(s.animations, ['Settings', 'System', 'Play'])
 })

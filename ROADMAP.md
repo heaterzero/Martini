@@ -1,15 +1,34 @@
-# Martini roadmap
+# Martini development and release policy
+
+Martini ships substantial, consolidated updates rather than a numbered release for every individual change. A development milestone may contain multiple reviewable commits and test-only CI runs. There is one integrated portable release candidate after the milestone is complete; fixes to that candidate retain its version until publication. Urgent security, data-loss or launch-blocking fixes may warrant a narrowly scoped patch.
 
 ## Release status
 
-- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): previous public Windows release, retained for comparison.
-- [v0.3.0 Signature testing alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha): Windows CI and packaging passed; hands-on UI/GPU and upgrade validation remain outstanding. Known launcher and shader-check issues are documented in the release notes.
-- [Consolidated stability and quality audit](https://github.com/heaterzero/Martini/tree/martini-consolidated-audit): separate development branch; review in progress, not part of the Signature candidate.
+- [v0.3.0 Signature testing alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha): published original package, unchanged; known launcher and shader-check issues remain documented. The merged source does not replace its downloadable assets.
+- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): previous public release.
+- [Consolidated audit checkpoint](https://github.com/heaterzero/Martini/actions/runs/49559325220): 542 enabled tests passed, seven ignored, all stock shaders and fixture checks passed; merged for full portable validation. Hands-on acceptance and the remaining milestone gates are open.
 
-## Development policy
+## Current milestone — consolidated stability and quality audit
 
-Martini groups substantial changes into integrated milestones rather than publishing a new version for every minor fix. Use individual reviewable commits and targeted test-only checks, followed by full regression, packaging and hardware validation for the integrated candidate. Security, data-loss and launch-blocking issues may require a focused patch.
+Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and compatibility identifiers intact. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
 
-The current audit's [full release policy](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/ROADMAP.md) and [working ledger](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/docs/development/CONSOLIDATED-AUDIT.md) record the evidence and outstanding work. Priorities include GPU synchronization, resource lifetime, memory and texture residency, shader/pipeline stalls, FG/RR/NR/Frame Warp interactions, native FPS and pacing, launcher and save/mod integrity, diagnostics, packaging and executable-name compatibility.
+| Workstream | Completion gate |
+| --- | --- |
+| Runtime correctness | Audit resource lifetimes, barriers, descriptors, residency, synchronization and recovery; test supported paths. |
+| Graphics and performance | Investigate Series X GPU cost, texture instability, shader/pipeline stalls, frame pacing, FG/RR/NR/Frame Warp interactions; measure before claiming improvement. |
+| Launcher and data integrity | Validate settings transactions, shader preparation, save imports/backups, mods, runtime installation, keyboard/controller inputs, accessibility and all pages. |
+| Packaging and branding | Verify version consistency, archive and shader hashes, exact build identity, update links, executable-name migration and backward compatibility. |
+| Diagnostics and tooling | Reject stale/malformed measurements, duplicate evidence and unsafe tuning; export actionable first-fault reports. |
 
-Preserve existing saves, settings, mods, controls, compatible caches, verified stock replacements and upstream attribution. Compare matched scenes with FG off for native FPS, and generated presentation separately. Do not silently reduce quality or claim unmeasured performance gains. Only publish verified packages and checksums associated with their exact source.
+The working audit ledger is [CONSOLIDATED-AUDIT.md](docs/development/CONSOLIDATED-AUDIT.md). Open risks and hardware-only checks remain visible until resolved; passing CI alone does not certify rendering quality.
+
+## Release gates
+
+- Protect saves, settings, controls, mods and compatible caches; retain upstream attribution and license notices.
+- Run targeted tests during development, followed by full Windows regression, shader verification, packaging and artifact identity checks once the integrated candidate is ready.
+- Test minimum-size and high-DPI launcher layouts and full/reduced/off motion; verify clean installs and upgrades.
+- Compare identical warmed and cold routes with FG off for native FPS, then test generated presentation separately. Record memory, frame-time tails, crashes and visual defects on representative GPU/VRAM classes.
+- Publish only a verified archive and checksum tied to its exact source commit. No automatic public release from the audit branch.
+- Never promise a performance uplift without measured evidence or silently reduce quality.
+
+Future priorities are grouped into substantial milestones only after the current one passes its gates. No preassigned sequence of minor builds.

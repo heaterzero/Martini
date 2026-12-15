@@ -27,3 +27,7 @@ Download the permanent release ZIP and matching checksum, and compare `Get-FileH
 Check launcher layouts and motion settings, setup and shader preparation, saves/mods/settings migration, then matched Series S/X scenes with FG off and supported rendering features separately. Report reproducible issues with build ID, driver, hardware, settings and sanitized logs. Executable rename, dedicated Performance Center and the later consolidated audit changes are not included in this candidate.
 
 The [v0.2.0 public release](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha) remains available. v0.3.0 is now a public testing alpha, not a finished redesign. Known issues include subtle motion and a reported shader-pack mismatch warning; the consolidated audit is separate.
+
+## Later development source
+
+The tested consolidated launcher changes have been merged into the release branch; see [audit ledger](CONSOLIDATED-AUDIT.md). This page describes the original published Signature package and its immutable source checkpoint, not the merged development build.

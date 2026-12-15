@@ -74,7 +74,9 @@ These are individual Dev19-era observations, not a controlled performance compar
 
 ## Development
 
-**Signature v0.3.0:** CI-validated public testing alpha; hardware and hands-on UI validation remain outstanding. The next development work is a consolidated stability and quality audit, rather than a sequence of minor public builds. See the [audit branch](https://github.com/heaterzero/Martini/tree/martini-consolidated-audit), [release policy](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/ROADMAP.md) and [working audit ledger](https://github.com/heaterzero/Martini/blob/martini-consolidated-audit/docs/development/CONSOLIDATED-AUDIT.md). The audit fixes are separate from the verified Signature candidate.
+**Current source: consolidated launcher and stability update, merged into the release branch.** The [audit checkpoint `0a79617`](https://github.com/heaterzero/Martini/tree/0a79617e43c10b7547c9e878e27e413d40cb9b8b) passed [Windows test-only CI](https://github.com/heaterzero/Martini/actions/runs/49559325220): 190 frontend, 304 Rust launcher and 48 offline tooling tests passed, seven Rust tests ignored, all 182 stock replacements verified, and packaging/installer fixtures passed. The merged source includes the revised six-page launcher, motion improvements, shader mismatch diagnostics, backup/path safeguards and preparation fixes. Full portable validation of the merge and hands-on UI/GPU checks remain outstanding. Executable renaming is incomplete.
+
+**The permanent v0.3.0 download above is unchanged** and is still the earlier Signature build, not this development update. Follow the [audit ledger](docs/development/CONSOLIDATED-AUDIT.md) and [release policy](ROADMAP.md).
 
 - [Development status](docs/development/DEV20.md) — implementation, tests and outstanding work
 - [Roadmap](ROADMAP.md) — performance and stability goals

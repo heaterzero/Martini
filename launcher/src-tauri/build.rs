@@ -45,6 +45,35 @@ fn emit_shipped_shaders() {
     }
     code.push_str("];\n");
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
+    // Diagnostic-only reference manifest. The runtime trusts it only if its
+    // aggregate fingerprint matches the existing pinned stock fingerprint.
+    // Source-only builds without the verified pack retain the aggregate check.
+    use sha2::{Digest, Sha256};
+    let stock = manifest_dir.join("../../ci/verified-stock-shaders");
+    println!("cargo:rerun-if-changed={}", stock.display());
+    let mut expected: Vec<String> = names.into_iter()
+        .filter(|name| name.rsplit_once('.').is_some_and(|(stem, _)| !RETIRED.contains(&stem)))
+        .collect();
+    expected.push("nvidia-od/191ecaed66eea3b1.compute.dxil".into());
+    expected.sort_unstable();
+    let mut pack = Sha256::new();
+    let mut hashes = Vec::new();
+    for name in expected {
+        let path = stock.join(&name);
+        let Ok(bytes) = fs::read(&path) else { break };
+        let hash: [u8; 32] = Sha256::digest(bytes).into();
+        pack.update(name.as_bytes());
+        pack.update([0]);
+        pack.update(hash);
+        hashes.push((name, hash));
+    }
+    let mut code = format!("const STOCK_DIAGNOSTIC_FINGERPRINT: &str = \"{:x}\";\n", pack.finalize());
+    code.push_str("const STOCK_DIAGNOSTIC_HASHES: &[(&str, [u8; 32])] = &[\n");
+    for (name, hash) in hashes {
+        code.push_str(&format!("    ({name:?}, {hash:?}),\n"));
+    }
+    code.push_str("];\n");
+    fs::write(out_dir.join("stock_shader_diagnostics.rs"), code).unwrap();
 }
 
 fn main() {

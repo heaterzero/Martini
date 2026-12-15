@@ -25,6 +25,7 @@ pub(crate) use shaders::{
 };
 pub(crate) use sources::{SaveSource, find_saves};
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
+include!(concat!(env!("OUT_DIR"), "/stock_shader_diagnostics.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
@@ -34,23 +35,39 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
 const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
 
-fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
+fn shader_digest(dir: &Path, name: &str) -> Result<[u8; 32]> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
+    let mut file = fs::File::open(dir.join(name)).with_context(|| format!("Missing {name}"))?;
+    let len = file.metadata()?.len();
+    anyhow::ensure!((1..=16 * 1024 * 1024).contains(&len), "Invalid size for {name}");
+    let mut digest = Sha256::new();
+    let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)?;
+    anyhow::ensure!(read == len, "Incomplete read of {name}");
+    Ok(digest.finalize().into())
+}
 
+fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
+    use sha2::{Digest, Sha256};
     let mut pack = Sha256::new();
     for &name in names {
-        let mut file = fs::File::open(dir.join(name)).with_context(|| format!("Missing {name}"))?;
-        let len = file.metadata()?.len();
-        anyhow::ensure!((1..=16 * 1024 * 1024).contains(&len), "Invalid size for {name}");
-        let mut digest = Sha256::new();
-        let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)?;
-        anyhow::ensure!(read == len, "Incomplete read of {name}");
         pack.update(name.as_bytes());
         pack.update([0]);
-        pack.update(digest.finalize());
+        pack.update(shader_digest(dir, name)?);
     }
     Ok(format!("{:x}", pack.finalize()))
+}
+
+fn differing_stock_files(dir: &Path) -> Option<Vec<&'static str>> {
+    if STOCK_DIAGNOSTIC_FINGERPRINT != SHADER_PACK_SHA256
+        || STOCK_DIAGNOSTIC_HASHES.len() != RELEASE_SHADERS.len() + 1
+    {
+        return None;
+    }
+    Some(STOCK_DIAGNOSTIC_HASHES.iter()
+        .filter_map(|(name, expected)| {
+            (!shader_digest(dir, name).is_ok_and(|actual| actual == *expected)).then_some(*name)
+        }).collect())
 }
 
 fn bundled_fingerprint(dir: &Path) -> Result<String> {
@@ -162,7 +179,13 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
     };
     check.status = Status::Bad;
     check.fix = None;
-    check.detail = format!("{issue} Restore the entire shader-replace folder from the matching release.");
+    let details = differing_stock_files(&dir)
+        .filter(|names| !names.is_empty())
+        .map(|names| {
+            let listed = names.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+            format!(" Affected files ({}): {listed}{}.", names.len(), if names.len() > 5 { ", …" } else { "" })
+        }).unwrap_or_default();
+    check.detail = format!("{issue}{details} Checked folder: {}. Restore the entire shader-replace folder from the matching release.", dir.display());
     check
 }
 
@@ -569,9 +592,8 @@ mod shared_tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires the compiled shader pack built with the release DXC"]
     fn legacy_updater_repairs_the_release_pack_but_cannot_mask_damaged_dxil() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/verified-stock-shaders");
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("shader-replace");
         fs::create_dir_all(dir.join("nvidia-od")).unwrap();
@@ -599,6 +621,8 @@ mod shared_tests {
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Bad);
         assert!(check.detail.contains("differ") && check.fix.is_none());
+        assert!(check.detail.contains("Affected files (1): 2dc364df5d3278b8.compute.dxil"), "{}", check.detail);
+        assert!(check.detail.contains("Checked folder:"));
         assert_eq!(fs::read(shader).unwrap(), b"tampered");
         assert_ne!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
     }
@@ -700,6 +724,29 @@ mod shared_tests {
         assert!(check.detail.contains("Orphaned") && check.fix.is_none());
         config.paths.shader_replace = dir;
         assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+    }
+
+    #[test]
+    fn verified_stock_pack_passes_launcher_integrity_check() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/verified-stock-shaders");
+        assert_eq!(STOCK_DIAGNOSTIC_FINGERPRINT, SHADER_PACK_SHA256);
+        assert_eq!(STOCK_DIAGNOSTIC_HASHES.len(), 182);
+        assert_eq!(bundled_fingerprint(&source).unwrap(), SHADER_PACK_SHA256);
+        assert_eq!(differing_stock_files(&source), Some(vec![]));
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("shader-replace");
+        fs::create_dir_all(dir.join("nvidia-od")).unwrap();
+        for name in RELEASE_SHADERS.iter().copied().chain([SHADOW_OD]) {
+            fs::copy(source.join(name), dir.join(name)).unwrap();
+        }
+        let mut config = Config::default();
+        config.paths.shader_replace.clear();
+        let check = check_shader_replace(&config, temp.path());
+        assert_eq!(check.status, Status::Ok, "{}", check.detail);
+        fs::write(dir.join(SHADOW_OD), b"damaged").unwrap();
+        let check = check_shader_replace(&config, temp.path());
+        assert_eq!(check.status, Status::Bad);
+        assert!(check.detail.contains(SHADOW_OD) && check.fix.is_none());
     }
 
     #[test]

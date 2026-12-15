@@ -22,6 +22,36 @@ async function checked(file) {
   return meta;
 }
 
+// Windows may spell an ordinary directory with an 8.3 alias (RUNNER~1).
+// Validate every ancestor before normalizing that spelling. Keep the strict
+// canonical-path and no-link checks for the profile contents themselves.
+async function checkedRoot(input) {
+  const original = resolve(input);
+  if (process.platform !== 'win32') {
+    if (!(await checked(original)).isDirectory()) throw Error('Expected a profile directory.');
+    return original;
+  }
+  const chain = [];
+  for (let path = original;; path = dirname(path)) {
+    chain.push(path);
+    if (dirname(path) === path) break;
+  }
+  for (const path of chain.reverse()) {
+    const meta = await lstat(path);
+    if (meta.isSymbolicLink() || !meta.isDirectory()) throw Error('Refusing a link or special file at '+path);
+  }
+  const canonical = await realpath(original);
+  if (!(await checked(canonical)).isDirectory()) throw Error('Expected a profile directory.');
+  // Recheck the original path's ancestors after resolution, not just the
+  // canonical destination. A directory junction is not a short-name alias.
+  for (const path of chain) {
+    const meta = await lstat(path);
+    if (meta.isSymbolicLink() || !meta.isDirectory()) throw Error('Refusing a link or special file at '+path);
+  }
+  if (relative(canonical, await realpath(original)) !== '') throw Error('Profile path changed during validation.');
+  return canonical;
+}
+
 async function inventory(root) {
   const entries = [];
   async function scan(name) {
@@ -57,8 +87,10 @@ async function modList(root) {
 }
 
 export async function backup(input) {
-  const root = resolve(input);
-  if (basename(root).toLowerCase()!=='test-build' || !(await checked(root)).isDirectory()
+  const original = resolve(input);
+  if (basename(original).toLowerCase()!=='test-build') throw Error('Expected a portable Test-Build with a data folder.');
+  const root = await checkedRoot(original);
+  if (basename(root).toLowerCase()!=='test-build'
       || !(await checked(join(root,'vodka-portable.txt'))).isFile()
       || !(await checked(join(root,'data'))).isDirectory()) throw Error('Expected a portable Test-Build with a data folder.');
   const before = await inventory(root);
@@ -66,11 +98,15 @@ export async function backup(input) {
   const cfg = join(root,'launcher-config.json');
   if (existsSync(cfg)) {
     const {paths={},launch={}}=JSON.parse((await readFile(cfg,'utf8')).replace(/^\uFEFF/,''));
-    if (paths.dataDir && relative(join(root,'data'),resolve(root,paths.dataDir))!=='') {
+    // Accept the exact local path in either validated root spelling; still
+    // reject custom/external save roots rather than following their links.
+    const localPath = (name, value) => relative(join(original,name),resolve(original,value))==='' ||
+      relative(join(root,name),resolve(root,value))==='';
+    if (paths.dataDir && !localPath('data',paths.dataDir)) {
       throw Error('Custom data directory detected. Back up that folder separately. No snapshot created.');
     }
     if (paths.modsDir) warnings.push('Extra mods folder excluded.');
-    if (paths.bindings && relative(join(root,'bindings.ini'),resolve(root,paths.bindings))!=='') warnings.push('Check the configured bindings file separately.');
+    if (paths.bindings && !localPath('bindings.ini',paths.bindings)) warnings.push('Check the configured bindings file separately.');
     if (launch.disableNativeMods) warnings.push('Native mods are disabled in this profile.');
   }
   if (!before.some(f=>f.name.startsWith('data'+sep))) warnings.push('Local data folder contains no files.');
@@ -98,7 +134,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   try {
     if (process.platform==='win32') {
       const list=execFileSync(join(process.env.SystemRoot,'System32','tasklist.exe'),['/FO','CSV','/NH'],{encoding:'utf8',windowsHide:true});
-      if (/^"vodka(?:-launcher)?\.exe",/im.test(list)) throw Error('Close VODKA and the launcher before copying.');
+      if (/^"(?:vodka|martini)(?:-launcher)?\.exe",/im.test(list)) throw Error('Close VODKA and the launcher before copying.');
     }
     const result=await backup(process.argv[2]??'Test-Build');
     console.log('Verified '+result.files.length+' local files in '+result.out);

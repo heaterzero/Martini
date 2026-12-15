@@ -499,7 +499,8 @@ fn check_runner_names(path: &Path, resolved: Option<&Path>) -> Result<()> {
             );
             ensure!(
                 !name.eq_ignore_ascii_case("vodka-launcher.exe")
-                    && !name.eq_ignore_ascii_case("larp-launcher.exe"),
+                    && !name.eq_ignore_ascii_case("larp-launcher.exe")
+                    && !name.eq_ignore_ascii_case("martini-launcher.exe"),
                 LAUNCHER
             );
         }
@@ -566,6 +567,18 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
 
 #[cfg(any(windows,test))]
 pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
+    // Recover a renamed packaged core in the same installation without
+    // redirecting an existing explicitly selected VODKA/LARP/custom runner.
+    let missing_old_name = !paths.larp_exe.is_file()
+        && paths.larp_exe.file_name().is_some_and(|n|
+            n.eq_ignore_ascii_case("vodka.exe") || n.eq_ignore_ascii_case("larp.exe"));
+    if missing_old_name && let Some(parent) = paths.larp_exe.parent() {
+        let sibling = parent.join("martini.exe");
+        if sibling.is_absolute() && sibling.is_file() {
+            paths.larp_exe = sibling;
+            return true;
+        }
+    }
     let is_legacy_name = paths
         .larp_exe
         .file_name()
@@ -583,10 +596,12 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if (paths.larp_exe.as_os_str().is_empty() || !paths.larp_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_vodka = dir.join("vodka.exe");
-        if beside_vodka.is_file() {
-            paths.larp_exe = beside_vodka;
-            return true;
+        for name in ["martini.exe", "vodka.exe"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                paths.larp_exe = candidate;
+                return true;
+            }
         }
     }
     false
@@ -806,6 +821,27 @@ mod tests {
         };
         assert!(migrate_core_exe(&mut paths, None));
         assert_eq!(paths.larp_exe, vodka);
+    }
+
+    #[test]
+    fn martini_runner_rename_preserves_existing_selections_and_recovers_missing_legacy_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("vodka.exe");
+        let new = dir.path().join("martini.exe");
+        fs::write(&old, b"old").unwrap();
+        fs::write(&new, b"new").unwrap();
+        let mut paths = Paths { larp_exe: old.clone(), ..Paths::default() };
+        assert!(!migrate_core_exe(&mut paths, Some(dir.path())));
+        assert_eq!(paths.larp_exe, old);
+        fs::remove_file(&old).unwrap();
+        assert!(migrate_core_exe(&mut paths, None));
+        assert_eq!(paths.larp_exe, new);
+        let mut empty = Paths::default();
+        assert!(migrate_core_exe(&mut empty, Some(dir.path())));
+        assert_eq!(empty.larp_exe, new);
+        assert!(check_runner_names(Path::new("martini-launcher.exe"), None).is_err());
+        assert!(check_runner_names(Path::new("alias.exe"), Some(Path::new("MARTINI-LAUNCHER.EXE"))).is_err());
+        assert!(check_runner_names(Path::new("martini.exe"), None).is_ok());
     }
 
     #[test]

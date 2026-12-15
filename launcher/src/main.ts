@@ -99,7 +99,7 @@ import './style.css'
 import './shell.css'
 import './signature.css'
 import './motion.css'
-import { setMotion } from './motion'
+import { animatePage, setMotion } from './motion'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
@@ -208,6 +208,10 @@ function wireEvents(): void {
     const target = event.target as HTMLInputElement | HTMLSelectElement
     if (target.dataset.motionChoice !== undefined) {
       setMotion(target.value)
+      // Immediate preview makes Full / Reduced / Off distinguishable without
+      // closing the drawer or changing game settings.
+      const preview = el('palette-drawer-body')
+      if (preview) animatePage(preview)
     } else if (target.dataset.benchmarkProfile && target instanceof HTMLInputElement) {
       void importWineBenchmark(target)
     } else if (target.dataset.runnerField) {

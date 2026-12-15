@@ -83,7 +83,7 @@ function updateActionbar(): void {
   const active = !!state.process?.active
   const playing = active && state.process?.kind === 'play'
   const preparing = active && state.process?.kind === 'shaders'
-  const blocked = state.stopping || state.starting || state.runtimeBusy || state.updateInstalling || !!state.setupBusy
+  const blocked = state.stopping || state.starting || state.runtimeBusy || state.modsBusy || state.updateInstalling || !!state.setupBusy || !!state.boot?.platform?.importPath
   const label = active
     ? state.stopping ? (playing ? t('Stopping…') : t('Canceling…')) : playing ? t('Stop game') : t('Cancel')
     : state.starting ? t('Starting…') : t('Play')
@@ -94,7 +94,10 @@ function updateActionbar(): void {
   const ready = el('signature-ready')
   if (ready) ready.hidden = active || blocked || !firstRunReady()
   const prepare = el<HTMLButtonElement>('signature-prepare')
-  if (prepare) prepare.hidden = active || blocked || !firstRunReady()
+  if (prepare) {
+    prepare.hidden = active || blocked || !firstRunReady()
+    prepare.disabled = prepare.hidden || !pathsReady('shaders', state.pathStates)
+  }
   main.disabled = state.stopping || state.starting || (!active && (blocked || !firstRunReady()))
   main.title = !active && !firstRunReady() ? firstRunPlayHint() : ''
 

@@ -1,13 +1,25 @@
-/* No continuous decorative animations or timer-driven rendering. */
-.nav-item[aria-selected="true"]::before { animation: signature-marker 160ms ease-out both; }
-@keyframes signature-marker { from { opacity: .3; transform: scaleY(.55); } to { opacity: 1; transform: scaleY(1); } }
-.wordmark-mark { animation: signature-logo 300ms ease-out both; }
-@keyframes signature-logo { from { opacity: .25; } to { opacity: 1; } }
-.action-menu:popover-open { animation: signature-menu 120ms ease-out both; }
-@keyframes signature-menu { from { opacity: .5; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-:root[data-motion="reduced"] :is(.wordmark-mark, .action-menu, .dot, .progress-fill, .update-banner-fill),
+/* Short, perceptible, event-driven motion; no perpetual decorative effects. */
+:root { --signature-motion: 240ms; --signature-ease: cubic-bezier(.2,.8,.2,1); }
+.nav-item { transition: background var(--signature-motion) var(--signature-ease), color var(--signature-motion) var(--signature-ease); }
+.nav-item > svg { transition: transform 180ms var(--signature-ease), color 180ms ease; }
+.nav-item:hover:not(:disabled) > svg { transform: translateY(-2px); }
+.nav-item[aria-selected="true"]::before { animation: signature-marker 240ms var(--signature-ease) both; }
+@keyframes signature-marker { from { opacity: .15; transform: scaleY(.2); } to { opacity: 1; transform: scaleY(1); } }
+.signature-title .wordmark-mark { animation: signature-logo 460ms var(--signature-ease) both; transform-origin: center; }
+@keyframes signature-logo { from { opacity: .15; transform: scale(.72) rotate(-12deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
+.app-frame .rail-nav { animation: signature-rail 300ms var(--signature-ease) both; }
+@keyframes signature-rail { from { opacity: .3; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+.action-menu:popover-open { animation: signature-menu 220ms var(--signature-ease) both; }
+@keyframes signature-menu { from { opacity: .2; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.palette-drawer { transition: transform 280ms var(--signature-ease), visibility 0s linear 280ms; }
+.palette-drawer.open { transition: transform 280ms var(--signature-ease), visibility 0s; }
+.btn-launch, .seg-btn { transition: background 180ms ease, color 180ms ease, transform 120ms ease; }
+.seg-btn:not(:disabled):active { transform: scale(.96); }
+:root[data-motion="reduced"] :is(.wordmark-mark, .action-menu, .rail-nav, .dot, .progress-fill, .update-banner-fill),
 :root[data-motion="reduced"] .nav-item::before { animation: none !important; }
-:root[data-motion="reduced"] .btn-launch:not(:disabled):active { transform: none; }
+:root[data-motion="reduced"] :is(.nav-item > svg, .seg-btn, .btn-launch) { transform: none !important; }
+:root[data-motion="reduced"] .palette-drawer { transition: none; }
 :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after,
 :root:has(.btn-launch.is-playing) *, :root:has(.btn-launch.is-playing) *::before, :root:has(.btn-launch.is-playing) *::after { animation: none !important; transition: none !important; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+:root[data-motion="off"] :is(.nav-item > svg, .seg-btn, .btn-launch) { transform: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } :is(.nav-item > svg, .seg-btn, .btn-launch) { transform: none !important; } }

@@ -10,6 +10,15 @@
 
 Development candidate; no new native FPS uplift is claimed. [Windows CI and portable package validation passed](https://github.com/heaterzero/Martini/actions/runs/49545667743) on December 15, 2026. Hands-on UI/GPU and upgrade testing remain outstanding. See [candidate notes](docs/development/SIGNATURE.md). Published as a [testing alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha) with the verified archive and checksum. Tester-reported launcher appearance, motion and shader-check issues remain open.
 
+### Consolidated development changes (not in published v0.3.0 ZIP)
+
+- Revised title bar and all six launcher views, more visible animations and motion previews, with gameplay/accessibility motion suppression.
+- Added per-file shader mismatch diagnostics tied to the pinned stock fingerprint and enabled stock-pack tests.
+- Hardened preparation completion, process controls, metrics parsing, benchmark deduplication, Windows backup path handling and runtime test exit-status reporting.
+- Started Martini executable discovery/migration; final executable rename and icon validation remain open.
+
+[Audit CI passed](https://github.com/heaterzero/Martini/actions/runs/49559325220) for the exact pre-merge source. Full portable build and real-world testing remain outstanding. The published v0.3.0 tag, archive and checksum are not changed.
+
 ## Wine v0.1.0 Alpha — 2026-12-15
 
 First published Windows alpha, based on the Dev19 checkpoint. Includes Wine launcher branding, experimental hardware and graphics profiles, performance diagnostics, and the inherited graphics compatibility layer. Existing compatibility identifiers remain unchanged.
