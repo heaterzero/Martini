@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wine",
+  "productName": "Martini",
   "version": "0.2.0",
   "identifier": "app.skuza.vodka",
   "build": {
@@ -13,13 +13,13 @@
     "windows": [{
       "label": "main",
       "create": false,
-      "title": "Wine",
+      "title": "Martini",
       "decorations": false,
       "width": 1040,
       "height": 700,
       "minWidth": 820,
       "minHeight": 560,
-      "backgroundColor": "#0c0b0a"
+      "backgroundColor": "#101211"
     }],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"

@@ -1,5 +1,5 @@
 /* ============================================================================
- * LARP Launcher — Monochrome Design Token System
+ * Martini Launcher — Design Token System
  * ----------------------------------------------------------------------------
  * Edit any block below (or use the in-app Palette Studio) to re-skin the
  * entire desktop launcher. Every surface, border, ink, control, and status
@@ -25,19 +25,19 @@
 :root,
 :root[data-theme="ember"] {
   color-scheme: dark;
-  --bg: #0c0b0a;
-  --bg-elevated: #141210;
-  --surface: #1c1917;
-  --surface-hover: #26221f;
-  --border: #2a2522;
-  --border-strong: #433b35;
-  --fg: #f5f2ee;
-  --fg-muted: #a89f96;
-  --fg-subtle: #736a62;
-  --accent: #8b2029;
-  /* Dark red fills; warm, readable accent ink on the charcoal canvas. */
-  --accent-ink: color-mix(in srgb, var(--accent) 38%, #ff9675);
-  --accent-fg: #ffffff;
+  --bg: #101211;
+  --bg-elevated: #1c231b;
+  --surface: #252d22;
+  --surface-hover: #303a2b;
+  --border: #364033;
+  --border-strong: #56634a;
+  --fg: #f2f3ee;
+  --fg-muted: #b5bdad;
+  --fg-subtle: #929c88;
+  --accent: #879650;
+  /* Olive fills and champagne accent ink on the dark canvas. */
+  --accent-ink: color-mix(in srgb, var(--accent) 38%, #c9b98a);
+  --accent-fg: #101211;
   --ok: #4ade80;
   --warn: #fbbf24;
   --danger: #f87171;

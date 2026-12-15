@@ -38,21 +38,21 @@ export const PALETTE_PRESETS: PalettePreset[] = [
   {
     id: 'ember',
     backendPreset: 'ember',
-    name: 'Wine Red',
-    tagline: 'Dark charcoal & wine red',
+    name: 'Martini Olive',
+    tagline: 'Black, olive & champagne',
     scheme: 'dark',
     tokens: {
-      bg: '#0c0b0a',
-      'bg-elevated': '#141210',
-      surface: '#1c1917',
-      'surface-hover': '#26221f',
-      border: '#2a2522',
-      'border-strong': '#433b35',
-      fg: '#f5f2ee',
-      'fg-muted': '#a89f96',
-      'fg-subtle': '#736a62',
-      accent: '#8b2029',
-      'accent-fg': '#ffffff',
+      bg: '#101211',
+      'bg-elevated': '#1c231b',
+      surface: '#252d22',
+      'surface-hover': '#303a2b',
+      border: '#364033',
+      'border-strong': '#56634a',
+      fg: '#f2f3ee',
+      'fg-muted': '#b5bdad',
+      'fg-subtle': '#929c88',
+      accent: '#879650',
+      'accent-fg': '#101211',
       ok: '#4ade80',
       warn: '#fbbf24',
       danger: '#f87171',
@@ -271,5 +271,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* Wine Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* Martini Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

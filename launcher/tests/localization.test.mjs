@@ -883,17 +883,18 @@ test('updater lines without a version are translated whole, never as a file name
 })
 
 
-test('Wine branding changes prose in every locale, preserves credit and technical paths', async () => {
+test('Martini branding changes prose in every locale, preserves credit and technical paths', async () => {
   for (const code of ['en', ...languages]) {
     await setLanguage(code, null)
     assert.doesNotMatch(t('VODKA core'), /VODKA/, code)
     assert.match(t('Wine is a fork of VODKA.'), /VODKA/, code)
+    assert.match(t('Wine is a fork of VODKA.'), /Martini/, code)
     assert.match(t('Missing: {0}', 'C:\\VODKA\\vodka.exe'), /C:\\VODKA\\vodka\.exe/, code)
     assert.doesNotMatch(backendText('VODKA could not resolve the import lib.dll!name (0xC0000409). See launcher.log for details.'), /VODKA/, code)
     assert.match(backendText('VODKA could not resolve the import lib.dll!name (0xC0000409). See launcher.log for details.'), /lib\.dll!name/, code)
   }
   await setLanguage('en', null)
-  assert.equal(backendText('VODKA core'), 'Wine core')
+  assert.equal(backendText('VODKA core'), 'Martini core')
   assert.equal(t('VODKA_BUILD_ID'), 'VODKA_BUILD_ID')
   assert.equal(t('vodka.exe'), 'vodka.exe')
 })

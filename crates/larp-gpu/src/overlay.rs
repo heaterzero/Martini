@@ -232,9 +232,9 @@ impl Look {
 }
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
-/// menu, and pipeline compilation banner). Mirrors the Wine launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Wine Red** (dark
-/// charcoal & wine red) and overridable via `LARP_OVERLAY_THEME`.
+/// menu, and pipeline compilation banner). Mirrors the Martini launcher's CSS
+/// design tokens (`launcher/src/theme.css`), defaulting to **Martini Olive** (dark
+/// black, olive & champagne) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -269,16 +269,16 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 
 impl OverlayPalette {
     const EMBER: Self = Self {
-        bg: [0x0c, 0x0b, 0x0a],
-        bg_elevated: [0x14, 0x12, 0x10],
-        surface: [0x1c, 0x19, 0x17],
-        surface_hover: [0x26, 0x22, 0x1f],
-        border: [0x2a, 0x25, 0x22],
-        border_strong: [0x43, 0x3b, 0x35],
-        fg: [0xf5, 0xf2, 0xee],
-        fg_muted: [0xa8, 0x9f, 0x96],
-        fg_subtle: [0x73, 0x6a, 0x62],
-        accent: [0x8b, 0x20, 0x29],
+        bg: [0x10, 0x12, 0x11],
+        bg_elevated: [0x1c, 0x23, 0x1b],
+        surface: [0x25, 0x2d, 0x22],
+        surface_hover: [0x30, 0x3a, 0x2b],
+        border: [0x36, 0x40, 0x33],
+        border_strong: [0x56, 0x63, 0x4a],
+        fg: [0xf2, 0xf3, 0xee],
+        fg_muted: [0xb5, 0xbd, 0xad],
+        fg_subtle: [0x92, 0x9c, 0x88],
+        accent: [0x87, 0x96, 0x50],
         ok: [0x4a, 0xde, 0x80],
         warn: [0xfb, 0xbf, 0x24],
         danger: [0xf8, 0x71, 0x71],
@@ -456,7 +456,7 @@ fn tone(t: Tone) -> [u8; 3] {
         Tone::Heading => p.fg,
         Tone::Text => p.text(),
         Tone::Dim => p.fg_muted,
-        Tone::Value if p.accent == OverlayPalette::EMBER.accent => blend(p.accent, [0xff, 0x96, 0x75], 0.62),
+        Tone::Value if p.accent == OverlayPalette::EMBER.accent => blend(p.accent, [0xc9, 0xb9, 0x8a], 0.62),
         Tone::Value => p.accent,
         Tone::Fixed => p.warn,
         Tone::Now => p.ok,
