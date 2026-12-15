@@ -18,12 +18,13 @@ Martini was previously developed under the name Wine. The new identity uses oliv
 
 **Windows x64 — CI-validated development build.** The Windows build, enabled regression tests, stock shader verification and portable packaging checks passed for [source commit 85936be](https://github.com/heaterzero/Martini/tree/85936beb0ffb310f942419fb0ea8fd527805e98e).
 
-- [GitHub Releases — permanent downloads when published](https://github.com/heaterzero/Martini/releases)
-- [Successful Windows build and download artifact](https://github.com/heaterzero/Martini/actions/runs/49533093517) — sign in to GitHub and download the Martini Windows x64 artifact under **Artifacts**. The outer artifact contains `Martini-0.2.0-Alpha-Windows-x64.zip` and its matching `SHA256SUMS.txt`. This artifact expires December 29, 2026.
+- **[Download Martini v0.2.0 Alpha — Windows x64](https://github.com/heaterzero/Martini/releases/download/v0.2.0-alpha/Martini-0.2.0-Alpha-Windows-x64.zip)**
+- [SHA256SUMS.txt](https://github.com/heaterzero/Martini/releases/download/v0.2.0-alpha/SHA256SUMS.txt) — archive verification
+- [Release notes](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha) · [Verified CI run](https://github.com/heaterzero/Martini/actions/runs/49533093517)
 
 This alpha includes VRAM and RAM pressure-management changes, experimental Ray Reconstruction and Neural Rendering recovery improvements, Frame Warp support and Martini branding. CI does not establish GPU performance gains or real-world rendering stability. Please report reproducible issues with hardware, driver, settings and logs.
 
-Historical Wine-named archives are not the current Martini build. The earlier v0.1.0 tag has a legacy filename mismatch; use the verified v0.2.0 artifact instead.
+Historical Wine-named archives are not the current Martini build. The earlier v0.1.0 tag has a legacy filename mismatch; use the published v0.2.0 release instead.
 
 ## Getting started
 
