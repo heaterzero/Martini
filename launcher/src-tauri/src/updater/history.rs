@@ -5,6 +5,12 @@ use serde::de::DeserializeOwned;
 // v0.4.15 introduced the shared launcher/core build stamp.
 const FIRST_PAIRED_BUILD: &str = "0.4.15";
 
+// The archived VODKA installer and its regression fixtures use upstream
+// release numbers. Wine has independent public versions (see wine_release).
+// This compatibility baseline must not follow the Wine launcher version.
+// The legacy installer remains blocked at the launcher IPC boundary.
+const LEGACY_BASELINE_VERSION: &str = "0.7.3";
+
 fn stable(tag: &str) -> Option<SemVer> {
     let version = parse_semver(tag)?;
     (tag == format!("v{}.{}.{}", version.major, version.minor, version.patch)).then_some(version)
@@ -14,7 +20,7 @@ fn rollback_version(tag: &str) -> Result<SemVer> {
     let version = stable(tag).context("Choose a stable release tag such as v0.6.2")?;
     ensure!(
         version >= parse_semver(FIRST_PAIRED_BUILD).unwrap()
-            && version < parse_semver(CURRENT_VERSION).context("Invalid launcher version")?,
+            && version < parse_semver(LEGACY_BASELINE_VERSION).context("Invalid launcher version")?,
         "Choose an older VODKA release from v{FIRST_PAIRED_BUILD} onward"
     );
     Ok(version)
@@ -99,8 +105,8 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
     );
     let latest_version = tag[1..].to_owned();
     Ok(UpdateInfo {
-        current_version: CURRENT_VERSION.to_owned(),
-        update_available: is_newer(CURRENT_VERSION, &latest_version),
+        current_version: LEGACY_BASELINE_VERSION.to_owned(),
+        update_available: is_newer(LEGACY_BASELINE_VERSION, &latest_version),
         latest_version,
         release_name: release
             .name
@@ -257,7 +263,7 @@ mod tests {
             "v0.5.1-beta",
             "v0.4.14",
             "v999.0.0",
-            &format!("v{CURRENT_VERSION}"),
+            &format!("v{LEGACY_BASELINE_VERSION}"),
         ] {
             assert!(rollback_version(tag).is_err(), "{tag}");
         }
