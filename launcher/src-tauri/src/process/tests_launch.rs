@@ -467,7 +467,12 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] = &[
+    "LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL",
+    "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_RR_FRESH_FRAMES",
+    "LARP_LOG_FRAME_SAMPLES", "LARP_CARD_TIMES", "LARP_THIN_THREADS",
+    "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS",
+];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.
@@ -568,7 +573,25 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.kept_mips_mb = Some(1024);
     launch.dstorage_cache_gb = Some(4);
     launch.gpu_crash_diagnostics = true;
+    launch.rr_guide_age = "2".into();
+    launch.frame_timing = true;
+    launch.gpu_timing = true;
+    launch.pipeline_workers = "2".into();
+    launch.translator_workers = "6".into();
+    launch.submission_strategy = "two".into();
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
+    // Explicit Wine selections must override the inherited expert values.
+    for (key, value) in [
+        ("LARP_RR_FRESH_FRAMES", "2"),
+        ("LARP_LOG_FRAME_SAMPLES", "1"),
+        ("LARP_CARD_TIMES", "1"),
+        ("LARP_IN_WORLD_PIPELINE_WORKERS", "2"),
+        ("LARP_THIN_THREADS", "6"),
+        ("LARP_SEND_AS_PREPARED", "1"),
+        ("LARP_SEND_AS_PREPARED_PARTS", "2"),
+    ] {
+        assert_eq!(child_env(&child, key), Some(std::ffi::OsStr::new(value)), "{key}");
+    }
     let set: Vec<String> = child
         .get_envs()
         .filter(|(_, value)| value.is_some())

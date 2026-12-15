@@ -68,7 +68,7 @@ pub(crate) fn isolated(setup: impl FnOnce(&mut Command, &Path), check: impl FnOn
 #[test]
 #[cfg(windows)]
 fn empty_config_has_the_windows_wire_defaults() {
-    let defaults = json!({
+    let mut defaults = json!({
         "language": "auto",
         "rememberWindowState": true,
         "theme": {"preset": "ember", "colors": {}},
@@ -91,6 +91,16 @@ fn empty_config_has_the_windows_wire_defaults() {
             "useMfgUnlocker": true, "mfgUnlocker": ""
         }
     });
+    let wine_defaults = json!({
+            "performanceMode": "automatic", "anisotropyFloor": "auto",
+            "textureStability": "off", "pipelineWorkers": "auto",
+            "translatorWorkers": "auto", "submissionStrategy": "auto",
+            "historyGuard": "auto", "pressureRecovery": "auto",
+            "adaptiveQuality": false, "tlasCache": false,
+            "rrGuideAge": "auto", "frameTiming": false, "gpuTiming": false
+    });
+    defaults["launch"].as_object_mut().unwrap()
+        .extend(wine_defaults.as_object().unwrap().clone());
     assert_eq!(to_value(Config::default()).unwrap(), defaults);
     assert_eq!(
         to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap(),
