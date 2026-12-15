@@ -38,12 +38,14 @@ jobs:
             pnpm run build
             if ($LASTEXITCODE -ne 0) { throw 'Frontend compilation failed' }
           } finally { Pop-Location }
-      - name: Runner naming and migration regression tests
+      - name: Verify exact stock shader source and bytes
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Full Rust launcher regressions (including stock pack integrity)
         run: |
           Push-Location launcher/src-tauri
           try {
-            cargo test --locked config::tests
-            if ($LASTEXITCODE -ne 0) { throw 'Runner/config tests failed' }
+            cargo test --locked
+            if ($LASTEXITCODE -ne 0) { throw 'Rust launcher tests failed' }
           } finally { Pop-Location }
       - name: Offline diagnostic and benchmark regressions
         run: |

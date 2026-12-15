@@ -20,8 +20,10 @@ test('Martini default theme is consistent in launcher CSS, palette and overlay',
 
 test('Martini launcher branding retains upstream attribution and compatibility IDs', () => {
   const main = read('../src/shell.ts') + read('../src/updates.ts')
-  assert.match(main, /class="wordmark-name"[^>]*>Martini<\/span>/)
-  assert.match(main, /class="wordmark-by"[^>]*>Alpha<\/span>/)
+  assert.match(main, /class="signature-title"[^>]*><svg class="wordmark-mark"/)
+  assert.match(main, /<strong[^>]*>Martini<\/strong><bdi class="signature-version"/)
+  assert.match(main, /class="signature-version"[^>]*>v\$\{esc\(state\.boot\?\.appVersion/)
+  assert.equal((main.match(/class="wordmark-mark"/g) ?? []).length, 1)
   assert.match(read('../src/pages/settings/rows.ts'), /Wine is a fork of VODKA\./)
   assert.doesNotMatch(main, /data-link="(?:fluxer|kofi)"/)
   assert.match(read('../index.html'), /<title>Martini<\/title>/)

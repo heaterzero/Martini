@@ -35,6 +35,14 @@ Revised source stages a single logo/title region across the full title bar, dist
 
 Release gate: actual compiled Windows screenshots and interaction recordings of all six pages, first-run/ready/error screens, Full/Reduced/Off and Windows accessibility settings at supported window sizes and DPI. Check both executable icons, taskbar/window identity and packaged names; preserve proper VODKA attribution but eliminate unintentional upstream branding. No mockup or passing unit test substitutes for actual launcher review.
 
+## Launcher repair iteration
+
+Audit run 49553844212 found six frontend regressions after the layout change: one branding assertion still expected the old sidebar wordmark, and five navigation test fixtures did not supply the new animation dependency. Update the assertions to check the new title bar and a single visible logo; explicitly verify navigation transitions run only when changing tabs. No test removed.
+
+Extend the shared panel treatment to System, Saves, Mods, Settings and Logs; provide an immediate animation preview when changing the motion setting. Preserve all existing page behavior and accessibility options.
+
+Shader integrity investigation: the source-derived release list contains 181 root files and one guarded NVIDIA variant, exactly matching the verified stock pack. The source-pinned aggregate SHA-256 also matches the CI stock verifier. The tester's installed bytes and selected core folder have not been inspected, so a false-positive warning is not yet proven. Generate diagnostic-only per-file hashes from the verified stock files, trust them only when their aggregate equals the existing pinned digest, and report the actual checked directory and up to five affected filenames. Keep integrity errors and never automatically remove altered shipped shaders. Add enabled tests covering the exact stock pack, missing promoted sidecar restoration and corrupted bytes; run the full Rust launcher tests during audit CI. Do not change any shader binary.
+
 ## Review coverage and remaining tasks
 
 | Subsystem | Initial review | Remaining checks |

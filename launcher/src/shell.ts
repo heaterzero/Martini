@@ -683,7 +683,7 @@ function mountShell(): void {
   initMotion()
   state.tab = normalizeTab(state.tab)
   app.innerHTML = `
-    <div class="app-frame" id="app-frame">
+    <div class="app-frame signature-frame" id="app-frame">
       <div class="titlebar" data-tauri-drag-region>
         <div class="signature-title" data-tauri-drag-region><svg class="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" data-tauri-drag-region><path d="M5 8h22L16 20ZM16 20v8M10 28h12M21 11l7-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h14l-7 8Z" fill="var(--accent)"/><circle cx="22" cy="10" r="2.4" fill="var(--accent)" stroke="currentColor"/></svg><strong data-tauri-drag-region>Martini</strong><bdi class="signature-version" data-tauri-drag-region>v${esc(state.boot?.appVersion ?? '')}</bdi></div>
         <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
