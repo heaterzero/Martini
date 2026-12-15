@@ -3,7 +3,7 @@ import { requiredSetupFailure, syncRunnerControls } from './runner-settings'
 import { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip } from './actionbar'
 import { applyGraphicsPreset } from './graphics-presets'
 import { setPlayWhenDone } from './preparation'
-import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu } from './updates'
+import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, updateLocksClose, updateMenu } from './updates'
 import { icons, pathsReady } from './controls'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
 import { setLanguage, t } from './i18n'
@@ -631,13 +631,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await runSaveAction(name, triggerBtn)
       break
     case 'previous-versions':
-      await showPreviousVersions()
+      await invoke<void>('open_link', { name: 'releases' })
       break
     case 'check-update':
       await checkForUpdates(true)
       break
     case 'review-update':
-      showUpdate()
+      await invoke<void>('open_link', { name: 'releases' })
       break
     case 'dismiss-update':
       dismissUpdate()
@@ -677,7 +677,7 @@ function mountShell(): void {
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
           <div class="wordmark" data-tauri-drag-region aria-label="Wine">
             <span class="wordmark-name" data-tauri-drag-region>Wine</span>
-            <span class="wordmark-by" data-tauri-drag-region>Dev 20.2</span>
+            <span class="wordmark-by" data-tauri-drag-region>Alpha</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${Object.entries(pages).map(

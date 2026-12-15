@@ -10,7 +10,7 @@ import { esc } from './ui'
 import { views } from './views'
 import { invoke } from '@tauri-apps/api/core'
 
-const laterKey = 'vodka.updateLater'
+const laterKey = 'wine.updateLater'
 
 function dismissUpdate(): void {
   const version = state.updateInfo?.latestVersion
@@ -36,7 +36,13 @@ function updateMenu(): string {
       aria-label="${tx('VODKA version')}"></button>
     <div class="action-menu" popover id="update-menu" role="group" aria-label="${tx('VODKA update')}">
       <p>${tx('Installed v{0}', state.boot.appVersion)}</p>
-      <p>${tx('Updates are disabled in this development build.')}</p>
+      ${state.boot.platform?.updateMode === 'manual' ? `
+      <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
+      <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
+      <button type="button" data-action="review-update" id="menu-update" hidden></button>
+      <button type="button" data-action="check-update" id="menu-check">${icons.refresh}${tx('Check for updates')}</button>
+      <button type="button" data-action="previous-versions" id="menu-versions">${icons.revert}${tx('Open releases')}</button>
+      <p role="status" id="update-result" hidden></p>`}
     </div>`
 }
 
@@ -61,7 +67,7 @@ function drawUpdateUi(): void {
   if (review) {
     review.hidden = !available
     review.disabled = updateBusy() || state.updateChecking
-    if (available) review.innerHTML = icons.download + tx('Update v{0}', available.latestVersion)
+    if (available) review.innerHTML = icons.download + tx('Open releases')
   }
   const check = el<HTMLButtonElement>('menu-check')
   if (check) check.setAttribute('aria-disabled', String(state.updateChecking || state.updateInstalling))
@@ -88,7 +94,7 @@ function drawUpdateUi(): void {
         </div>
         <div class="update-banner-actions">
           <button type="button" class="btn sm ghost" data-action="dismiss-update">${tx('Later')}</button>
-          <button type="button" class="btn sm primary" data-action="review-update">${tx('Update')}</button>
+          <button type="button" class="btn sm primary" data-action="review-update">${tx('Open releases')}</button>
         </div>
       </div>`
   }

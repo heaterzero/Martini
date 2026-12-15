@@ -60,7 +60,7 @@ test('System opens the selected component or root by ID and never asks for a dir
 
 test('manual releases exclude updater calls and Agility even with a stale catalog', async () => {
   const s = fixture()
-  assert.match(s.updateMenu(), /Updates are disabled in this development build\./)
+  assert.match(s.updateMenu(), /vodka-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
   assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions/)
   await s.checkForUpdates(false)
   await s.checkForUpdates(true)
@@ -71,7 +71,7 @@ test('manual releases exclude updater calls and Agility even with a stale catalo
   const plan = runtimePlan(catalog, undefined, {}, false)
   assert.deepEqual([...plan.recommended, ...plan.optional].map(pkg => pkg.id), ['sdl'])
   s.boot.platform.updateMode = 'automatic'
-  assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions|data-link="releases"/)
+  assert.match(s.updateMenu(), /check-update[^]*previous-versions/)
   assert.deepEqual(runtimePlan(catalog, undefined, {}).recommended, catalog)
 })
 

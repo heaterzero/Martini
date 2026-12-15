@@ -56,6 +56,23 @@ fn string(buf: &[u16]) -> OsString {
     OsString::from_wide(&buf[..len])
 }
 
+// Explorer may expand an 8.3 path in a shell link. Treat only equivalent
+// absolute local path spellings as the same location; different hard-link
+// paths remain distinct. Existing shortcut handle/deletion checks still apply.
+fn same_install_path(actual: &Path, expected: &Path) -> bool {
+    if actual == expected { return true; }
+    use std::path::{Component, Prefix};
+    let disk = |path: &Path| path.is_absolute() && matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    if !disk(actual) || !disk(expected) { return false; }
+    match (std::fs::canonicalize(actual), std::fs::canonicalize(expected)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 pub(crate) fn inspect(path: &Path, exe: &Path) -> Result<Option<Entry>> {
     inspect_file(&File::open(path)?, exe)
 }
@@ -83,7 +100,7 @@ fn inspect_file(file: &File, exe: &Path) -> Result<Option<Entry>> {
             link.GetArguments(&mut args)?;
             link.GetDescription(&mut description)?;
         }
-        if Path::new(&string(&target)) != exe {
+        if !same_install_path(Path::new(&string(&target)), exe) {
             return Ok(None);
         }
         let args = string(&args);
@@ -102,9 +119,9 @@ fn inspect_file(file: &File, exe: &Path) -> Result<Option<Entry>> {
             link.GetWorkingDirectory(&mut folder)?;
             link.GetIconLocation(&mut icon, &mut index)?;
             let flags = link.cast::<IShellLinkDataList>()?.GetFlags()?;
-            Ok((Path::new(&string(&icon)) == exe
+            Ok((same_install_path(Path::new(&string(&icon)), exe)
                 && index == 0
-                && Some(Path::new(&string(&folder))) == exe.parent()
+                && exe.parent().is_some_and(|parent| same_install_path(Path::new(&string(&folder)), parent))
                 && link.GetHotkey()? == 0
                 && link.GetShowCmd()? == SW_SHOWNORMAL
                 && flags & SLDF_RUNAS_USER.0 as u32 == 0)
@@ -207,4 +224,17 @@ fn shell_link_has_the_launcher_icon_and_working_directory() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn equivalent_local_spelling_does_not_accept_a_different_hardlink_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Wine fixture.exe");
+    let other = dir.path().join("unrelated.exe");
+    std::fs::write(&path, b"fixture").unwrap();
+    std::fs::hard_link(&path, &other).unwrap();
+    assert!(same_install_path(&path, &std::fs::canonicalize(&path).unwrap()));
+    assert!(!same_install_path(&path, &other));
+    assert!(!same_install_path(&path, Path::new("Wine fixture.exe")));
+    assert!(!same_install_path(&path, &dir.path().join("missing.exe")));
 }

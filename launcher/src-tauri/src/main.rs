@@ -112,7 +112,7 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
     Ok(Bootstrap {
         platform: platform::capabilities(&state.base, &config),
         first_run: first_run && notice.is_none(),
-        app_version: updater::CURRENT_VERSION.to_owned(),
+        app_version: updater::WINE_VERSION.to_owned(),
         system_language: config::system_language(),
         config,
         config_path,
@@ -469,8 +469,8 @@ fn ensure_fork_update_channel() -> Reply<()> {
 #[tauri::command]
 async fn check_update() -> Reply<updater::UpdateInfo> {
     platform::authorize_update()?;
-    ensure_fork_update_channel()?;
-    async_runtime::spawn_blocking(|| reply(updater::check()))
+    // Read-only notifications are independent of the legacy installer.
+    async_runtime::spawn_blocking(|| reply(updater::check_wine_release()))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -506,10 +506,8 @@ async fn install_update(
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
-    ("releases", "https://github.com/skuza-oss/vodka/releases"),
+    ("releases", "https://github.com/heaterzero/Wine/releases"),
     ("report-issue", diagnostics::ISSUE_URL),
-    ("fluxer", "https://fluxer.gg/KWtkSeP9"),
-    ("kofi", "https://ko-fi.com/skuza"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];

@@ -10,10 +10,10 @@ First published Windows alpha, based on the Dev19 checkpoint. Includes Wine laun
 
 No controlled performance uplift is claimed for this release. Hardware and game-specific issues may remain.
 
-## In development — proposed Wine v0.2.0 Alpha
+## 0.2.0 - Wine Alpha development candidate
 
 Dev20 improves first-fault diagnostics, validates Frame Generation inputs, reduces temporary submission allocations and indexes active shader-stage lookups. Full runtime and launcher validation is not complete. See [development status](docs/development/DEV20.md) and [roadmap](ROADMAP.md).
 
 ## 0.7.3 - Upstream compatibility baseline
 
-This numeric heading is intentionally retained for the existing package-version check. It is not Wine's public release number. The complete inherited changelog is preserved in [upstream history](docs/upstream/CHANGELOG.md).
+This is historical upstream compatibility information, not Wine's public release number. The complete inherited changelog is preserved in [upstream history](docs/upstream/CHANGELOG.md).

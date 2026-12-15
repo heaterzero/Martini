@@ -103,7 +103,8 @@ function gameRows(): string {
           <p class="setting-desc">${tx('Wine is a fork of VODKA.')}</p>
         </div>
         <div class="setting-control-cell">
-          <bdi dir="ltr">v${esc(state.boot.appVersion)} · Dev 20.2</bdi>
+          <bdi dir="ltr">v${esc(state.boot.appVersion)}</bdi>
+          <button type="button" class="btn sm" data-action="previous-versions">${icons.download}${tx('Open releases')}</button>
         </div>
       </div>
       ${renderLauncherRows()}

@@ -35,7 +35,7 @@ export function searchAliases(key: string, def?: Definition): string[] {
   ]
   if (key.startsWith('runner-')) parts.push('Launch overrides', 'Inherit')
   if (key === 'importSaves') parts.push('Import saves')
-  if (key === 'version') parts.push('Wine version', 'Dev 19', 'Wine is a fork of VODKA.')
+  if (key === 'version') parts.push('Wine version', 'Alpha', 'Open releases', 'Wine is a fork of VODKA.')
   if (key === 'desktopShortcut') parts.push('Desktop shortcut', 'Create shortcut', 'Remove shortcut')
   if (key === 'rememberWindowState') parts.push('Remember window size and maximized state')
   return [key, ...parts.flatMap(part => part ? (/VODKA/.test(part) ? [t(part)] : [part, t(part)]) : [])]

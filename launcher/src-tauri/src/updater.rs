@@ -19,6 +19,8 @@ use crate::config::Config;
 
 mod history;
 mod install;
+mod wine_release;
+pub use wine_release::{VERSION as WINE_VERSION, check as check_wine_release};
 pub use history::previous_releases;
 
 pub const REPO: &str = "skuza-oss/vodka";
