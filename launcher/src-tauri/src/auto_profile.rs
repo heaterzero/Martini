@@ -134,6 +134,9 @@ fn mod_stamps(path: &Path) -> Option<Vec<(PathBuf, (u64,u64))>> {
 }
 fn history_path(base: &Path) -> PathBuf { base.join("wine-auto-learning.json") }
 pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &crate::hardware::Hardware, plan: &Plan, root: &Path, pixels: Option<u64>, changes: &crate::settings::Values) -> Option<Learning> {
+    // Experimental environment-only changes are not part of the saved launch
+    // options. Do not reuse or contaminate ordinary automatic learning.
+    if ["VODKA_DEV16_WORKER_SWEEP", "VODKA_DEV16_HYBRID", "VODKA_DEV16_BLAS_CACHE", "LARP_DEFER_LISTS", "LARP_THIN_CORES"].iter().any(|key| std::env::var_os(key).is_some()) { return None; }
     let adapter = hardware.adapter_identity.clone()?;
     let core = stamp(&config.paths.larp_exe)?;
     let game = stamp(&config.paths.game_dir.join(crate::config::GAME_EXE))?;
@@ -165,13 +168,21 @@ pub(crate) fn learning(base: &Path, config: &crate::config::Config, hardware: &c
     Some(Learning { adapter, key, veto, preferred, edges })
 }
 pub(crate) fn record_rejection(base: &Path, learning: &Learning) -> anyhow::Result<()> {
+    record_rejection_count(base, learning, 1)
+}
+/// A crash during a provisional change is not proof of its cause, but avoid
+/// repeating that learned setting immediately on the next launch.
+pub(crate) fn record_interrupted(base: &Path, learning: &Learning) -> anyhow::Result<()> {
+    record_rejection_count(base, learning, 2)
+}
+fn record_rejection_count(base: &Path, learning: &Learning, count: u8) -> anyhow::Result<()> {
     let path = history_path(base);
     let at = now();
     let mut history = load(&path, at);
     if let Some(r) = history.records.iter_mut().find(|r| r.key == learning.key) {
-        r.rejections = r.rejections.saturating_add(1); r.at = at; r.successes.clear();
+        r.rejections = r.rejections.saturating_add(count); r.at = at; r.successes.clear();
     } else {
-        history.records.push(Record { key: learning.key.clone(), at, rejections: 1, successes: Vec::new(), edges: Vec::new() });
+        history.records.push(Record { key: learning.key.clone(), at, rejections: count, successes: Vec::new(), edges: Vec::new() });
     }
     history.records.sort_by_key(|r| std::cmp::Reverse(r.at));
     history.records.truncate(MAX_RECORDS);
@@ -210,6 +221,16 @@ pub(crate) fn record_outcome(base: &Path, learning: &Learning, stable: Option<(u
 mod tests {
     use super::*;
     const G: u64 = 1<<30;
+    #[test]
+    fn interrupted_trial_immediately_quarantines_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = Learning { adapter: "adapter".into(), key: "b".repeat(64), veto: false, preferred: None, edges: 0 };
+        record_outcome(tmp.path(), &l, Some((2, 35.0)), 0).unwrap();
+        record_interrupted(tmp.path(), &l).unwrap();
+        let h = load(&history_path(tmp.path()), now());
+        assert!(h.records[0].rejections >= 2);
+        assert!(h.records[0].successes.is_empty());
+    }
     #[test]
     fn negative_learning_is_bounded_and_expires() {
         let tmp = tempfile::tempdir().unwrap();

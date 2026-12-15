@@ -48,7 +48,7 @@
 
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::draw::{IndexView, VertexView};
@@ -107,6 +107,38 @@ static AUTO: OnceLock<bool> = OnceLock::new();
 static DEFERRING: AtomicBool = AtomicBool::new(true);
 static ADAPT: Mutex<Option<adapt::Adapt>> = Mutex::new(None);
 static CALIBRATING: AtomicBool = AtomicBool::new(false);
+// Experimental paired worker-count trial. Only idle workers are gated;
+// an in-flight recording retains its owner and existing handoff rules.
+static WORKER_SWEEP: OnceLock<usize> = OnceLock::new();
+static WORKER_CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+fn worker_trial_cap(full: usize, reduced: bool) -> usize {
+    if reduced { (full / 2).max(1) } else { full }
+}
+
+fn set_worker_cap(cap: usize) {
+    // The READY mutex makes the wakeup atomic with checking the condition.
+    if WORKER_CAP.load(Relaxed) == cap { return; }
+    let _ready = held(&READY);
+    if WORKER_CAP.swap(cap, Relaxed) != cap { WORK.notify_all(); }
+}
+
+fn worker_sweep_requested() -> bool {
+    std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+        && std::env::var("VODKA_DEV16_WORKER_SWEEP").as_deref() == Ok("1")
+        && std::env::var("LARP_DEFER_LISTS").is_err()
+        && std::env::var("VODKA_DEV15_CPU_CALIBRATION").as_deref() != Ok("0")
+}
+
+#[cfg(test)]
+#[test]
+fn worker_trial_never_parks_every_worker() {
+    for n in 1..=MOST_THREADS {
+        assert!((1..=n).contains(&worker_trial_cap(n, true)));
+        assert_eq!(worker_trial_cap(n, false), n);
+    }
+}
+
 pub(crate) fn calibrating() -> bool { CALIBRATING.load(Relaxed) }
 
 fn deferring() -> bool {
@@ -120,6 +152,28 @@ pub(crate) fn frame(now: std::time::Instant) {
         return;
     }
     let mut adapt = held(&ADAPT);
+    if let Some(&full) = WORKER_SWEEP.get() {
+        // Use the existing paired, comparable-draw frame-time scorer. In this
+        // exclusive experiment both arms defer; the boolean chooses half/full.
+        if crate::pipeline::making() != 0 || crate::cardmem::temporary_texture_relief()
+            || crate::draw::dropped_now() != 0 {
+            // Invalidate a contaminated trial, fall back to full capacity.
+            *adapt = None;
+            CALIBRATING.store(false, Relaxed);
+            set_worker_cap(full);
+            return;
+        }
+        let trial = adapt.get_or_insert_with(|| adapt::Adapt::new(now));
+        let verdict = trial.frame(now, crate::draw::drawn());
+        DEFERRING.store(true, Relaxed);
+        CALIBRATING.store(trial.calibrating(), Relaxed);
+        set_worker_cap(worker_trial_cap(full, trial.defer()));
+        if let Some(v) = verdict {
+            tracing::info!(full, selected=worker_trial_cap(full, v.defer), pairs=v.pairs,
+                ratio=v.ratio, "Wine worker calibration: half vs full translator count");
+        }
+        return;
+    }
     let adapt = adapt.get_or_insert_with(|| {
         tracing::info!("deferred lists (auto): trying threads of ours and the title's own in turn");
         adapt::Adapt::new(now)
@@ -331,7 +385,9 @@ impl Front {
             return;
         }
         held(&READY).push_back(recording.clone());
-        WORK.notify_one();
+        // During a worker-count experiment a parked worker could otherwise
+        // consume the only wakeup. Wake all only on that opt-in path.
+        if WORKER_SWEEP.get().is_some() { WORK.notify_all(); } else { WORK.notify_one(); }
     }
 
     fn close(&mut self) {
@@ -915,10 +971,13 @@ fn start() {
         std::env::var("LARP_THIN_PRIORITY").ok().as_deref().map(str::trim),
         Some("0" | "normal" | "off" | "NORMAL" | "OFF")
     );
-    let fast_cores = matches!(
-        std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
-        Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
-    );
+    let fast_cores = match std::env::var("LARP_THIN_CORES") {
+        Ok(value) => matches!(value.trim(), "1" | "fast" | "pcores" | "FAST" | "PCORES"),
+        Err(std::env::VarError::NotPresent) => std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1")
+            && std::env::var("VODKA_DEV16_HYBRID").as_deref() == Ok("1"),
+        Err(_) => false,
+    };
+    let mut spawned = 0;
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
@@ -940,7 +999,8 @@ fn start() {
                 let mut recording = {
                     let mut ready = held(&READY);
                     loop {
-                        if let Some(r) = take_ready(&mut ready, SUBMITTING.load(Acquire) != 0) {
+                        if i < WORKER_CAP.load(Relaxed)
+                            && let Some(r) = take_ready(&mut ready, SUBMITTING.load(Acquire) != 0) {
                             break r;
                         }
                         ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner());
@@ -953,9 +1013,14 @@ fn start() {
         };
         // A draw can make the pipeline it needs on this thread (make_here).
         let thread = crate::pipeline::worker_builder().name(format!("larp-list-{i}"));
-        if let Err(e) = thread.spawn(worker) {
-            tracing::warn!(error = %e, "deferred lists: a thread less to translate them");
+        match thread.spawn(worker) {
+            Ok(_) => spawned += 1,
+            Err(e) => tracing::warn!(error = %e, "deferred lists: a thread less to translate them"),
         }
+    }
+    // If any worker failed to start, IDs may contain gaps. Never gate that pool.
+    if n > 1 && spawned == n && worker_sweep_requested() && AUTO.get() == Some(&true) {
+        let _ = WORKER_SWEEP.set(n);
     }
     tracing::info!(
         threads = n,

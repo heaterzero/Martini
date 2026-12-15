@@ -1391,7 +1391,7 @@ impl Runner {
                 && report.diagnostics.auto_adapter.as_deref() == Some(learning.adapter.as_str()) {
                 let recorded = if !report.exit.success() && report.diagnostics.auto_trial_pending {
                     // Conservative quarantine, not a claim that the optimization caused the crash.
-                    Some(crate::auto_profile::record_rejection(&learning_base, learning).map(|_| "Wine Auto: quarantined learned settings after an abnormal exit during a trial; cause unknown."))
+                    Some(crate::auto_profile::record_interrupted(&learning_base, learning).map(|_| "Wine Auto: quarantined learned settings after an abnormal exit during a trial; cause unknown."))
                 } else if report.exit.success() && report.diagnostics.auto_trial_rejected {
                     Some(crate::auto_profile::record_rejection(&learning_base, learning).map(|_| "Wine Auto: recorded a failed trial for this hardware and configuration."))
                 } else if report.exit.success() {

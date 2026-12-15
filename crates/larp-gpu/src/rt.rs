@@ -162,6 +162,7 @@ const NONE: u32 = u32::MAX;
 struct Ready {
     device: ID3D12Device5,
     tlas_sizes: Mutex<TlasSizes>,
+    blas_sizes: Mutex<BTreeMap<BlasKey, [u64; 3]>>,
     decode: Pass,
     positions: Pass,
     /// The empty top level (built and run before anything could bind it),
@@ -292,6 +293,7 @@ fn make_ready() -> Option<Ready> {
     Some(Ready {
         device,
         tlas_sizes: Mutex::new(TlasSizes::default()),
+        blas_sizes: Mutex::new(BTreeMap::new()),
         decode,
         positions,
         empty,
@@ -3269,6 +3271,32 @@ impl TlasSizes {
     }
 }
 
+// Only single-triangle-geometry BLAS descriptions; no multi-geometry allocation
+// or hash collision. GPU virtual addresses are not read by prebuild, but their
+// nullness is significant. All other CPU-visible fields participate exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BlasKey {
+    build_flags: i32,
+    geometry_flags: i32,
+    index_format: i32,
+    vertex_format: i32,
+    indices: u32,
+    vertices: u32,
+    stride: u64,
+    present: u8,
+}
+const BLAS_CACHE_LIMIT: usize = 2048;
+fn blas_key(flags: i32, geom: &D3D12_RAYTRACING_GEOMETRY_DESC) -> Option<BlasKey> {
+    if geom.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES { return None; }
+    // SAFETY: the discriminant is TRIANGLES.
+    let t = unsafe { geom.Anonymous.Triangles };
+    Some(BlasKey { build_flags: flags, geometry_flags: geom.Flags.0,
+        index_format: t.IndexFormat.0, vertex_format: t.VertexFormat.0,
+        indices: t.IndexCount, vertices: t.VertexCount, stride: t.VertexBuffer.StrideInBytes,
+        present: u8::from(t.Transform3x4 != 0) | (u8::from(t.IndexBuffer != 0) << 1)
+            | (u8::from(t.VertexBuffer.StartAddress != 0) << 2) })
+}
+
 fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS)
     -> D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO
 {
@@ -3288,6 +3316,23 @@ fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STR
             }
         }
     }
+    static BLAS_ENABLED: OnceLock<bool> = OnceLock::new();
+    let blas = if *BLAS_ENABLED.get_or_init(|| std::env::var("VODKA_DEV16_BLAS_CACHE").as_deref() == Ok("1"))
+        && inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
+        && inputs.NumDescs == 1 && inputs.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY
+    {
+        // SAFETY: both callers construct inputs via host_inputs with a live
+        // geometry slice, and the checked discriminant selects pGeometryDescs.
+        unsafe { inputs.Anonymous.pGeometryDescs.as_ref() }.and_then(|g| blas_key(inputs.Flags.0, g))
+    } else { None };
+    if let Some(key) = blas
+        && let Ok(sizes) = ready.blas_sizes.try_lock()
+        && let Some(&[result, scratch, update]) = sizes.get(&key)
+    {
+        return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+            ResultDataMaxSizeInBytes: result, ScratchDataSizeInBytes: scratch, UpdateScratchDataSizeInBytes: update,
+        };
+    }
     let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
     // SAFETY: callers supply live CPU-side descriptions; the driver does not read GPU addresses.
     // Do not hold the cache lock while entering the driver.
@@ -3297,7 +3342,45 @@ fn prebuild_info(ready: &Ready, inputs: &D3D12_BUILD_RAYTRACING_ACCELERATION_STR
             sizes.remember(key, [info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
         }
     }
+    if let Some(key) = blas
+        && info.ResultDataMaxSizeInBytes != 0
+        && let Ok(mut sizes) = ready.blas_sizes.try_lock()
+        && sizes.len() < BLAS_CACHE_LIMIT
+    {
+        sizes.entry(key).or_insert([info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes]);
+    }
     info
+}
+
+#[cfg(test)]
+#[test]
+fn single_blas_key_checks_every_triangle_field_except_address_values() {
+    let mut t = D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
+        Transform3x4: 8, IndexFormat: DXGI_FORMAT_R16_UINT, VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
+        IndexCount: 9, VertexCount: 3, IndexBuffer: 16,
+        VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 32, StrideInBytes: 12 },
+    };
+    let desc = |triangles| D3D12_RAYTRACING_GEOMETRY_DESC {
+        Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+        Flags: D3D12_RAYTRACING_GEOMETRY_FLAGS(0),
+        Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 { Triangles: triangles },
+    };
+    let k = blas_key(4, &desc(t)).unwrap();
+    t.Transform3x4 = 256; t.IndexBuffer = 512; t.VertexBuffer.StartAddress = 1024;
+    assert_eq!(blas_key(4, &desc(t)), Some(k));
+    assert_ne!(blas_key(5, &desc(t)), Some(k));
+    let mut g = desc(t); g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAGS(1);
+    assert_ne!(blas_key(4, &g), Some(k));
+    for other in [
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { Transform3x4: 0, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexBuffer: 0, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexFormat: DXGI_FORMAT_R32_UINT, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexFormat: DXGI_FORMAT_R32G32_FLOAT, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { IndexCount: 12, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexCount: 4, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 0, StrideInBytes: 12 }, ..t },
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC { VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE { StartAddress: 1024, StrideInBytes: 16 }, ..t },
+    ] { assert_ne!(blas_key(4, &desc(other)), Some(k)); }
 }
 
 #[cfg(test)]

@@ -2609,6 +2609,30 @@ impl Module {
                     *changed = true;
                     return None;
                 }
+                // The integer IR has wrapping multiplication (no overflow flags).
+                // Collapse two constant multipliers without changing the bit pattern.
+                // Floating-point multiplies return before this path.
+                if op == Bin::Mul && bits == 32
+                    && let Some((inner, k2)) = match (ka, kb) {
+                        (None, Some(k)) => Some((a, k)),
+                        (Some(k), None) => Some((b, k)),
+                        _ => None,
+                    }
+                    && let Some(&Op::Bin(Bin::Mul, x, y)) = self.op_of(inner)
+                    && let Some((base, k1)) = match (self.int_k(x), self.int_k(y)) {
+                        (Some((32,k)), None) => Some((y,k)),
+                        (None, Some((32,k))) => Some((x,k)),
+                        _ => None,
+                    }
+                {
+                    let k = k1.wrapping_mul(k2) & all;
+                    if k == 0 { return Some(self.i32(0)); }
+                    if k == 1 { return Some(base); }
+                    let k = self.i32(k as u32);
+                    self.insts[i as usize].op = Op::Bin(Bin::Mul, base, k);
+                    *changed = true;
+                    return None;
+                }
                 // Reassociate constant pairs: `(x op k1) op k2 -> x op (k1 op k2)`.
                 if matches!(op, Bin::And | Bin::Or | Bin::Xor) {
                     let (inner_v, k2) = match (ka, kb) {
@@ -10616,6 +10640,24 @@ mod pr3145_tests {
         assert_eq!(m.int_k(s[0][1]),Some((32,0)));
         assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::Shl,v,k)) if *v==x && m.int_k(*k)==Some((32,12))));
         assert!(matches!(m.op_of(s[1][0]),Some(Op::Bin(Bin::AShr,v,k)) if *v==x && m.int_k(*k)==Some((32,31))));
+        m.write();
+    }
+
+    #[test]
+    fn wrapping_constant_multipliers_compose() {
+        let Kit { mut m, b, reads, writes, .. } = kit();
+        let one = m.i32(1); let x = m.call(b, reads, vec![one, one]);
+        let three = m.i32(3); let seven = m.i32(7);
+        let a = m.bin(b, Bin::Mul, x, three);
+        let a = m.bin(b, Bin::Mul, seven, a);
+        let big = m.i32(0xffff_ffff);
+        let c = m.bin(b, Bin::Mul, x, big);
+        let c = m.bin(b, Bin::Mul, c, three);
+        m.call(b, writes, vec![a,c]); m.terminate(b, Term::Ret);
+        m.optimise(FOLD | DEAD);
+        let s = stores(&m,b);
+        assert!(matches!(m.op_of(s[0][0]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,21))));
+        assert!(matches!(m.op_of(s[0][1]),Some(Op::Bin(Bin::Mul,v,k)) if *v==x && m.int_k(*k)==Some((32,0xffff_fffd))));
         m.write();
     }
 

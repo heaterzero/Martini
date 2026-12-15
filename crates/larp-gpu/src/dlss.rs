@@ -136,7 +136,7 @@ pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, d
     let action = if eligible && dropped != 0 { governor.reject(key, level) }
         else { governor.observe(std::time::Instant::now(), key, level,
             (eligible && dropped == 0 && crate::pipeline::making() == 0
-                && bottleneck != Bottleneck::QueueWait && !crate::list::thin_calibrating() && !crate::cardmem::temporary_texture_relief())
+                && !matches!(bottleneck, Bottleneck::QueueWait | Bottleneck::Unknown) && !crate::list::thin_calibrating() && !crate::cardmem::temporary_texture_relief())
                 .then(|| (fps, busy, adaptive_target(), draws)), highest,
             if backend == DLSS { crate::adaptive_fps::persisted_edges() } else { 0 }) };
     if let Some(action) = action {
