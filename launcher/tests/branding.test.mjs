@@ -28,3 +28,10 @@ test('Wine launcher branding retains upstream attribution and compatibility IDs'
   assert.equal(conf.app.windows[0].title, 'Wine')
   assert.equal(conf.identifier, 'app.skuza.vodka')
 })
+
+
+test('Wine navigation omits community and donation buttons but retains update control', () => {
+  const main = read('../src/main.ts')
+  assert.doesNotMatch(main, /class="rail-link (fluxer|kofi)"/)
+  assert.match(main, /id="rail-update-btn"/)
+})
