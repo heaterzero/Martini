@@ -1,0 +1,13 @@
+# Intelligence selective upstream ports — development only
+
+Baseline Martini: `b6fdfa7887d094c0d108008163917c85ca0d424f`.
+Source: [VODKA v0.7.6](https://github.com/skuza-oss/vodka/tree/0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc), pinned exact source files.
+Each of these five Martini files matched the common v0.7.3 ancestor blob before replacement. No local differences were overwritten.
+
+| Area | Original upstream commits (skuzadev and upstream contributors) | Imported paths |
+|---|---|---|
+| Query heap chunk pooling, bounded reuse after completed list reset | [3f1f5ef0](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307) | `crates/larp-gpu/src/query.rs` |
+| Batched cached-RAM staging of sharded uploads | [3f1f5ef0](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307) | `crates/larp-gpu/src/heapfeed.rs` |
+| Audio topology, DSP worker sizing and scheduling | [3ab56a90](https://github.com/skuza-oss/vodka/commit/3ab56a90fc554748dab31d3db40547e46ae4e51e), [4d323f03](https://github.com/skuza-oss/vodka/commit/4d323f030ada36bbcb08f5d457782ef880849122), [db5079b1](https://github.com/skuza-oss/vodka/commit/db5079b1e99e78f282b86707e9a32b5e66f5f1a2) | `crates/larp-hle/src/modules/placement.rs`, `apu/workers.rs`, `audio.rs` |
+
+These are selective file-level ports, not a wholesale merge. Existing Martini resource guards, shader replacements and cache identifiers are retained. Query warmup from upstream's host integration is not imported in this change. Audio MMCSS remains opt-in upstream. Native runtime tests, D3D12 validation, audio correctness and matched GPU/CPU benchmarks are required; no measured uplift has been established. Existing GPL notices and upstream credits remain applicable. 
