@@ -160,9 +160,33 @@ pub(crate) fn slept(us: u64) {
 struct Fences {
     pending: Vec<(usize, u64, Instant)>,
     sums: Vec<(usize, [u64; 3])>,
+    dropped: u64,
 }
 
-static FENCES: Mutex<Fences> = Mutex::new(Fences { pending: Vec::new(), sums: Vec::new() });
+static FENCES: Mutex<Fences> = Mutex::new(Fences { pending: Vec::new(), sums: Vec::new(), dropped: 0 });
+
+impl Fences {
+    fn record_signal(&mut self, fence: usize, value: u64, now: Instant) {
+        if self.pending.len() >= PENDING_MOST {
+            self.dropped = self.dropped.saturating_add(self.pending.len() as u64);
+            self.pending.clear();
+        }
+        self.pending.push((fence, value, now));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fence_sample_overflow_is_reported_and_latest_signal_is_retained() {
+    let mut fences = Fences { pending: Vec::new(), sums: Vec::new(), dropped: 0 };
+    let now = Instant::now();
+    for i in 0..=PENDING_MOST {
+        fences.record_signal(1, i as u64, now);
+    }
+    assert_eq!(fences.dropped, PENDING_MOST as u64);
+    assert_eq!(fences.pending.len(), 1);
+    assert_eq!(fences.pending[0].1, PENDING_MOST as u64);
+}
 
 /// Signals kept at most: a fence that never takes a value signalled (one
 /// released, or moved only by a list's write into its memory) is dropped
@@ -175,10 +199,7 @@ pub(crate) fn signalled(fence: usize, value: u64) {
         return;
     }
     let mut fences = FENCES.lock().unwrap_or_else(|e| e.into_inner());
-    if fences.pending.len() >= PENDING_MOST {
-        fences.pending.clear();
-    }
-    fences.pending.push((fence, value, Instant::now()));
+    fences.record_signal(fence, value, Instant::now());
 }
 
 /// `fence` has taken `value`: the title's signals of it up to there have
@@ -339,7 +360,13 @@ pub(crate) fn report(frames: f64) {
         })
         .collect();
     let [slept, slept_us] = SLEPT.each_ref().map(|c| c.swap(0, Relaxed));
-    let mut sums = std::mem::take(&mut FENCES.lock().unwrap_or_else(|e| e.into_inner()).sums);
+    let (mut sums, dropped) = {
+        let mut f = FENCES.lock().unwrap_or_else(|e| e.into_inner());
+        (std::mem::take(&mut f.sums), std::mem::take(&mut f.dropped))
+    };
+    if dropped > 0 {
+        tracing::warn!(dropped, "LARP_CARD_TIMES: pending fence samples discarded; fence latency statistics are incomplete");
+    }
     sums.sort_by_key(|s| std::cmp::Reverse(s.1[0]));
     let fences: Vec<String> = sums
         .iter()
