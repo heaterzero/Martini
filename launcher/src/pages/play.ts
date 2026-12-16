@@ -241,7 +241,7 @@ function renderQuickGraphicsInner(): string {
       ${note}
     </div>`
   return `<div class="quick-grid">
-    ${row(t('Wine FPS target'), t('Native FPS targets, not guarantees. Manual gives full graphics control.'), `<select class="select-native" id="quick-wine-mode" data-option="performanceMode" aria-label="${tx('Wine FPS target')}">${launchFields.find(f => f.key === 'performanceMode')!.choices!.map(([value,label]) => `<option value="${esc(value)}"${(state.config.launch.performanceMode === 'adaptive' ? 'performance' : state.config.launch.performanceMode) === value ? ' selected' : ''}>${tx(label)}</option>`).join('')}</select>`)}
+    ${row(t('Wine FPS target'), t('Native FPS diagnostic targets, not caps or guarantees. Your graphics settings are preserved.'), `<select class="select-native" id="quick-wine-mode" data-option="performanceMode" aria-label="${tx('Wine FPS target')}">${launchFields.find(f => f.key === 'performanceMode')!.choices!.map(([value,label]) => `<option value="${esc(value)}"${(state.config.launch.performanceMode === 'adaptive' ? 'performance' : state.config.launch.performanceMode) === value ? ' selected' : ''}>${tx(label)}</option>`).join('')}</select>`)}
     ${row(t('Preset'), preset.hint, preset.control, overrides)}
     ${row(t('Console profile'), t('Series S uses less video memory. Series X shows more detail.'),
       renderSegmentedHtml('option', 'console', state.config.launch.console, [

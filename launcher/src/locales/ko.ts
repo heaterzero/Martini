@@ -1695,6 +1695,8 @@ export default {
   "Wine selects a conservative starting quality and can adapt DLSS during gameplay. RR and frame generation are off in these presets. Saved Manual choices are unchanged.": "Wine selects a conservative starting quality and can adapt DLSS during gameplay. RR and frame generation are off in these presets. Saved Manual choices are unchanged.",
   "Output size; automatic quality accounts for it.": "Output size; automatic quality accounts for it.",
   "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.": "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.",
+  "Automatic and Quality monitor 30 native FPS, Balanced 45, and Performance 60. These are diagnostic targets, not caps or guarantees. Graphics settings stay under your control; automatic resolution changes are paused during validation.": "자동 및 품질 모드는 네이티브 30 FPS, 균형 모드는 45 FPS, 성능 모드는 60 FPS를 모니터링합니다. 진단 목표이며 제한이나 보장이 아닙니다. 그래픽 설정은 사용자가 제어하며 검증 중 자동 해상도 변경은 중지됩니다.",
+  "Native FPS diagnostic targets, not caps or guarantees. Your graphics settings are preserved.": "네이티브 FPS 진단 목표이며 제한이나 보장이 아닙니다. 그래픽 설정은 유지됩니다.",
   "Wine FPS target": "Wine FPS target",
   "Wine is a fork of VODKA.": "Wine은 VODKA의 포크입니다.",
   "Updates are disabled in this development build.": "이 개발 빌드에서는 업데이트가 비활성화되어 있습니다.",

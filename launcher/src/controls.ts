@@ -84,7 +84,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'performanceMode',
     label: 'Wine FPS target',
-    description: 'Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.',
+    description: 'Automatic and Quality monitor 30 native FPS, Balanced 45, and Performance 60. These are diagnostic targets, not caps or guarantees. Graphics settings stay under your control; automatic resolution changes are paused during validation.',
     control: 'select',
     choices: [['automatic', 'Automatic (Recommended)'], ['quality', 'Quality · 30 FPS'], ['balanced', 'Balanced · 45 FPS'], ['performance', 'Performance · 60 FPS'], ['manual', 'Manual']],
   },
