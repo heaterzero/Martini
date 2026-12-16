@@ -116,7 +116,15 @@ pub(crate) fn times() -> bool {
 #[cold]
 #[inline(never)]
 fn times_init(on: &OnceLock<bool>) -> bool {
-    *on.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
+    *on.get_or_init(|| {
+        let enabled = std::env::var("LARP_CARD_TIMES").ok().as_deref().is_some_and(card_times_requested);
+        tracing::info!(enabled, "Martini GPU timestamp profiling (LARP_CARD_TIMES; queue durations overlap, not benchmark FPS)");
+        enabled
+    })
+}
+
+fn card_times_requested(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
 }
 
 /// Whether lists take timestamps at all in this run.
@@ -877,6 +885,8 @@ pub(crate) fn report() {
     let frames = FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
     let mut all: Vec<(f64, f64, f64, String)> = Vec::new();
     let mut queues = [(0.0, 0); 2];
+    let mut clock_valid = [false; 2];
+    let mut timestamp_stretches = [0u64; 2];
     // The draws again by the program of their last stage: one pixel
     // program is in many pipelines, each too light for the forty.
     let mut last_stage: std::collections::HashMap<String, f64> = Default::default();
@@ -884,6 +894,7 @@ pub(crate) fn report() {
     let mut stood: Vec<String> = Vec::new();
     for queue in 0..2 {
         let hz = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0);
+        clock_valid[queue] = hz.is_some();
         let gaps = between(queue, hz.map_or(0, |hz| hz * SENT_LATE_MS / 1000));
         let Some(sums) = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner()).take() else {
             continue;
@@ -892,6 +903,7 @@ pub(crate) fn report() {
             continue;
         };
         let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
+        timestamp_stretches[queue] = sums.values().map(|s| s.stretches).sum();
         queues[queue] = (sums.values().map(|s| ms(s.ticks)).sum::<f64>() / frames, sums.len());
         let tag = ["", " (compute queue)"][queue];
         for (name, s) in &sums {
@@ -969,6 +981,18 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    // A zero without landed timestamps is missing evidence, not free GPU work.
+    // Graphics and compute run concurrently; do not sum them into a frame duration.
+    tracing::info!(
+        frames,
+        graphics_clock_valid = clock_valid[0],
+        compute_clock_valid = clock_valid[1],
+        graphics_stretches = timestamp_stretches[0],
+        compute_stretches = timestamp_stretches[1],
+        graphics_ms = ?(clock_valid[0] && timestamp_stretches[0] > 0).then_some(queues[0].0),
+        compute_ms = ?(clock_valid[1] && timestamp_stretches[1] > 0).then_some(queues[1].0),
+        "Martini GPU timestamp coverage: landed lists, per presented frame; queues may overlap"
+    );
     crate::framewaits::report(frames);
     crate::tablefill::report(frames);
     crate::descriptor::stage::ways::report(frames);
@@ -1021,5 +1045,20 @@ pub(crate) fn program(stage: &str, hash: &str) -> Cow<'static, str> {
         Some(name) if times() => Cow::Owned(format!("{name} [{stage} {hash}]")),
         Some(name) => Cow::Owned(name.clone()),
         None => Cow::Owned(format!("{stage} {hash}")),
+    }
+}
+
+#[cfg(test)]
+mod martini_card_times_tests {
+    use super::card_times_requested;
+
+    #[test]
+    fn profiling_requires_an_explicit_affirmative_value() {
+        for value in ["1", "on", " TRUE ", "yes"] {
+            assert!(card_times_requested(value));
+        }
+        for value in ["", "0", "off", "false", "unknown"] {
+            assert!(!card_times_requested(value));
+        }
     }
 }
