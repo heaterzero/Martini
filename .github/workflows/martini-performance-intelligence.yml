@@ -1,4 +1,4 @@
-name: Martini Performance Intelligence - benchmark tests
+name: Martini Performance Intelligence - evidence and scheduler tests
 
 on:
   push:
@@ -20,3 +20,20 @@ jobs:
         with:
           node-version: '24'
       - run: node --test scripts/tests/benchmark.test.mjs
+
+  scheduler:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Rust scheduling and governor contracts
+        shell: powershell
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust toolchain unavailable.' }
+          cargo test --locked -p larp-gpu --lib list::thin::
+          if ($LASTEXITCODE -ne 0) { throw 'Scheduler tests failed.' }
+          cargo test --locked -p larp-gpu --lib adaptive_fps::
+          if ($LASTEXITCODE -ne 0) { throw 'Governor tests failed.' }

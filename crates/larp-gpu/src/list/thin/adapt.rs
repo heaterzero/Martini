@@ -38,6 +38,8 @@ pub(super) const WINDOW: Duration = Duration::from_millis(1000);
 /// What of a window is not counted: lists recorded before the switch are
 /// still being submitted.
 const SETTLE: Duration = Duration::from_millis(200);
+/// A pause is not a scheduling comparison. Restart the current trial on resume.
+const MAX_SAMPLE_GAP: Duration = Duration::from_secs(2);
 /// Windows of each way per trial.
 pub(super) const PAIRS: usize = 6;
 /// How long the better way is kept before the next trial.
@@ -123,18 +125,22 @@ pub(super) struct Verdict {
 
 /// Decides from pairs of (deferring, not) windows.
 pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
-    let mut ratios: Vec<f64> = pairs
-        .iter()
-        .filter_map(|(on, off)| {
-            let (a, b) = (on.score()?, off.score()?);
-            let (da, db) = (on.draws(), off.draws());
-            ((da - db).abs() <= LIKE_DRAWS * da.max(db)).then_some(a / b)
-        })
-        .collect();
+    // The controller produces at most PAIRS observations. Keep the verdict
+    // entirely in fixed storage rather than allocating on the present thread.
+    let mut storage = [0.0; PAIRS];
+    let mut n = 0;
+    for (on, off) in pairs {
+        let (Some(a), Some(b)) = (on.score(), off.score()) else { continue; };
+        let (da, db) = (on.draws(), off.draws());
+        if (da - db).abs() <= LIKE_DRAWS * da.max(db) && n < PAIRS {
+            storage[n] = a / b;
+            n += 1;
+        }
+    }
+    let ratios = &mut storage[..n];
     let wins = ratios.iter().filter(|&&r| r < 1.0 - MARGIN).count();
     let other_wins = ratios.iter().filter(|&&r| r > 1.0 / (1.0 - MARGIN)).count();
-    ratios.sort_by(f64::total_cmp);
-    let n = ratios.len();
+    ratios.sort_unstable_by(f64::total_cmp);
     let ratio = if n == 0 { 1.0 } else if n % 2 == 1 { ratios[n / 2] } else { (ratios[n / 2 - 1] + ratios[n / 2]) / 2.0 };
     // Most pairs, and at least half the trial's (a trial of few usable
     // pairs keeps the title's threads).
@@ -146,7 +152,10 @@ pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
 enum Phase {
     /// Trying: the window under way, deferring or not, and the windows so
     /// far (deferring's waits for its pair).
-    Trying { since: Instant, defer: bool, window: Window, waiting: Option<Window>, pairs: Vec<(Window, Window)> },
+    Trying {
+        since: Instant, defer: bool, window: Window, waiting: Option<Window>,
+        pairs: [(Window, Window); PAIRS], count: usize,
+    },
     /// Keeping a way until `until`.
     Keeping { until: Instant },
 }
@@ -164,11 +173,18 @@ pub(super) struct Adapt {
 }
 
 impl Adapt {
+    fn fresh_trial(now: Instant) -> Phase {
+        Phase::Trying {
+            since: now, defer: true, window: Window::default(), waiting: None,
+            pairs: [(Window::default(), Window::default()); PAIRS], count: 0,
+        }
+    }
+
     /// Starts trying at `now`, deferring first.
     pub(super) fn new(now: Instant) -> Self {
         Adapt {
             defer: true,
-            phase: Phase::Trying { since: now, defer: true, window: Window::default(), waiting: None, pairs: Vec::new() },
+            phase: Self::fresh_trial(now),
             last: None,
             last_ms: None,
             drawn: None,
@@ -187,42 +203,49 @@ impl Adapt {
     /// A frame presented at `now`, with `drawn` draws counted so far. A
     /// verdict when a trial ends.
     pub(super) fn frame(&mut self, now: Instant, drawn: u64) -> Option<Verdict> {
-        let ms = self.last.map(|l| now.saturating_duration_since(l).as_secs_f64() * 1000.0);
-        let draws = self.drawn.map(|d| drawn.saturating_sub(d) as f64);
-        let step = match (ms, self.last_ms) {
-            (Some(a), Some(b)) => Some((a - b).abs()),
-            _ => None,
-        };
-        self.last = Some(now);
-        self.last_ms = ms;
-        self.drawn = Some(drawn);
+        // Duplicate or out-of-order timestamps cannot advance a window.
+        if self.last.is_some_and(|last| now <= last) { return None; }
+        let previous = self.last.replace(now);
+        let old_drawn = self.drawn.replace(drawn);
+        let interrupted = previous.is_some_and(|last| now.duration_since(last) > MAX_SAMPLE_GAP)
+            || old_drawn.is_some_and(|old| drawn < old);
+        if interrupted {
+            self.last_ms = None;
+            if self.calibrating() {
+                self.defer = true;
+                self.phase = Self::fresh_trial(now);
+                return None;
+            }
+        }
+        let ms = previous.map(|last| now.duration_since(last).as_secs_f64() * 1000.0);
+        let draws = old_drawn.and_then(|old| drawn.checked_sub(old)).map(|d| d as f64);
         match &mut self.phase {
             Phase::Keeping { until } => {
                 if now >= *until {
                     self.defer = true;
-                    self.phase = Phase::Trying {
-                        since: now,
-                        defer: true,
-                        window: Window::default(),
-                        waiting: None,
-                        pairs: Vec::new(),
-                    };
+                    self.phase = Self::fresh_trial(now);
+                    self.last_ms = None;
                 }
                 None
             }
-            Phase::Trying { since, defer, window, waiting, pairs } => {
+            Phase::Trying { since, defer, window, waiting, pairs, count } => {
                 let into = now.saturating_duration_since(*since);
-                if let (Some(ms), Some(draws)) = (ms, draws)
-                    && into >= SETTLE
+                // Both ends of the interval must be outside the settling
+                // period. Never score jitter against a prior mode's frame.
+                if let (Some(ms), Some(draws), Some(start)) = (ms, draws, previous)
+                    && start.checked_duration_since(*since).is_some_and(|d| d >= SETTLE)
                 {
+                    let step = self.last_ms.map(|last| (ms - last).abs());
                     window.add(ms, step, draws);
+                    self.last_ms = Some(ms);
                 }
                 if into < WINDOW {
                     return None;
                 }
                 let done = std::mem::take(window);
                 if let Some(first) = waiting.take() {
-                    pairs.push(if *defer { (done, first) } else { (first, done) });
+                    pairs[*count] = if *defer { (done, first) } else { (first, done) };
+                    *count += 1;
                     // Reverse the order of the next pair in worker trials to
                     // reduce systematic time-order bias. Default mode unchanged.
                     if !self.alternate_order { *defer = !*defer; }
@@ -231,11 +254,12 @@ impl Adapt {
                     *defer = !*defer;
                 }
                 *since = now;
+                self.last_ms = None;
                 self.defer = *defer;
-                if pairs.len() < PAIRS {
+                if *count < PAIRS {
                     return None;
                 }
-                let v = verdict(pairs);
+                let v = verdict(&pairs[..*count]);
                 self.defer = v.defer;
                 let next = if v.pairs * 2 < PAIRS { RETRY } else { hold_duration() };
                 self.phase = Phase::Keeping { until: now + next };
@@ -443,6 +467,45 @@ mod tests {
         assert!(!s.calibrating()); assert_eq!(s.cap(),6);
         assert_eq!(s.frame(now+Duration::from_secs(61), 6000), None);
         assert!(s.calibrating()); assert_eq!(s.cap(),4);
+    }
+
+    #[test]
+    fn interrupted_trials_discard_old_pairs_and_counter_resets() {
+        let mut now = Instant::now();
+        let mut drawn = 0;
+        let mut a = Adapt::worker(now);
+        assert!(run(&mut a, &mut now, &mut drawn, 7.0, |_, _| (25.0, 6000)).is_empty());
+        now += Duration::from_secs(3);
+        assert_eq!(a.frame(now, drawn), None);
+        assert!(a.defer());
+        assert!(matches!(&a.phase, Phase::Trying { count: 0, waiting: None, .. }));
+        assert!(run(&mut a, &mut now, &mut drawn, 7.0, |_, _| (25.0, 6000)).is_empty());
+        now += Duration::from_millis(25);
+        assert_eq!(a.frame(now, 0), None);
+        assert!(matches!(&a.phase, Phase::Trying { count: 0, waiting: None, .. }));
+    }
+
+    #[test]
+    fn settling_and_duplicate_frames_do_not_contaminate_jitter() {
+        let now = Instant::now();
+        let mut a = Adapt::new(now);
+        assert_eq!(a.frame(now, 0), None);
+        assert_eq!(a.frame(now + Duration::from_millis(190), 6000), None);
+        assert_eq!(a.frame(now + Duration::from_millis(210), 12000), None);
+        assert_eq!(a.frame(now + Duration::from_millis(230), 18000), None);
+        assert_eq!(a.frame(now + Duration::from_millis(230), 24000), None);
+        assert_eq!(a.frame(now + Duration::from_millis(220), 24000), None);
+        if let Phase::Trying { window, .. } = &a.phase {
+            assert_eq!(window.frames, 1);
+            assert_eq!(window.steps_n, 0);
+            assert_eq!(window.draws, 6000.0);
+        } else { panic!("expected active trial"); }
+        assert_eq!(a.frame(now + Duration::from_millis(250), 24000), None);
+        if let Phase::Trying { window, .. } = &a.phase {
+            assert_eq!(window.frames, 2);
+            assert_eq!(window.steps_n, 1);
+            assert_eq!(window.steps, 0.0);
+        } else { panic!("expected active trial"); }
     }
 
     #[test]
