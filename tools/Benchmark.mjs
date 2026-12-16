@@ -31,7 +31,7 @@ export function hitchBreakdown(runs) {
 }
 export function compare(a,b) {
   const A=summarize(a),B=summarize(b);
-  const comparable = [...a,...b].every(r => Number.isFinite(r.limit) && r.limit === a[0].limit);
+  const comparable = [...a,...b].every(r => Number.isFinite(r.limit) && r.limit > 0 && r.limit === a[0].limit);
   if(!comparable) { A.perMin=null; B.perMin=null; }
   const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
   return { baseline:A, candidate:B, difference:delta, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
@@ -51,8 +51,19 @@ export function recommendation(result, qualityVerified = false) {
     return { verdict: 'hold', reason: 'Candidate exceeded the reported VRAM budget in at least one run.' };
   if (b.fps.max < a.fps.min || b.low.max < a.low.min || b.p99.min > a.p99.max || b.perMin.min > a.perMin.max)
     return { verdict: 'retain-baseline', reason: 'At least one candidate metric regressed beyond observed repeat ranges.' };
-  if (b.fps.min > a.fps.max && b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median)
+  const pacingNotWorse = b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median;
+  if (b.fps.min > a.fps.max && pacingNotWorse)
     return { verdict: 'candidate-for-confirmation', reason: 'Native FPS improved beyond observed repeat ranges without median pacing regressions. Confirm with another scene.' };
+  // Recognize a real pacing improvement even when throughput is unchanged.
+  // Require observed safety metrics on both sides; missing is not zero.
+  const pacingImproved = b.low.min > a.low.max || b.p99.max < a.p99.min || b.perMin.max < a.perMin.min;
+  const safePacingEvidence = a.drops?.min === 0 && a.drops?.max === 0 &&
+    b.drops?.min === 0 && b.drops?.max === 0 &&
+    a.min?.min >= 0 && b.min?.min >= 0 &&
+    a.pressure?.min >= 0 && b.pressure?.min >= 0 &&
+    b.pressure.max <= a.pressure.max;
+  if (safePacingEvidence && pacingImproved && pacingNotWorse && b.fps.median >= a.fps.median)
+    return { verdict: 'candidate-for-confirmation', reason: 'Pacing improved beyond observed repeat ranges without median FPS or other pacing regressions. Confirm with another scene.' };
   return { verdict: 'hold', reason: 'No unambiguous performance improvement; repeat or investigate tradeoffs.' };
 }
 // Select exactly one experimentally varied policy. The manifest's explicit

@@ -80,3 +80,26 @@ test('a hardlinked log is not a separate benchmark session', async t => {
   const manifest = {scene:'alias test',baseline:[run('run.log'),run('alias.log'),run('run.log')],candidate:[]};
   await assert.rejects(evaluateManifest(manifest,dir),/selected more than once/);
 });
+
+test('Martini-only benchmark recognizes pacing gains at unchanged throughput with complete safety evidence',()=>{
+ const a=runs([30,31,32]).map(r=>({...r,drops:0,pressure:0,min:300,p99:45,perMin:4}));
+ const b=a.map(r=>({...r,p99:30,perMin:1}));
+ assert.equal(recommendation(compare(a,b),true).verdict,'candidate-for-confirmation');
+ assert.equal(recommendation(compare(a,a),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b),false).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,fps:r.fps-1}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,p99:50}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,min:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:1}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:1}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,min:-1}))),true).verdict,'hold');
+});
+test('a disabled hitch threshold is not evidence of no hitches',()=>{
+ const a=runs([30,31,32],0),b=runs([40,41,42],0);
+ const r=compare(a,b);
+ assert.equal(r.hitchThresholdMs,null);
+ assert.equal(r.difference.perMin,null);
+ assert.equal(recommendation(r,true).verdict,'hold');
+});

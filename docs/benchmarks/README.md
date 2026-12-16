@@ -27,3 +27,13 @@ Source: developer-supplied indoor performance overlay photograph, outdoor gamepl
 Compare the same save/route, driver, game version, resolution, graphics settings and cache state. Record three or more warm runs per build, separately measure cold starts, and measure native FPS with frame generation disabled before testing generated output. Report each run, median and range, frame-time percentiles, 1%/0.1% lows, severe hitches, memory usage, crashes and visual regressions. Do not claim a speedup without matched measurements.
 
 The next development goals are smoother traversal, fewer severe hitches and consistent native 60 FPS where hardware permits; these are goals, not results.
+
+## Martini Performance Intelligence — development scope
+
+Use only Martini builds as the baseline and candidate. No sibling-project installations, benchmarks, or downloads are required. Retain the last validated Martini release as the reference. Record matched build identities, hardware and driver, settings, route, weather, cache state, and at least three separate sessions per group. Frame generation stays off for primary comparisons. Preserve the selected graphics quality; visual correctness and matched settings require human confirmation.
+
+The benchmark gate now also recognizes a pacing improvement at unchanged or improved median FPS, if the repeat ranges demonstrate better 1% low, p99 or hitch rate, the other pacing medians do not regress, and both groups report zero dropped records, nonnegative memory headroom and no increase in maximum texture pressure. A zero/missing hitch threshold is not valid evidence. This is a conservative candidate-for-confirmation, not statistical proof, an automatic runtime change, or a release decision. Confirm in another scene; measure cold starts separately.
+
+Development sequence: (1) offline evidence gate and tests; (2) bounded passive telemetry and correlation with optional PresentMon; (3) hardware/driver-scoped calibration for existing quality-preserving policies, with safe-boundary application and last-known-good rollback; (4) capability-gated memory, pipeline cache, streaming and shader experiments. Unknown, stale or contradictory data cannot authorize a change. Heavy GPU crash diagnostics remain development-only. Do not change graphics settings, bypass resource dependencies or automatically upload telemetry.
+
+The first change extends the existing benchmark rather than adding another advisor. Runtime integration, hardware validation, and measured FPS improvements remain unverified.
