@@ -1569,7 +1569,7 @@ fn presents_ahead_line() {
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> (f64, f64, f64) {
+fn card_clock_line(frames: f64, ms: f64) -> (f64, f64, f64, bool) {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1581,7 +1581,10 @@ fn card_clock_line(frames: f64, ms: f64) -> (f64, f64, f64) {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    (busy, behind, graphics.max(compute))
+    // Zero idle time is ambiguous when clock threads are unavailable. Require
+    // positive observed clock intervals for the passive bottleneck detector.
+    let observed = idle > 0.0 || both > 0.0 || graphics > 0.0 || compute > 0.0;
+    (busy, behind, graphics.max(compute), observed)
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -2353,15 +2356,24 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x8000_4005u32 as i32)).into());
             }
         }
-        // Query the actual selected device once, rather than using a guessed GPU tier.
+        // Query memory architecture once on the actual device, even with
+        // fixed graphics settings. Cache the result for passive detection.
+        let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+        let memory_arch = device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1,
+            (&raw mut arch).cast(), size_of_val(&arch) as u32).ok()
+            .map(|_| (arch.UMA.as_bool(), arch.CacheCoherentUMA.as_bool()));
+        crate::adaptive_fps::set_memory_architecture(memory_arch);
+        tracing::info!(?memory_arch, shared_memory_mib = desc.SharedSystemMemory >> 20,
+            dedicated_memory_mib = desc.DedicatedVideoMemory >> 20,
+            "Martini intelligence: actual adapter memory capabilities (capacity, not budget)");
+        // Other capabilities are queried only for the existing hardware-auto mode.
         // Unknown queries stay unknown; these facts do not enable new shader code.
         if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
-            let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
             let mut base = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
             let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
             let mut vrs = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
             let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
-            let uma = device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32).ok().map(|_| arch.UMA.as_bool());
+            let uma = memory_arch.map(|(uma, _)| uma);
             let binding = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut base).cast(), size_of_val(&base) as u32).ok().map(|_| base.ResourceBindingTier.0);
             let dxr = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut rt).cast(), size_of_val(&rt) as u32).ok().map(|_| rt.RaytracingTier.0);
             let vrs = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, (&raw mut vrs).cast(), size_of_val(&vrs) as u32).ok().map(|_| vrs.VariableShadingRateTier.0);
@@ -16026,7 +16038,9 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        let (card_busy, submission_idle, queue_wait) = card_clock_line(frames, ms);
+        let (card_busy, submission_idle, queue_wait, clock_observed) = card_clock_line(frames, ms);
+        crate::adaptive_fps::passive_second(fps, 1.0 / crate::frame::clock_interval().as_secs_f64(),
+            card_busy, ms, submission_idle, queue_wait, elapsed.as_secs_f64(), draws, clock_observed, dropped_count);
         crate::overlay::perf::second(card_busy, copy_mb);
         crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws, ms, submission_idle, queue_wait);
         crate::hostmem::second();
