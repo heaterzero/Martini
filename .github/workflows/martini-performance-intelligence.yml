@@ -2,7 +2,7 @@ name: Martini v0.4.0 Intelligence - Windows validation and portable development 
 
 on:
   push:
-    branches: [martini-performance-intelligence]
+    branches: [martini]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     # Build only in the owner's canonical repository. Do not publish releases automatically.
-    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-performance-intelligence'
+        if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini'
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
