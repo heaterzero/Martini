@@ -34,7 +34,22 @@ export function compare(a,b) {
   const comparable = [...a,...b].every(r => Number.isFinite(r.limit) && r.limit > 0 && r.limit === a[0].limit);
   if(!comparable) { A.perMin=null; B.perMin=null; }
   const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
-  return { baseline:A, candidate:B, difference:delta, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
+  const all = [...a,...b];
+  const longest = Math.max(...all.map(r=>r.duration));
+  const evidenceComplete = comparable && all.every(r=>r.exact === true && r.bad === 0 &&
+    r.timingVerified === true && Number.isSafeInteger(r.frames) && r.frames >= 100 &&
+    r.duration >= longest * 0.85);
+  return { baseline:A, candidate:B, difference:delta, evidenceComplete, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
+}
+// Both promotion paths and direct profile export must have measured safety data.
+function safeEvidence(result) {
+  const { baseline: a, candidate: b } = result;
+  const valid = m => m && [m.min,m.median,m.max].every(Number.isFinite) &&
+    m.min >= 0 && m.min <= m.median && m.median <= m.max;
+  return result.evidenceComplete === true &&
+    Number.isFinite(result.hitchThresholdMs) && result.hitchThresholdMs > 0 &&
+    [a,b].every(r=>['fps','low','p99','perMin','drops','min','pressure'].every(k=>valid(r[k])) &&
+      r.fps.min > 0 && r.low.min > 0 && r.p99.min > 0 && r.drops.max === 0);
 }
 // A conservative suggestion only. Reject an obvious regression; do not
 // call overlapping repeat ranges a win or silently change game settings.
@@ -47,8 +62,10 @@ export function recommendation(result, qualityVerified = false) {
     return { verdict: 'retain-baseline', reason: 'Candidate introduced or increased dropped draws.' };
   if (a.pressure && b.pressure && b.pressure.min > a.pressure.max)
     return { verdict: 'retain-baseline', reason: 'Candidate increased texture pressure beyond observed repeat ranges.' };
-  if (a.min && b.min && a.min.min >= 0 && b.min.min < 0)
-    return { verdict: 'hold', reason: 'Candidate exceeded the reported VRAM budget in at least one run.' };
+  if (!safeEvidence(result))
+    return { verdict: 'hold', reason: 'Complete comparable timing, zero observed drops, nonnegative budget headroom and texture pressure are required in both groups.' };
+  if (b.pressure.max > a.pressure.max)
+    return { verdict: 'hold', reason: 'Candidate texture pressure exceeded the baseline maximum.' };
   if (b.fps.max < a.fps.min || b.low.max < a.low.min || b.p99.min > a.p99.max || b.perMin.min > a.perMin.max)
     return { verdict: 'retain-baseline', reason: 'At least one candidate metric regressed beyond observed repeat ranges.' };
   const pacingNotWorse = b.low.median >= a.low.median && b.p99.median <= a.p99.median && b.perMin.median <= a.perMin.median;
@@ -57,12 +74,7 @@ export function recommendation(result, qualityVerified = false) {
   // Recognize a real pacing improvement even when throughput is unchanged.
   // Require observed safety metrics on both sides; missing is not zero.
   const pacingImproved = b.low.min > a.low.max || b.p99.max < a.p99.min || b.perMin.max < a.perMin.min;
-  const safePacingEvidence = a.drops?.min === 0 && a.drops?.max === 0 &&
-    b.drops?.min === 0 && b.drops?.max === 0 &&
-    a.min?.min >= 0 && b.min?.min >= 0 &&
-    a.pressure?.min >= 0 && b.pressure?.min >= 0 &&
-    b.pressure.max <= a.pressure.max;
-  if (safePacingEvidence && pacingImproved && pacingNotWorse && b.fps.median >= a.fps.median)
+  if (pacingImproved && pacingNotWorse && b.fps.median >= a.fps.median)
     return { verdict: 'candidate-for-confirmation', reason: 'Pacing improved beyond observed repeat ranges without median FPS or other pacing regressions. Confirm with another scene.' };
   return { verdict: 'hold', reason: 'No unambiguous performance improvement; repeat or investigate tradeoffs.' };
 }
@@ -70,7 +82,9 @@ export function recommendation(result, qualityVerified = false) {
 // confirmation is a user attestation, not a measurement of visual quality.
 // Do not emit a usable tuning profile from mixed builds or incomplete evidence.
 export function tuningProfile(result, manifest) {
-  if (manifest.profileMeasurementsVerified !== true || manifest.visualQualityVerified !== true) return null;
+  if (manifest.profileMeasurementsVerified !== true || manifest.visualQualityVerified !== true ||
+      manifest.matchedSettingsVerified !== true || manifest.frameGenerationDisabled !== true ||
+      !safeEvidence(result) || result.candidate.pressure.max > result.baseline.pressure.max) return null;
   const a = validateProfile(manifest.baselineProfile), b = validateProfile(manifest.candidateProfile);
   if (!a || !b || a.adaptiveQuality || b.adaptiveQuality || a.frameTiming !== b.frameTiming || a.gpuTiming !== b.gpuTiming) return null;
   if (Object.keys(a).filter(k => a[k] !== b[k]).length !== 1) return null;
@@ -94,7 +108,7 @@ export async function evaluateManifest(manifest, base) {
   const html=await readFile(new URL('./Frame-Report.html',import.meta.url),'utf8');
   const code=html.match(/<script id="engine">([\s\S]*?)<\/script>/)?.[1];
   if(!code) throw Error('Missing report parser.');
-  const {loadLog,aggregate}=vm.runInNewContext(code+'\n;({loadLog,aggregate})',{TextDecoder});
+  const {loadLog,aggregate,measureRoute}=vm.runInNewContext(code+'\n;({loadLog,aggregate,measureRoute})',{TextDecoder});
   const seen=new Set();
   const readGroup=async group=>{
     if(!Array.isArray(group)||group.length<3) throw Error('Provide at least three distinct sessions in each group.');
@@ -117,7 +131,12 @@ export async function evaluateManifest(manifest, base) {
       const a=aggregate(s,r.skip,r.seconds);
       if(!a || a.duration < r.seconds*.85) throw Error('Insufficient complete windows for requested route: '+log);
       if(a.bad) throw Error('Malformed or incomplete timing record: '+log);
-      runs.push({...a,build:s.id});
+      // Keep descriptive results for legacy logs, but only promote with verified
+      // route coverage, raw positive intervals and explicit native-mode evidence.
+      let measured;
+      try { measured=measureRoute(s,r.skip,r.seconds); } catch { /* incomplete evidence: hold */ }
+      runs.push(measured ? {...measured,events:a.events,clamped:a.clamped,kept:a.kept,build:s.id,timingVerified:true}
+        : {...a,build:s.id,timingVerified:false});
     }
     return runs;
   };

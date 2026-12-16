@@ -171,6 +171,13 @@ pub(crate) fn classify(fps:f64, target:f64, busy:f64, ms:f64, behind:f64, queue_
     if busy<80. && behind>=ms*0.1 { return Bottleneck::SubmissionIdle; }
     Bottleneck::Unknown
 }
+// Interim conservative gate: a completely empty clock cannot support active
+// quality learning. A separate coverage heartbeat is still required to admit
+// valid fully occupied zero-idle intervals.
+pub(crate) fn classify_observed(observed: bool, fps:f64, target:f64, busy:f64, ms:f64, behind:f64, queue_wait:f64) -> Bottleneck {
+    if !observed { Bottleneck::Unknown } else { classify(fps,target,busy,ms,behind,queue_wait) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
     Change(usize),
@@ -348,6 +355,18 @@ mod tests {
         assert_eq!(run(&mut g,t,101,115,2,20.,99.),None);
         assert_eq!(g.observe(t+Duration::from_secs(116),1,2,None,4,0),None);
         assert_eq!(run(&mut g,t,117,130,2,20.,99.),None);
+    }
+    #[test] fn empty_clock_cannot_drive_active_scale_search() {
+        let t=Instant::now();
+        let mut g=Governor::default();
+        for i in 0..16 {
+            let bottleneck=classify_observed(false,30.,60.,100.,33.333,0.,0.);
+            let sample=(!matches!(bottleneck,Bottleneck::Unknown|Bottleneck::QueueWait))
+                .then_some((30.,100.,60.,5000.));
+            assert_eq!(g.observe(t+Duration::from_secs(i),1,3,sample,4,0),None);
+        }
+        assert_eq!(classify_observed(true,30.,60.,100.,33.333,0.,0.),Bottleneck::GpuQueued);
+        assert_eq!(classify_observed(false,60.,60.,100.,16.667,0.,0.),Bottleneck::Unknown);
     }
     #[test] fn queue_waits_are_not_gpu_saturation_evidence() {
         assert_eq!(classify(25.,30.,99.,40.,0.,12.),Bottleneck::QueueWait);

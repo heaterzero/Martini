@@ -126,14 +126,14 @@ fn adaptive_blocked() -> bool {
 
 /// Sample the existing native present and queued-work counters, once per second.
 /// A reset is requested only through the already installed title hook.
-pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, draws: f64, ms:f64, behind:f64, queue_wait:f64) {
+pub(crate) fn adaptive_second(fps: f64, busy: f64, seconds: f64, dropped: u64, draws: f64, ms:f64, behind:f64, queue_wait:f64, clock_observed:bool) {
     if !adaptive_enabled() { return; }
     let backend = asked_upscaler();
     if !adaptive_backend(backend) || (backend == DLSS && crate::adaptive_fps::persisted_veto()) { return; }
     static GOVERNOR: OnceLock<Mutex<crate::adaptive_fps::Governor>> = OnceLock::new();
     let Ok(mut governor) = GOVERNOR.get_or_init(|| Mutex::new(Default::default())).try_lock() else { return; };
-    use crate::adaptive_fps::{Action, Bottleneck, classify, index, scale};
-    let bottleneck = classify(fps, adaptive_target(), busy, ms, behind, queue_wait);
+    use crate::adaptive_fps::{Action, Bottleneck, classify_observed, index, scale};
+    let bottleneck = classify_observed(clock_observed, fps, adaptive_target(), busy, ms, behind, queue_wait);
     static PREVIOUS: AtomicU32 = AtomicU32::new(u32::MAX);
     if PREVIOUS.swap(bottleneck as u32, Relaxed) != bottleneck as u32 {
         tracing::info!(?bottleneck, "Wine Auto: queued-work bottleneck estimate");

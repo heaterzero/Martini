@@ -16042,7 +16042,7 @@ impl Meter {
         crate::adaptive_fps::passive_second(fps, 1.0 / crate::frame::clock_interval().as_secs_f64(),
             card_busy, ms, submission_idle, queue_wait, elapsed.as_secs_f64(), draws, clock_observed, dropped_count);
         crate::overlay::perf::second(card_busy, copy_mb);
-        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws, ms, submission_idle, queue_wait);
+        crate::dlss::adaptive_second(fps, card_busy, elapsed.as_secs_f64(), dropped_count, draws, ms, submission_idle, queue_wait, clock_observed);
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);
