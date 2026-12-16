@@ -253,6 +253,21 @@ fn worker_candidates(full: usize) -> [usize; 2] {
     let three_quarters = (full * 3 / 4).max(1);
     [half, if three_quarters == half || three_quarters >= full { 0 } else { three_quarters }]
 }
+// Retest the other supported counts against the current incumbent rather
+// than discarding a previously selected count at every hold boundary.
+fn worker_challengers(full: usize, incumbent: usize) -> [usize; 2] {
+    let [half, three_quarters] = worker_candidates(full);
+    let mut out = [0; 2];
+    let mut i = 0;
+    for count in [half, three_quarters, full] {
+        if count != 0 && count != incumbent && !out.contains(&count) && i < out.len() {
+            out[i] = count;
+            i += 1;
+        }
+    }
+    out
+}
+
 fn worker_winner(v: Verdict) -> Option<bool> {
     if v.pairs < 4 || !v.ratio.is_finite() { return None; }
     if v.wins * 3 >= v.pairs * 2 && v.ratio < 1.0 - MARGIN { Some(true) }
@@ -271,10 +286,12 @@ pub(super) struct WorkerSearch {
 }
 impl WorkerSearch {
     pub(super) fn new(now: Instant, full: usize, learned: Option<usize>) -> Self {
-        let candidates = worker_candidates(full);
-        let learned = learned.filter(|&n| n == full || candidates.contains(&n) && n != 0);
-        Self { full, incumbent: learned.unwrap_or(full), candidates, index:0,
-            comparison: if learned.is_none() { Some(Adapt::worker(now)) } else { None },
+        let supported = worker_candidates(full);
+        let learned = learned.filter(|&n| n == full || supported.contains(&n) && n != 0);
+        let incumbent = learned.unwrap_or(full);
+        let candidates = worker_challengers(full, incumbent);
+        Self { full, incumbent, candidates, index:0,
+            comparison: if learned.is_none() && candidates[0] != 0 { Some(Adapt::worker(now)) } else { None },
             hold_until: now + Duration::from_secs(60), complete: true }
     }
     pub(super) fn cap(&self) -> usize {
@@ -302,8 +319,14 @@ impl WorkerSearch {
             Some(self.complete.then_some(self.incumbent))
         } else {
             if now >= self.hold_until {
-                self.incumbent = self.full; self.index = 0; self.complete = true;
-                self.comparison = Some(Adapt::worker(now));
+                self.candidates = worker_challengers(self.full, self.incumbent);
+                self.index = 0;
+                self.complete = true;
+                if self.candidates[0] != 0 {
+                    self.comparison = Some(Adapt::worker(now));
+                } else {
+                    self.hold_until = now + hold_duration();
+                }
             }
             None
         }
@@ -369,6 +392,48 @@ mod tests {
         }
         assert_eq!(result, Some(None));
         assert_eq!(search.cap(), 8);
+    }
+
+    #[test]
+    fn worker_challengers_exclude_incumbent_and_include_full_pool() {
+        assert_eq!(worker_challengers(8, 8), [4, 6]);
+        assert_eq!(worker_challengers(8, 6), [4, 8]);
+        assert_eq!(worker_challengers(8, 4), [6, 8]);
+        assert_eq!(worker_challengers(2, 1), [2, 0]);
+        assert_eq!(worker_challengers(1, 1), [0, 0]);
+        for full in 2..=32 {
+            for incumbent in [full, worker_candidates(full)[0], worker_candidates(full)[1]] {
+                if incumbent == 0 { continue; }
+                let challengers = worker_challengers(full, incumbent);
+                assert!(challengers.iter().all(|&n| n == 0 || (n <= full && n != incumbent)));
+                if incumbent != full { assert!(challengers.contains(&full)); }
+                assert!(challengers[1] == 0 || challengers[0] != challengers[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn worker_retrial_retains_incumbent_when_tied_and_can_recover_full_pool() {
+        for (full_is_better, expected) in [(false, 6), (true, 8)] {
+            let mut now = Instant::now();
+            let mut drawn = 0;
+            let mut search = WorkerSearch::new(now, 8, Some(6));
+            now += Duration::from_secs(61);
+            assert_eq!(search.frame(now, drawn), None);
+            let mut result = None;
+            for _ in 0..2500 {
+                let ms = match (full_is_better, search.cap()) {
+                    (true, 8) => 20,
+                    (true, 4) => 35,
+                    _ => 25,
+                };
+                now += Duration::from_millis(ms);
+                drawn += 6000;
+                if let Some(r) = search.frame(now, drawn) { result = Some(r); break; }
+            }
+            assert_eq!(search.cap(), expected);
+            assert_eq!(result, Some(if full_is_better { Some(8) } else { None }));
+        }
     }
 
     #[test]
