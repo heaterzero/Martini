@@ -23,3 +23,7 @@ Port bounded asynchronous logging and native exception/exit handling from [VODKA
 ## Descriptor publication and hot-path reuse
 
 Port the coordinated draw/descriptor group from pinned VODKA 0.7.6, including [placeholder and generation correctness](https://github.com/skuza-oss/vodka/commit/b3fd72215214ec8db28e6ca8864eac633f7f73b3) and [CPU preparation caching](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307). The three descriptor files matched the ancestor. The local draw delta (in-place joined range union and regression test) is preserved exactly, rather than silently replacing it with the upstream alternative. Full compile and resource lifetime/visual verification are required before release.
+
+## Windows integration correction
+
+Run [49759694892](https://github.com/heaterzero/Martini/actions/runs/49759694892) failed at Rust compilation with three E0425 errors in `placement.rs`: upstream audio/topology code called `larp_gpu::list::set_stream_topology`, which belongs to the upstream stream-yield controller not ported into Martini. Remove those three notifications, retaining physical-core detection, audio worker sizing, affinity selection and the existing Martini translator scheduler. Do not introduce an inert compatibility stub or enable unvalidated stream yielding to hide the missing dependency. All preceding packaging and benchmark checks passed in that run. Full Windows validation is required again.
