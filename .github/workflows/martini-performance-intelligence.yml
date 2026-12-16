@@ -1,8 +1,8 @@
-name: Martini v0.4.0 Intelligence - Windows validation and portable development build
+name: Martini v0.4.1 Native performance diagnostics - Windows validation and portable development build
 
 on:
   push:
-    branches: [martini]
+    branches: [martini, martini-v0.4.1]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     # Build only in the owner's canonical repository. Do not publish releases automatically.
-    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini'
+    if: github.repository == 'heaterzero/Martini' && (github.ref == 'refs/heads/martini' || github.ref == 'refs/heads/martini-v0.4.1')
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -106,7 +106,7 @@ jobs:
       - name: Export Martini-branded release archive
         run: |
           .\scripts\export-martini-alpha.ps1
-          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.4.0-Alpha-Windows-x64.zip'
+          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.4.1-Alpha-Windows-x64.zip'
           $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
           $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
@@ -117,14 +117,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Final Martini executable identity check failed.' }
       - name: Record development build identity
         run: |
-          $manifest = [ordered]@{ version = '0.4.0'; sourceCommit = $env:GITHUB_SHA; workflowRun = $env:GITHUB_RUN_ID; kind = 'development-candidate'; hardwarePerformanceVerified = $false; fullAuditComplete = $false }
+          $manifest = [ordered]@{ version = '0.4.1'; sourceCommit = $env:GITHUB_SHA; workflowRun = $env:GITHUB_RUN_ID; kind = 'development-candidate'; hardwarePerformanceVerified = $false; fullAuditComplete = $false }
           $manifest | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath 'dist\martini-release\BUILD-MANIFEST.json'
       - uses: actions/upload-artifact@v4
         if: success() && github.event_name != 'pull_request'
         with:
-          name: Martini-INTELLIGENCE-DEV-${{ github.sha }}-Windows-x64
+          name: Martini-NATIVE-DEV-${{ github.sha }}-Windows-x64
           path: |
-            dist/martini-release/Martini-0.4.0-Alpha-Windows-x64.zip
+            dist/martini-release/Martini-0.4.1-Alpha-Windows-x64.zip
             dist/martini-release/SHA256SUMS.txt
             dist/martini-release/BUILD-MANIFEST.json
           if-no-files-found: error
