@@ -19,3 +19,7 @@ From [19c68e65a6e15afc6266d1edb721d3fd12d00022](https://github.com/skuza-oss/vod
 ## Asynchronous logging and crash reporting
 
 Port bounded asynchronous logging and native exception/exit handling from [VODKA 3f1f5ef0](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307), pinned at 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc. Four imported files matched the common ancestor blob in the Martini baseline. Integrate flush/exit hooks into Martini's CLI and lifecycle without removing its PGO final profile writer or build identity. Upstream bounded error draining and crash-safe output tests are retained. Native crash and pipe backpressure validation remain required.
+
+## Descriptor publication and hot-path reuse
+
+Port the coordinated draw/descriptor group from pinned VODKA 0.7.6, including [placeholder and generation correctness](https://github.com/skuza-oss/vodka/commit/b3fd72215214ec8db28e6ca8864eac633f7f73b3) and [CPU preparation caching](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307). The three descriptor files matched the ancestor. The local draw delta (in-place joined range union and regression test) is preserved exactly, rather than silently replacing it with the upstream alternative. Full compile and resource lifetime/visual verification are required before release.
