@@ -31,3 +31,21 @@ Design a passive classifier with timestamped windows, missing-data/low-confidenc
 - https://learn.microsoft.com/en-gb/windows/win32/direct3d12/residency
 - https://learn.microsoft.com/en-us/gaming/gdk/docs/features/console/storage/directstorage/directstorage-overview
 - https://github.com/microsoft/DirectStorage/blob/main/Docs/DeveloperGuidance.md
+
+## Reviewed technical guidance and implementation decisions (2026-12-15)
+
+| Evidence | Application to Martini |
+| --- | --- |
+| [Windows CPU Analysis](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis), [Intel VTune threading analysis](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2026-0/threading-analysis.html) | Distinguish ready, running, blocked and spinning threads; worker count alone is not CPU efficiency. |
+| [PIX timing captures](https://devblogs.microsoft.com/pix/timing-captures/), [NVIDIA Nsight Systems analysis guide](https://docs.nvidia.com/nsight-systems/AnalysisGuide/index.html) | Correlate submission, execution, file I/O, residency and presentation; account for HAGS visibility limitations and capture overhead. |
+| [AMD RDNA performance guide](https://gpuopen.com/learn/rdna-performance-guide/), [Radeon GPU Profiler](https://gpuopen.com/rgp/) | Audit async overlap, occupancy, cache/bandwidth contention and barriers on supported hardware. Do not assume queue overlap always speeds execution. |
+| [D3D12 multi-engine synchronization](https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization), [queue clock calibration](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-getclockcalibration) | Keep fences and dependencies correct; use calibrated GPU/CPU clocks, queue-specific timestamps and supported query types before correlating durations. |
+| [DXGI budget structure](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/ns-dxgi1_4-dxgi_query_video_memory_info), [residency](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency) | Distinguish installed memory from changing process budget; observe residency events, not just allocation totals. |
+| [Console DirectStorage](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/console/storage/directstorage/directstorage-overview), [PC DirectStorage guidance](https://github.com/microsoft/DirectStorage/blob/main/Docs/DeveloperGuidance.md) | Maintain codec compatibility; optimize existing request queues before attempting new decode paths. |
+| [PSO cache sample](https://learn.microsoft.com/en-us/samples/microsoft/directx-graphics-samples/d3d12-pipeline-state-cache-sample-win32/) | Evaluate existing cache and driver/device compatibility before changing caching policy. |
+
+### Latest implementation checkpoint
+- Fence timing diagnostics now explicitly count and report discarded pending samples on overflow; the bounded buffer and existing runtime scheduling remain unchanged. Added regression case for overflow and retention of the latest signal.
+- The F9 median and storage latency percentile selection changes preserve their existing definitions. These are diagnostic-cost improvements, not evidence of faster gameplay.
+- Rust toolchain is unavailable in the current editing environment; added tests require CI or a compatible local compiler. Do not certify Windows execution or hardware improvements until validated.
+- Next implementation: bounded passive capture and reliable sample correlation, followed by measured CPU/GPU scheduling and resource policy changes. No formal A/B testing, no silent quality reductions, no changes to public releases.
