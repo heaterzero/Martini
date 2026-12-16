@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation, evaluateManifest } from '../../tools/Benchmark.mjs';
-const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,low:f-5,p99:25,perMin:2,min:300,limit}));
+const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,frames:f*120,exact:true,bad:0,timingVerified:true,low:f-5,p99:25,perMin:2,min:300,drops:0,pressure:0,limit}));
 test('compares medians with observed ranges, not pooled FPS',()=>{
  const r=compare(runs([40,42,60]),runs([43,45,46]));
  assert.deepEqual(r.baseline.fps,{median:42,min:40,max:60});
  assert.equal(r.difference.fps,3);assert.equal(r.difference.low,3);assert.equal(r.hitchThresholdMs,65);
 });
 test('missing metrics remain unknown and incompatible hitch thresholds are suppressed',()=>{
- const r=compare(runs([30,31,32]),runs([31,33,35],100));
+ const r=compare(runs([30,31,32]).map(r=>({...r,drops:undefined})),runs([31,33,35],100));
  assert.equal(r.baseline.drops,null);assert.equal(r.difference.drops,null);assert.equal(r.difference.perMin,null);
  assert.throws(()=>summarize(runs([40,41])),/three/);
  assert.throws(()=>summarize(runs([40,0,41])),/Invalid/);
@@ -35,7 +35,7 @@ test('recommendations require visual verification and non-overlapping FPS ranges
 test('measured tuning exports only a single varied policy from matching builds and verified comparisons',()=>{
  const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'auto',frameTiming:true,gpuTiming:false,adaptiveQuality:false,tlasCache:false};
  const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['a'],candidateBuilds:['a']};
- const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
+ const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,matchedSettingsVerified:true,frameGenerationDisabled:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
  assert.deepEqual(tuningProfile(result,manifest),{version:1,verdict:'candidate-for-confirmation',profile:manifest.candidateProfile});
  assert.equal(tuningProfile(result,{...manifest,profileMeasurementsVerified:false}),null);
  assert.equal(tuningProfile(result,{...manifest,baselineProfile:{...profile,adaptiveQuality:true},candidateProfile:{...manifest.candidateProfile,adaptiveQuality:true}}),null);
@@ -79,4 +79,56 @@ test('a hardlinked log is not a separate benchmark session', async t => {
   const run = name=>({log:name,session:1,skip:0,seconds:5});
   const manifest = {scene:'alias test',baseline:[run('run.log'),run('alias.log'),run('run.log')],candidate:[]};
   await assert.rejects(evaluateManifest(manifest,dir),/selected more than once/);
+});
+
+test('Martini-only benchmark recognizes pacing gains at unchanged throughput with complete safety evidence',()=>{
+ const a=runs([30,31,32]).map(r=>({...r,drops:0,pressure:0,min:300,p99:45,perMin:4}));
+ const b=a.map(r=>({...r,p99:30,perMin:1}));
+ assert.equal(recommendation(compare(a,b),true).verdict,'candidate-for-confirmation');
+ assert.equal(recommendation(compare(a,a),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b),false).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,fps:r.fps-1}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,p99:50}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,min:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:undefined}))),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,drops:1}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,pressure:1}))),true).verdict,'retain-baseline');
+ assert.equal(recommendation(compare(a,b.map(r=>({...r,min:-1}))),true).verdict,'hold');
+});
+test('a disabled hitch threshold is not evidence of no hitches',()=>{
+ const a=runs([30,31,32],0),b=runs([40,41,42],0);
+ const r=compare(a,b);
+ assert.equal(r.hitchThresholdMs,null);
+ assert.equal(r.difference.perMin,null);
+ assert.equal(recommendation(r,true).verdict,'hold');
+});
+
+test('throughput winners require the same complete safety evidence as pacing winners',()=>{
+ const a=runs([30,31,32]), b=runs([40,41,42]);
+ const change=(rs,patch)=>rs.map(r=>({...r,...patch}));
+ for(const [left,right] of [
+   [change(a,{drops:undefined}),b],
+   [a,change(b,{min:undefined})],
+   [a,change(b,{pressure:undefined})],
+   [change(a,{drops:1}),change(b,{drops:1})],
+   [change(a,{min:-1}),change(b,{min:-1})],
+   [a,change(b,{timingVerified:false})],
+   [a,change(b,{frames:99})],
+   [a,change(b,{duration:50})],
+   [a,change(b,{bad:1})],
+   [a,change(b,{exact:false})],
+   [a,change(b,{pressure:-1})],
+ ]) assert.equal(recommendation(compare(left,right),true).verdict,'hold');
+ assert.equal(recommendation(compare(a,b),true).verdict,'candidate-for-confirmation');
+});
+test('direct profile export fails closed on unknown safety or missing matched attestation',()=>{
+ const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'auto',frameTiming:true,gpuTiming:false,adaptiveQuality:false,tlasCache:false};
+ const result={...compare(runs([30,31,32]),runs([40,41,42])),baselineBuilds:['a'],candidateBuilds:['a']};
+ const manifest={visualQualityVerified:true,profileMeasurementsVerified:true,matchedSettingsVerified:true,frameGenerationDisabled:true,baselineProfile:profile,candidateProfile:{...profile,pipelineWorkers:'2'}};
+ assert.ok(tuningProfile(result,manifest));
+ assert.equal(tuningProfile({...result,evidenceComplete:false},manifest),null);
+ assert.equal(tuningProfile({...result,candidate:{...result.candidate,drops:null}},manifest),null);
+ assert.equal(tuningProfile(result,{...manifest,matchedSettingsVerified:false}),null);
+ assert.equal(tuningProfile(result,{...manifest,frameGenerationDisabled:false}),null);
 });

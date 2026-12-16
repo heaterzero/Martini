@@ -169,7 +169,7 @@ impl Runner {
                         output.note(format!("Wine calibration profile directory: {}",learning_base.display()));
                     }
                 } else {
-                    output.note(format!("Wine Auto: {} native FPS target (60 cap), {}, {} seed, texture drop {}, AF {}; backend selected by runtime, RR/FG off. Saved settings unchanged.", plan.target, plan.console, plan.quality, plan.texture, plan.anisotropy));
+                    output.note(format!("Martini Intelligence: {} native FPS diagnostic target; quality lock preserves selected console, scale, cap, textures and graphics features. Automatic resolution changes and learned policy reuse are suspended for validation.", plan.target));
                 }
             }
             if config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()).is_some_and(|l| l.veto) {

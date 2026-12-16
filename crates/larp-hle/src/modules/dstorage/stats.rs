@@ -258,19 +258,52 @@ mod on {
         bytes as f64 / 1e6
     }
 
+    /// Preserve the existing floor-index percentiles while avoiding a full sort.
+    fn latency_spread(us: &mut [u32]) -> Option<[u32; 3]> {
+        let last = us.len().checked_sub(1)?;
+        let median = (last as f64 * 0.5) as usize;
+        let p99 = (last as f64 * 0.99) as usize;
+        let worst = *us.iter().max()?;
+        let (lower, value, _) = us.select_nth_unstable(p99);
+        let p99_value = *value;
+        let median_value = if median == p99 {
+            p99_value
+        } else {
+            *lower.select_nth_unstable(median).1
+        };
+        Some([median_value, p99_value, worst])
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn latency_spread_matches_sorted_reference() {
+        for n in [0usize, 1, 2, 3, 99, 100, 101, 4096] {
+            let mut samples: Vec<u32> = (0..n).map(|i| (i * 37 % 101) as u32).collect();
+            let mut reference = samples.clone();
+            reference.sort_unstable();
+            let expected = n.checked_sub(1).map(|last| [
+                reference[(last as f64 * 0.5) as usize],
+                reference[(last as f64 * 0.99) as usize],
+                reference[last],
+            ]);
+            assert_eq!(latency_spread(&mut samples), expected);
+        }
+        assert_eq!(latency_spread(&mut [u32::MAX, 0, u32::MAX]), Some([u32::MAX; 3]));
+    }
+
     /// Median, 99th percentile and worst, in ms, and how many.
     fn spread(list: &Mutex<Vec<u32>>) -> String {
         let mut us = std::mem::take(&mut *list.lock().unwrap_or_else(|e| e.into_inner()));
         if us.is_empty() {
             return "none".into();
         }
-        us.sort_unstable();
-        let at = |q: f64| f64::from(us[((us.len() - 1) as f64 * q) as usize]) / 1e3;
+        let [median, p99, worst] = latency_spread(&mut us).expect("nonempty latency samples");
+        let ms = |v| f64::from(v) / 1e3;
         format!(
             "median {:.2} ms, 99% {:.1}, worst {:.1} ({})",
-            at(0.5),
-            at(0.99),
-            at(1.0),
+            ms(median),
+            ms(p99),
+            ms(worst),
             us.len()
         )
     }

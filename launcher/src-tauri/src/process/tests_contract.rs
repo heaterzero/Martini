@@ -40,7 +40,7 @@ type Env = BTreeMap<&'static str, &'static str>;
 // argv/environment oracle, not filtered out of the upstream assertions.
 fn wine_common(mut env: Env, gameplay: bool) -> Env {
     env.extend([
-        ("VODKA_ADAPTIVE_FPS", if gameplay { "1" } else { "0" }),
+        ("VODKA_ADAPTIVE_FPS", "0"),
         ("VODKA_ADAPTIVE_TARGET", if gameplay { "30" } else { "0" }),
         ("VODKA_HARDWARE_AUTO", "0"),
         ("VODKA_AUTO_REJECT_ADAPTER", ""),

@@ -332,6 +332,7 @@ fn end() {
         let result = unsafe { __llvm_profile_write_file() };
         tracing::info!(result, "Wine PGO: final profile write (0 means success)");
     }
+    larp_core::logging::shutdown();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

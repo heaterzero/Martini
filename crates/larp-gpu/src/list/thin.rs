@@ -406,7 +406,7 @@ impl Front {
             ready.idle != 0
         };
         if wake {
-            if WORKER_SWEEP.get().is_some() { WORK.notify_all(); } else { WORK.notify_one(); }
+            wake_workers(1);
         }
     }
 
@@ -886,8 +886,13 @@ fn boost_owner(rec: &Recording) {
     }
 }
 
+// A restricted pool shares a condition variable with parked workers, so
+// notify_one alone can wake the wrong worker. With all workers eligible,
+// avoid a broadcast for each individual chunk. A concurrent cap change
+// holds READY and broadcasts itself, so it cannot lose a queued handoff.
 fn wake_workers(wake_count: usize) {
-    if wake_count > 1 || (wake_count == 1 && WORKER_SWEEP.get().is_some()) {
+    let restricted = WORKER_SWEEP.get().is_some_and(|&full| WORKER_CAP.load(Relaxed) < full);
+    if wake_count > 1 || (wake_count == 1 && restricted) {
         WORK.notify_all();
     } else if wake_count == 1 {
         WORK.notify_one();

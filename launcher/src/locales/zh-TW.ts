@@ -1724,6 +1724,8 @@ export default {
   "Wine selects a conservative starting quality and can adapt DLSS during gameplay. RR and frame generation are off in these presets. Saved Manual choices are unchanged.": "Wine selects a conservative starting quality and can adapt DLSS during gameplay. RR and frame generation are off in these presets. Saved Manual choices are unchanged.",
   "Output size; automatic quality accounts for it.": "Output size; automatic quality accounts for it.",
   "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.": "Automatic targets 30 native FPS with hardware-based quality. Quality uses a higher starting quality when possible; Balanced targets 45 and Performance targets 60. Targets are not guarantees. Automatic presets keep RR and frame generation off; Manual restores custom settings.",
+  "Automatic and Quality monitor 30 native FPS, Balanced 45, and Performance 60. These are diagnostic targets, not caps or guarantees. Graphics settings stay under your control; automatic resolution changes are paused during validation.": "自動和畫質模式監測 30 原生 FPS，平衡模式監測 45，效能模式監測 60。這些是診斷目標，而非上限或保證。圖形設定由你控制；驗證期間暫停自動解析度調整。",
+  "Native FPS diagnostic targets, not caps or guarantees. Your graphics settings are preserved.": "原生 FPS 診斷目標，而非上限或保證。保留你的圖形設定。",
   "Wine FPS target": "Wine FPS target",
   "Wine is a fork of VODKA.": "Wine 是 VODKA 的一個分支。",
   "Updates are disabled in this development build.": "此開發版本已停用更新。",

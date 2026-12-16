@@ -1,0 +1,131 @@
+name: Martini v0.4.0 Intelligence - Windows validation and portable development build
+
+on:
+  push:
+    branches: [martini-performance-intelligence]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: martini-performance-intelligence-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    # Build only in the owner's canonical repository. Do not publish releases automatically.
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-performance-intelligence'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Set up pinned frontend tools and report compiler
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm installation failed.' }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust toolchain unavailable.' }
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Rust compiler unavailable.' }
+      - name: Check release version consistency before expensive builds
+        run: |
+          $expected = (Get-Content -Raw -LiteralPath 'launcher/package.json' | ConvertFrom-Json).version
+          $versions = [ordered]@{
+              'launcher/package.json' = $expected
+              'launcher/src-tauri/tauri.conf.json' = (Get-Content -Raw -LiteralPath 'launcher/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+              'CHANGELOG.md' = ([regex]::Match((Get-Content -Raw -LiteralPath 'CHANGELOG.md'), '(?m)^## (\d\S*)')).Groups[1].Value
+          }
+          foreach ($path in @('launcher/src-tauri/Cargo.toml', 'launcher/src-tauri/Cargo.lock')) {
+              $packages = @((Get-Content -LiteralPath $path -Raw) -csplit '(?m)^(?=\[)' | Where-Object { $_ -cmatch '^(?:\[package\]|\[\[package\]\])\s' -and $_ -cmatch '(?m)^name\s*=\s*"larp-launcher"\s*$' })
+              if ($packages.Count -ne 1 -or $packages[0] -cnotmatch '(?m)^version\s*=\s*"([^"]+)"\s*$') { throw "Expected one larp-launcher version in $path" }
+              $versions[$path] = $Matches[1]
+          }
+          if ($expected -notmatch '^\d+\.\d+\.\d+$' -or @($versions.Values | Where-Object { $_ -isnot [string] -or $_ -cne $expected }).Count) {
+              throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
+          }
+          Write-Host "All five release version declarations agree: $expected"
+      - name: Verify exact stock shader sources and replacements
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Packaging regression checks
+        run: .\scripts\tests\build-release.ps1
+      - name: Martini executable export regression checks
+        run: |
+          python -B -m unittest discover -s scripts/tests -p test_rename_portable.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Martini export tests failed.' }
+      - name: Issue handling regression checks
+        run: |
+          node --test scripts/tests/issue-logs.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Issue handling tests failed.' }
+      - name: Benchmark evidence regression tests
+        run: |
+          node --test scripts/tests/benchmark.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Benchmark evidence tests failed.' }
+      - name: Runtime, compatibility and launcher regression tests
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Join-Path $PWD 'ci\verified-stock-shaders')
+          try { .\scripts\check.ps1 -Scope Full }
+          finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+      - name: Build verified portable development package
+        run: .\scripts\build-release.ps1 -SkipInstaller -UseVerifiedStockShaders
+      - name: Validate exact staged replacements and executable identity
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Join-Path $PWD 'dist\vodka-win64\shader-replace')
+          try {
+            cargo test --locked -p larp-gpu --test v072_cache_compat
+            if ($LASTEXITCODE -ne 0) { throw 'Staged shader compatibility failed.' }
+          } finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+          $zip = Get-Item -LiteralPath 'dist\vodka-win64.zip'
+          $sums = Get-Content -LiteralPath 'dist\SHA256SUMS.txt'
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $entry = @($sums | Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+\*?vodka-win64\.zip$' })
+          if ($entry.Count -ne 1 -or $entry[0].Substring(0,64).ToLowerInvariant() -cne $actual) { throw 'Portable archive SHA-256 mismatch.' }
+          # The existing verifier requires a portable marker. Create it only
+          # in a temporary extracted copy, without modifying the release ZIP.
+          $stage = Join-Path $env:RUNNER_TEMP ('martini-verify-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          $exe = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'vodka.exe')
+          if ($exe.Count -ne 1) { throw 'Expected one packaged runtime executable.' }
+          $portable = $exe[0].DirectoryName
+          $marker = Join-Path $portable 'vodka-portable.txt'
+          if (-not (Test-Path -LiteralPath $marker)) { New-Item -Path $marker -ItemType File | Out-Null }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $portable -ExpectedCommit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged executable identities failed validation.' }
+      - name: Test inherited Linux archive helper offline
+        run: |
+          python -B -m unittest discover -s linux/tests -p test_package.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Linux archive helper regression tests failed.' }
+      - name: Export Martini-branded release archive
+        run: |
+          .\scripts\export-martini-alpha.ps1
+          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.4.0-Alpha-Windows-x64.zip'
+          $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
+          $stage = Join-Path $env:RUNNER_TEMP ('martini-names-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          New-Item -Path (Join-Path $stage 'vodka-portable.txt') -ItemType File -Force | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
+          if ($LASTEXITCODE -ne 0) { throw 'Final Martini executable identity check failed.' }
+      - name: Record development build identity
+        run: |
+          $manifest = [ordered]@{ version = '0.4.0'; sourceCommit = $env:GITHUB_SHA; workflowRun = $env:GITHUB_RUN_ID; kind = 'development-candidate'; hardwarePerformanceVerified = $false; fullAuditComplete = $false }
+          $manifest | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath 'dist\martini-release\BUILD-MANIFEST.json'
+      - uses: actions/upload-artifact@v4
+        if: success() && github.event_name != 'pull_request'
+        with:
+          name: Martini-INTELLIGENCE-DEV-${{ github.sha }}-Windows-x64
+          path: |
+            dist/martini-release/Martini-0.4.0-Alpha-Windows-x64.zip
+            dist/martini-release/SHA256SUMS.txt
+            dist/martini-release/BUILD-MANIFEST.json
+          if-no-files-found: error
+          retention-days: 14
