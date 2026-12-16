@@ -138,17 +138,17 @@ pub(super) fn wine_plan(config: &mut Config, hardware: &crate::hardware::Hardwar
                         *config = trial_config;
                     }
                 } else if let Some(p) = &mut plan {
-                    p.learning = crate::auto_profile::learning(base, config, hardware, p, root, pixels, changes);
+                    // Do not admit legacy learned decisions during evidence validation.
+                    p.learning = None;
                 }
                 config.launch.auto_plan = plan;
                 if let Some(plan) = &config.launch.auto_plan {
-                    config.launch.console = plan.console.into();
-                    if let Some(cores) = hardware.physical_cores {
-                        let fast = hardware.efficiency_classes.as_ref().and_then(|c| c.last()).map_or(cores, |(_, n)| *n);
-                        config.launch.translator_workers = fast.min(cores).min(hardware.logical_cores).clamp(1, 8).to_string();
+                    if plan.trial.is_some() {
+                        config.launch.console = plan.console.into();
+                        config.launch.anisotropy_floor = plan.anisotropy.into();
+                        config.launch.use_mfg_unlocker = false;
                     }
-                    config.launch.anisotropy_floor = plan.anisotropy.into();
-                    config.launch.use_mfg_unlocker = false;
+                    // Runtime Auto already selects bounded translator workers.
                 }
             }
         }

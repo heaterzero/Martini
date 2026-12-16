@@ -165,15 +165,9 @@ pub(super) fn build(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     child.env("LARP_LOG", "info").env("NO_COLOR", "1");
-    // Always override inherited adaptive FPS, including offline early returns.
-    child.env(
-        "VODKA_ADAPTIVE_FPS",
-        if kind == Kind::Play && (config.launch.performance_mode == "adaptive" || crate::auto_profile::target(&config.launch.performance_mode).is_some()) {
-            "1"
-        } else {
-            "0"
-        },
-    );
+    // Freeze automatic resolution transitions until their cost and evidence
+    // coverage are validated. Retain saved modes and the independent FPS target.
+    child.env("VODKA_ADAPTIVE_FPS", "0");
     child.env("VODKA_ADAPTIVE_TARGET", if kind == Kind::Play {
         crate::auto_profile::target(&config.launch.performance_mode).unwrap_or(0).to_string()
     } else { "0".into() });
@@ -326,7 +320,8 @@ pub(super) fn build(
     } else {
         Values::new()
     };
-    let xess_fg_mult = if launch.auto_plan.is_none() && saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
+    let visual_trial = launch.auto_plan.as_ref().is_some_and(|p| p.trial.is_some());
+    let xess_fg_mult = if !visual_trial && saved_settings.get("frame_generator").map(String::as_str) == Some("xess")
     {
         match ctx
             .inherited("LARP_FRAME_GENERATION")
@@ -345,7 +340,7 @@ pub(super) fn build(
         if kind == Kind::Play {
             child.env("LARP_XESS_FG", mult);
         }
-    } else if launch.auto_plan.is_none() {
+    } else if !visual_trial {
         match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
             Ok(Some(mfg)) => {
                 child.env("LARP_MFG_UNLOCKER", mfg);

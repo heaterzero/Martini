@@ -135,17 +135,13 @@ impl LaunchOptions {
     /// Apply only to the launch snapshot, never the saved manual preferences.
     pub(crate) fn apply_performance_mode(&mut self, logical_cores: usize) {
         if self.performance_mode == "manual" { return; }
-        self.texture_stability = "streaming".into();
-        self.history_guard = "on".into();
-        self.pressure_recovery = "on".into();
-        self.pipeline_workers = if logical_cores <= 8 { "1" } else { "auto" }.into();
-        self.translator_workers = "auto".into();
-        self.submission_strategy = "auto".into();
-        self.stream_budget = None;
-        self.card_budget = None;
-        self.kept_mips_mb = None;
-        self.adaptive_quality = self.performance_mode == "adaptive" || crate::auto_profile::target(&self.performance_mode).is_some();
-        self.tlas_cache = false;
+        // Automatic is scheduling-only. Respect explicit worker choices, budgets,
+        // texture policy, feature settings and the user's saved visual selection.
+        if self.pipeline_workers == "auto" && logical_cores <= 8 {
+            self.pipeline_workers = "1".into();
+        }
+        self.adaptive_quality = false; // Freeze voluntary texture reductions; retain manual opt-in.
+        self.tlas_cache = false; // Unvalidated cache must not become an automatic policy.
     }
 }
 
@@ -618,15 +614,15 @@ mod tests {
         automatic.apply_performance_mode(8);
         assert_eq!(automatic.console, saved.console);
         assert_eq!(automatic.resolution, saved.resolution);
-        assert_eq!(automatic.texture_stability, "streaming");
+        assert_eq!(automatic.texture_stability, "strict");
         assert_eq!(automatic.pipeline_workers, "1");
-        assert_eq!(automatic.stream_budget, None);
-        assert!(automatic.adaptive_quality);
+        assert_eq!(automatic.stream_budget, Some(2048));
+        assert!(!automatic.adaptive_quality);
         assert_eq!(saved.stream_budget, Some(2048));
         let mut adaptive = saved.clone();
         adaptive.performance_mode = "adaptive".into();
         adaptive.apply_performance_mode(16);
-        assert!(adaptive.adaptive_quality);
+        assert!(!adaptive.adaptive_quality);
         assert_eq!(adaptive.pipeline_workers, "auto");
         let mut manual = saved;
         manual.performance_mode = "manual".into();

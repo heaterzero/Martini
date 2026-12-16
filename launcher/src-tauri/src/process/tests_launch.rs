@@ -774,7 +774,7 @@ fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
 }
 
     #[test]
-    fn adaptive_fps_environment_is_only_enabled_for_adaptive_play() {
+    fn intelligence_freezes_automatic_scale_across_modes_and_actions() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut cfg = shader_config(root);
@@ -785,11 +785,7 @@ fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
                 for kind in [Kind::Play, Kind::Shaders, Kind::Profile] {
                     for warp in [None, Some(std::ffi::OsStr::new("1"))] {
                         let child = prepare_command_for_adapter(&cfg, root, kind, warp).unwrap();
-                        let expected = if mode != "manual" && kind == Kind::Play {
-                            "1"
-                        } else {
-                            "0"
-                        };
+                        let expected = "0";
                         assert_eq!(child_env(&child, "VODKA_ADAPTIVE_FPS"), Some(expected.as_ref()));
                         let target = if kind == Kind::Play { crate::auto_profile::target(mode).unwrap_or(0) } else { 0 }.to_string();
                         assert_eq!(child_env(&child, "VODKA_ADAPTIVE_TARGET"), Some(std::ffi::OsStr::new(&target)));

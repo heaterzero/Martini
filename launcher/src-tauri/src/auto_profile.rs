@@ -104,6 +104,12 @@ impl GraphicsTrial {
 
 impl Plan {
     pub(crate) fn apply_env(&self, child: &mut Command) {
+        // Automatic scheduling does not own visual settings. Explicit isolated
+        // graphics trials retain their contract; learned visual choices stay dormant.
+        if self.trial.is_none() {
+            child.env("VODKA_ADAPTIVE_FPS", "0");
+            return;
+        }
         // Use the runtime's initialized-backend selection, not a vendor guess.
         // Keep the title's supported cap separate from the optimization target.
         child.env("LARP_UPSCALER", "auto")
@@ -584,6 +590,10 @@ mod tests {
         assert_eq!(seed("quality", Some(32*G), Some(4*G), Some(3840*2160)).unwrap().texture,"1");
         let mut command = Command::new("unused");
         b.apply_env(&mut command);
-        assert_eq!(command.get_envs().find(|(k,_)| *k == "LARP_FRAME_RATE").unwrap().1.unwrap(), "60");
+        let env: std::collections::BTreeMap<_,_> = command.get_envs().collect();
+        assert_eq!(env.get(std::ffi::OsStr::new("VODKA_ADAPTIVE_FPS")).copied().flatten(), Some(std::ffi::OsStr::new("0")));
+        for key in ["LARP_UPSCALER", "LARP_UPSCALER_SCALE", "LARP_TEXTURE_DETAIL", "LARP_FRAME_RATE", "LARP_FRAME_GENERATION", "LARP_RR", "LARP_XESS_FG", "VODKA_AUTO_LEARN_LEVEL"] {
+            assert!(!env.contains_key(std::ffi::OsStr::new(key)), "automatic changed {key}");
+        }
     }
 }
