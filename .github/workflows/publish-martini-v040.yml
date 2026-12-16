@@ -1,0 +1,109 @@
+name: Publish verified Martini v0.4.0 Alpha
+
+# One fixed, already successful build. Never publish arbitrary branch contents.
+on:
+  push:
+    branches: [martini]
+    paths: ['.github/workflows/publish-martini-v040.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: martini-v040-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: heaterzero/Martini
+      VERIFIED_SHA: 1435f9546909902b0fd29d125d6786dac56837d5
+      VERIFIED_RUN: '49766817914'
+      ARTIFACT_ID: '16986511387'
+      TAG: v0.4.0-alpha
+      ZIP: Martini-0.4.0-Alpha-Windows-x64.zip
+    steps:
+      - name: Verify exact source run and unexpired artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$VERIFIED_RUN" | jq -e --arg sha "$VERIFIED_SHA" '.head_sha == $sha and .head_branch == "martini" and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg sha "$VERIFIED_SHA" --argjson run "$VERIFIED_RUN" '.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == "sha256:212de17b6145160d3f5c019a39a7eed42f8dc2d1eb03f61de8d8f7211042f71e"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49766817914
+          name: Martini-INTELLIGENCE-DEV-1435f9546909902b0fd29d125d6786dac56837d5-Windows-x64
+          path: verified
+      - name: Verify exact ZIP, checksums and build manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd verified
+          test -f "$ZIP"
+          test -f SHA256SUMS.txt
+          test -f BUILD-MANIFEST.json
+          python - <<'PY'
+          import json, os, pathlib, re
+          name = os.environ["ZIP"]
+          raw = pathlib.Path("SHA256SUMS.txt").read_bytes()
+          assert re.fullmatch(rb"[0-9a-fA-F]{64}  " + re.escape(name.encode()) + rb"\r?\n", raw)
+          manifest = json.loads(pathlib.Path("BUILD-MANIFEST.json").read_text(encoding="utf-8-sig"))
+          assert manifest["version"] == "0.4.0"
+          assert manifest["sourceCommit"] == os.environ["VERIFIED_SHA"]
+          assert str(manifest["workflowRun"]) == os.environ["VERIFIED_RUN"]
+          assert manifest["kind"] == "development-candidate"
+          assert manifest["hardwarePerformanceVerified"] is False
+          assert manifest["fullAuditComplete"] is False
+          PY
+          sha256sum --strict --check SHA256SUMS.txt
+      - name: Publish pinned testing alpha after verifying uploaded assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd verified
+          if gh release view "$TAG" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Existing release or tag; refusing to overwrite."
+            exit 1
+          fi
+          cat > /tmp/martini-notes.md <<'EOF'
+          ## Intelligence — public testing alpha
+
+          Martini v0.4.0 introduces a consolidated Windows development baseline focused on stability, native frame delivery and graphical fidelity.
+
+          ### Highlights
+          - Quality ownership: normal automatic modes preserve selected visual settings and memory budgets. Automatic resolution changes and unvalidated learned policies are suspended.
+          - Stronger benchmark evidence checks and conservative rejection of unsafe tuning recommendations.
+          - Selectively integrated VODKA 0.7.6 query pooling, upload staging, topology-aware audio scheduling, storage retry and memory-budget safeguards.
+          - Descriptor publication, generation-aware caching and resource-lifetime improvements; bounded asynchronous logging and crash-safe shutdown.
+          - Martini-branded portable executables, launcher refinements, localized diagnostic descriptions and full source-commit identification.
+
+          ### Validation and limitations
+          The exact Windows build passed runtime, launcher, benchmark and compatibility regression checks, verified stock shader replacements, portable executable identity and archive checksum validation. This is a **testing alpha**, not a completed performance audit. Matched gameplay benchmarks, transition-stall repairs, remaining GPU batching, shader profiling and full hardware-aware automation are outstanding. No native FPS improvement or absence of rendering defects is claimed.
+
+          ### Installation
+          Download the Windows x64 ZIP and SHA256SUMS.txt, verify the archive with PowerShell Get-FileHash -Algorithm SHA256, extract into a separate writable directory and run martini-launcher.exe. Keep the adjacent martini.exe and bundled shader replacements together. Back up saves, settings and mods. Use legally obtained game files.
+
+          Exact source: https://github.com/heaterzero/Martini/tree/1435f9546909902b0fd29d125d6786dac56837d5
+
+          Successful CI: https://github.com/heaterzero/Martini/actions/runs/49766817914
+
+          Martini is a GPL-3.0-or-later fork of VODKA. See the source repository for upstream attribution and third-party notices.
+          EOF
+          gh release create "$TAG" "$ZIP" SHA256SUMS.txt BUILD-MANIFEST.json --target "$VERIFIED_SHA" --title "Martini v0.4.0 Alpha — Intelligence" --draft --prerelease --notes-file /tmp/martini-notes.md
+          actual=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          sums=$(sha256sum SHA256SUMS.txt | cut -d' ' -f1)
+          manifest=$(sha256sum BUILD-MANIFEST.json | cut -d' ' -f1)
+          # Verify all three server-side asset digests before making the draft public.
+          gh release view "$TAG" --json databaseId,isDraft,isPrerelease,targetCommitish | jq -e --arg sha "$VERIFIED_SHA" '.isDraft and .isPrerelease and .targetCommitish == $sha'
+          release_id=$(gh release view "$TAG" --json databaseId --jq '.databaseId')
+          gh api "repos/$GH_REPO/releases/$release_id" | jq -e --arg zip "$ZIP" --arg sha "$actual" --arg sums "$sums" --arg manifest "$manifest" '.draft == true and .prerelease == true and (.assets | length == 3) and any(.assets[]; .name == $zip and .digest == ("sha256:" + $sha) and .state == "uploaded") and any(.assets[]; .name == "SHA256SUMS.txt" and .digest == ("sha256:" + $sums) and .state == "uploaded") and any(.assets[]; .name == "BUILD-MANIFEST.json" and .digest == ("sha256:" + $manifest) and .state == "uploaded")'
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.draft == false and .prerelease == true'
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg sha "$VERIFIED_SHA" '.object.type == "commit" and .object.sha == $sha'
