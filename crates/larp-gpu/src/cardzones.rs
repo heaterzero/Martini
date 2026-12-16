@@ -124,7 +124,7 @@ fn times_init(on: &OnceLock<bool>) -> bool {
 }
 
 fn card_times_requested(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+    !value.is_empty() && value != "0"
 }
 
 /// Whether lists take timestamps at all in this run.
@@ -1053,11 +1053,11 @@ mod martini_card_times_tests {
     use super::card_times_requested;
 
     #[test]
-    fn profiling_requires_an_explicit_affirmative_value() {
-        for value in ["1", "on", " TRUE ", "yes"] {
+    fn profiling_preserves_existing_environment_semantics() {
+        for value in ["1", "on", "2", "yes"] {
             assert!(card_times_requested(value));
         }
-        for value in ["", "0", "off", "false", "unknown"] {
+        for value in ["", "0"] {
             assert!(!card_times_requested(value));
         }
     }
