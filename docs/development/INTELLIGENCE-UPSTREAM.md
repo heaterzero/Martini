@@ -15,3 +15,7 @@ These are selective file-level ports, not a wholesale merge. Existing Martini re
 ## Bounded storage retry and budget accounting
 
 From [19c68e65a6e15afc6266d1edb721d3fd12d00022](https://github.com/skuza-oss/vodka/commit/19c68e65a6e15afc6266d1edb721d3fd12d00022) (skuzadev; archive recovery cases credit Elijah-J, PR #2619): adopt read retry once on Windows resource exhaustion, resume only at the unread suffix, and release disposable decoded cache entries while preserving active Arcs. Retain Martini's RAM hysteresis. Add admitted-copy accounting to heap growth, ignore zero-budget samples for pressure inference, and preserve guarded mip publication. No stream-yield/translator scheduler coupling or mip iterator rewrite is included here. Tests imported; hardware validation pending.
+
+## Asynchronous logging and crash reporting
+
+Port bounded asynchronous logging and native exception/exit handling from [VODKA 3f1f5ef0](https://github.com/skuza-oss/vodka/commit/3f1f5ef0b625c9fe0b32136827f2479e39a6f307), pinned at 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc. Four imported files matched the common ancestor blob in the Martini baseline. Integrate flush/exit hooks into Martini's CLI and lifecycle without removing its PGO final profile writer or build identity. Upstream bounded error draining and crash-safe output tests are retained. Native crash and pipe backpressure validation remain required.
