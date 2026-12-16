@@ -1,0 +1,33 @@
+# Martini Runtime Optimization — research and validation gates
+
+Status: research and initial source changes; not a measured performance release. Work on martini-overlay-redesign, preserve public downloads. Formal per-optimization A/B testing is excluded at owner request.
+
+## Reproduction notes
+Owner reports Series S profile at 1440p output, approximately 380p internal needed for stable 30 FPS; approximately 720p internal sustained 30 FPS walking but dropped during fast driving. Exact dimensions, configuration, binary and frame-generation state require capture. Driving is a regression case, not the primary or sole benchmark.
+
+## CPU efficiency
+Existing DirectStorage workers already account for logical parallelism, installed memory and E-core placement, with burst helpers on smaller hosts. Do not blindly add threads. Measure runnable/blocked CPU threads, queue age, depth, decode time by codec, staging refusals, lock waits and per-frame command preparation. Audit worker scheduling and cache hits before changing the worker policy. Preserve priority fairness, ordered completion, staging limits, cancellation and worker-spawn failure handling.
+Console BCPack/DEFLATE are not interchangeable with PC GDeflate/Zstd. GPU decode needs a compatible implementation and byte-exact tests, plus GPU contention and upload measurements; no forced conversion of game assets.
+
+## GPU efficiency
+Trace graphics/compute/copy queues, CPU submission gaps, fence waits, upload bytes, shader creation/cache misses and present waits. Existing submitahead is opt-in and requires late submission; GPU timing may change the available path. Record the active path. Do not remove required barriers, reorder dependent commands, or change resource lifetimes without validation. Batch only independent work; async compute must show useful overlap rather than contention. Separate output-resolution costs from internal-resolution costs and native frames from generated presents.
+
+## Dynamic resource measurement and management
+Reuse cardmem/pager/hostmem counters; track DXGI budget and usage, streaming target, refused allocations, resident and staged bytes, system RAM/commit pressure, cache misses and evictions. Budget is not installed VRAM; it changes during gameplay.
+Design a passive classifier with timestamped windows, missing-data/low-confidence state, multiple simultaneous bottlenecks and sustained evidence. Never infer a bottleneck from FPS or utilization alone. Only later connect bounded actions, with cooldown, hysteresis, user opt-in for quality reductions and safe fallbacks. Existing far-texture pressure thinning and optional quality governor are separate policies: audit both before claiming Quality Lock, retain a safe failure path under hard memory exhaustion.
+
+## Capture and tests
+- Opt-in bounded trace with monotonic times and frame/request/submission IDs where available; count dropped telemetry, export off the hot path, avoid private data, disable by default. Existing diagnostics report aggregated storage phases and frame waits; these are not a complete per-frame causal trace.
+- Synthetic tests: bursts, slow reads, mixed codecs, worker starvation, failed spawn, queue order, dependency chains, delayed fences, allocation failure, budget oscillation, invalid/stale samples, overflow and concurrent shutdown.
+- Windows regression tests and D3D12 validation for resource state, queue ordering and lifetime changes. Use PIX timing captures or Nsight Systems on compatible hardware, validate capture compatibility and overhead; never use debug-layer timing as normal performance.
+- Gameplay captures: indoors, walking, fast driving, dense scenes and menus; record settings, build, driver, cache state, native frame-time percentiles, GPU queues, memory, crashes and artifacts. 30 FPS requires ~33.3 ms per frame; 60 requires ~16.7 ms. No formal A/B toggling; no improvement claims without suitable measured evidence.
+- Launcher: suspend nonessential motion and polling during gameplay, retain lifecycle and recovery monitoring. F10 redesign first, F9 second; static/opaque first, animations undecided, optional translucency toggle/opacity later with opaque fallback.
+- Initial commits reduce F9 median and DirectStorage diagnostic percentile sorting; regression tests added but Windows compilation and runtime validation are outstanding. No FPS gains claimed.
+
+## Technical references
+- https://learn.microsoft.com/en-us/windows/win32/direct3dtools/pix/articles/timing-captures/pix-timing-captures
+- https://docs.nvidia.com/nsight-systems/AnalysisGuide/
+- https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/ns-dxgi1_4-dxgi_query_video_memory_info
+- https://learn.microsoft.com/en-gb/windows/win32/direct3d12/residency
+- https://learn.microsoft.com/en-us/gaming/gdk/docs/features/console/storage/directstorage/directstorage-overview
+- https://github.com/microsoft/DirectStorage/blob/main/Docs/DeveloperGuidance.md
