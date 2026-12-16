@@ -209,7 +209,7 @@ pub(crate) fn reached(fence: usize, value: u64) {
         return;
     }
     let mut fences = FENCES.lock().unwrap_or_else(|e| e.into_inner());
-    let Fences { pending, sums } = &mut *fences;
+    let Fences { pending, sums, .. } = &mut *fences;
     pending.retain(|&(f, v, since)| {
         if f != fence || v > value {
             return true;
