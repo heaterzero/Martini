@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     # Build only in the owner's canonical repository. Do not publish releases automatically.
-        if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini'
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini'
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
