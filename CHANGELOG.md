@@ -1,5 +1,11 @@
 # Martini changelog
 
+## 0.4.1 - Native performance diagnostic development candidate
+
+- Report validity and coverage of asynchronous per-pipeline GPU timestamp samples separately for graphics and compute queues.
+- Document native 1440p Series S and native 1080p Series X observational baselines and diagnostic capture instructions.
+- Preserve the existing rendering paths and quality settings. No measured native FPS improvement, completed optimization audit, or hardware validation is claimed.
+
 ## 0.4.0 - Intelligence development candidate
 
 - Fail closed on incomplete benchmark and clock evidence; reject unsafe automatic recommendations and profile exports.
