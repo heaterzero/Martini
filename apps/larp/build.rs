@@ -47,6 +47,9 @@ fn main() {
 /// so it cannot ship an executable left over from an earlier build.
 fn build_id() {
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=VODKA_SOURCE_COMMIT");
+    let commit = std::env::var("VODKA_SOURCE_COMMIT").unwrap_or_else(|_| "dev".into());
+    println!("cargo:rustc-env=VODKA_SOURCE_COMMIT={commit}");
     let id = std::env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
     println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
 }

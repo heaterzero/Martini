@@ -1,5 +1,15 @@
 # Martini changelog
 
+## 0.4.0 - Intelligence development candidate
+
+- Fail closed on incomplete benchmark and clock evidence; reject unsafe automatic recommendations and profile exports.
+- Keep selected visual settings and budgets under user control in normal Automatic mode; suspend automatic resolution changes and learned policy reuse pending validation.
+- Improve diagnostic target descriptions across all launcher locales.
+- Selectively integrate bounded query pooling, bulk upload staging, audio scheduling, storage retry and memory-budget guards from VODKA 0.7.6 with recorded provenance.
+- Preserve Martini-specific RAM hysteresis and guarded mip coverage; identify the full source commit in runtime logs and the development artifact manifest.
+
+This is a development checkpoint, not a completed audit or public release. Full Windows CI, packaging, transition tracing, further selective integration and matched hardware benchmarks are required. No native FPS gain is claimed. See [upstream integration ledger](docs/development/INTELLIGENCE-UPSTREAM.md).
+
 ## 0.3.0 - Signature development candidate
 
 - Refined launcher shell, compact graphics controls, Martini glass mark, title bar and sidebar.
