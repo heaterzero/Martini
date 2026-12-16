@@ -318,6 +318,26 @@ pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f
     ])
 }
 
+/// Select the same upper median as sorting, without sorting the entire graph.
+fn upper_median(samples: &mut [f32]) -> Option<f32> {
+    if samples.is_empty() {
+        return None;
+    }
+    let mid = samples.len() / 2;
+    Some(*samples.select_nth_unstable_by(mid, f32::total_cmp).1)
+}
+
+#[cfg(test)]
+#[test]
+fn upper_median_matches_sorted_graph() {
+    for n in [0usize, 1, 2, 3, 4, 119, 120, 121] {
+        let mut samples: Vec<f32> = (0..n).map(|i| (i * 37 % 53) as f32).collect();
+        let mut reference = samples.clone();
+        reference.sort_by(f32::total_cmp);
+        assert_eq!(upper_median(&mut samples), reference.get(n / 2).copied());
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn frame_lows_match_the_sorted_tail_across_cutoffs_and_ties() {
@@ -761,8 +781,7 @@ mod sampler {
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.
             let mut sorted: Vec<f32> = self.times.iter().copied().collect();
-            sorted.sort_by(f32::total_cmp);
-            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+            let median = super::upper_median(&mut sorted).unwrap_or(0.0);
             let top = longest.max(1000.0 / 30.0);
             let bars = self
                 .times
