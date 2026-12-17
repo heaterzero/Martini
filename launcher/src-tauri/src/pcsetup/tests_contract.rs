@@ -19,7 +19,7 @@ fn windows_check_ids_and_fix_metadata() {
         check_gpu(&facts),
         check_driver(&facts).unwrap(),
         check_preset(&facts, "series-x", "default").unwrap(),
-        pagefile_check(&facts, Some(String::new())),
+        pagefile_check(&facts, Some(Vec::new())),
         cpu_check("Unsupported CPU".into()),
         nvprofile_check(Some(2)),
         gpu_pref_check(Some("GpuPreference=1;")),
