@@ -15796,47 +15796,50 @@ impl Meter {
     /// one time to the next.
     fn intervals_line(&mut self) {
         let times = &mut self.intervals;
+        // A long stall can leave fewer than two intervals at the deadline.
+        // Carry those samples and their counters to the next complete report.
+        if times.len() < 2 {
+            return;
+        }
         let dropped = std::mem::take(&mut self.interval_drops);
         let health = std::mem::take(&mut self.interval_health);
         let fg_or_nr = std::mem::take(&mut self.interval_fg_or_nr);
-        if times.len() >= 2 {
-            // One optional batch per report. Keep order and microsecond precision
-            // before sorting. Consumers validate length and sum against the
-            // standard report that follows. No per-present I/O or extra timer.
-            if self.log_frame_samples {
-                tracing::info!("Wine calibration runtime: fg_or_nr={}", u8::from(fg_or_nr));
-                tracing::info!(
-                    "frame report v2: dropped={} indirect={} budget_samples={} min_headroom_mb={} peak_pressure={} hitch_ms={} samples_us={:?}",
-                    dropped,
-                    health.indirect,
-                    health.samples,
-                    health.min_room.map_or_else(|| "unknown".to_owned(), |v| v.to_string()),
-                    health.peak_pressure,
-                    hitch_threshold_us() / 1000,
-                    times,
-                );
-            }
-            let steps = &mut self.interval_steps;
-            frame_report::sort_for_summary(times, steps);
-            let at = |sorted: &[u32], share: f64| {
-                f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
-            };
+        // One optional batch per report. Keep order and microsecond precision
+        // before sorting. Consumers validate length and sum against the
+        // standard report that follows. No per-present I/O or extra timer.
+        if self.log_frame_samples {
+            tracing::info!("Wine calibration runtime: fg_or_nr={}", u8::from(fg_or_nr));
             tracing::info!(
-                "times between presents over {} frames: shortest {:.1} ms, median {:.1}, 95th percentile {:.1}, 99th \
-                 {:.1}, longest {:.1}; change from one to the next: median {:.1} ms, 95th percentile {:.1}, largest {:.1}; \
-                 total interval {} us",
-                times.len(),
-                at(&times, 0.0),
-                at(&times, 0.5),
-                at(&times, 0.95),
-                at(&times, 0.99),
-                at(&times, 1.0),
-                at(&steps, 0.5),
-                at(&steps, 0.95),
-                at(&steps, 1.0),
-                times.iter().map(|&us| u64::from(us)).sum::<u64>(),
+                "frame report v2: dropped={} indirect={} budget_samples={} min_headroom_mb={} peak_pressure={} hitch_ms={} samples_us={:?}",
+                dropped,
+                health.indirect,
+                health.samples,
+                health.min_room.map_or_else(|| "unknown".to_owned(), |v| v.to_string()),
+                health.peak_pressure,
+                hitch_threshold_us() / 1000,
+                times,
             );
         }
+        let steps = &mut self.interval_steps;
+        frame_report::sort_for_summary(times, steps);
+        let at = |sorted: &[u32], share: f64| {
+            f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
+        };
+        tracing::info!(
+            "times between presents over {} frames: shortest {:.1} ms, median {:.1}, 95th percentile {:.1}, 99th \
+             {:.1}, longest {:.1}; change from one to the next: median {:.1} ms, 95th percentile {:.1}, largest {:.1}; \
+             total interval {} us",
+            times.len(),
+            at(&times, 0.0),
+            at(&times, 0.5),
+            at(&times, 0.95),
+            at(&times, 0.99),
+            at(&times, 1.0),
+            at(&steps, 0.5),
+            at(&steps, 0.95),
+            at(&steps, 1.0),
+            times.iter().map(|&us| u64::from(us)).sum::<u64>(),
+        );
         times.clear();
     }
 
@@ -15944,9 +15947,17 @@ impl Meter {
         self.interval_drops = self.interval_drops.saturating_add(dropped_count);
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
-        let indirect_count = crate::list::take_indirect();
+        let reasons = crate::indirect::losses::take();
+        let indirect_count = reasons.total();
         self.interval_health.indirect = self.interval_health.indirect.saturating_add(indirect_count);
         let indirect = indirect_count as f64 / frames;
+        // Report actual losses even in normal logs without raw frame samples.
+        // The once-per-signature warning cannot provide counts on repeat laps.
+        if dropped_count != 0 || indirect_count != 0 {
+            tracing::warn!(
+                "command drops v1: direct={dropped_count} indirect={indirect_count} reasons=[{reasons}]"
+            );
+        }
         // A single lost draw can round to zero in the per-frame summary.
         // Reuse the same interval and counters without draining them twice.
         #[cfg(feature = "replay")]

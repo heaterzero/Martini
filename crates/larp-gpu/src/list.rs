@@ -2470,7 +2470,7 @@ mod state {
         let _zone = larp_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if indirect != 0 {
-            super::INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::indirect::losses::record(crate::indirect::losses::Reason::MeshArguments);
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!("mesh dispatches: an indirect one dropped (said once)"));
             return;
@@ -2516,10 +2516,11 @@ extern "system" fn execute_indirect(
     count: This,
     count_offset: u64,
 ) {
+    use crate::indirect::losses::{self, Reason};
     let _zone = larp_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
     let Some((stride, args)) = crate::signature::layout(signature) else {
-        INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        losses::record(Reason::MissingSignature);
         return;
     };
     let buffer = |resource, offset| {
@@ -2531,8 +2532,7 @@ extern "system" fn execute_indirect(
     };
     let source = buffer(arguments, offset);
     let counter = buffer(count, count_offset);
-    let mut ran = false;
-    let mut reason = "unsupported signature";
+    let mut outcome = Err(Reason::UnsupportedSignature);
     if let [[kind, ..]] = args {
         const DISPATCH: u32 = 2;
         const DISPATCH_SINGLE: u32 = 105;
@@ -2541,7 +2541,12 @@ extern "system" fn execute_indirect(
         let records = source
             .filter(|_| count.is_null() || counter.is_some())
             .and_then(|src| crate::indirect::records(spec, src, counter));
-        reason = if records.is_some() { "execution refused" } else { "invalid buffers" };
+        let invalid = if records.is_none() && crate::indirect::min_stride(kind).is_none() {
+            Reason::UnsupportedSignature
+        } else {
+            Reason::InvalidBuffers
+        };
+        outcome = Err(if records.is_some() { Reason::MissingList } else { invalid });
         // A valid zero-count command reads no argument records and cannot
         // affect a query. In particular, offset == width needs no shadow.
         if max == 0 && records.is_some() {
@@ -2556,20 +2561,18 @@ extern "system" fn execute_indirect(
             ));
         }
         with_state(this, |list, s| {
-            ran = records.is_some_and(|r| s.execute_indirect(list, spec, r));
+            outcome = records.ok_or(invalid).and_then(|r| s.execute_indirect(list, spec, r));
             if kind != DISPATCH {
-                s.queried(list, ran);
+                s.queried(list, outcome.is_ok());
             }
         });
     }
-    if ran {
-        return;
-    }
+    let Err(reason) = outcome else { return };
     #[cfg(feature = "diagnostics")]
     if !matches!(args, [[_, ..]]) {
         crate::pipeline::note_why(format!("unsupported indirect signature {args:?}"));
     }
-    INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    losses::record(reason);
     thread_local! {
         static RECENT: [std::cell::Cell<Option<usize>>; 16] = const { [const { std::cell::Cell::new(None) }; 16] };
     }
@@ -2592,17 +2595,12 @@ extern "system" fn execute_indirect(
             width = ?source.map(|b| b.width),
             offset,
             counted = !count.is_null(),
-            reason,
+            ?reason,
             "indirect execution: dropped (said once per signature)"
         );
     }
 }
 
-/// Indirect executions dropped since the last call.
-pub(crate) fn take_indirect() -> u64 {
-    INDIRECT.swap(0, std::sync::atomic::Ordering::Relaxed)
-}
-static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn count_dispatch() {
     DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }

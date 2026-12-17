@@ -41,6 +41,8 @@ use windows::core::s;
 
 use crate::host::{HostList, host};
 
+pub(crate) mod losses;
+
 // Build once when compiling the clamp. The shader writes exactly the records
 // draw.rs executes, with the same group bases and scratch stride.
 fn clamp_source(parts: u32) -> String {
@@ -465,7 +467,7 @@ fn root_signature(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSign
 }
 
 /// Minimum record byte stride for a supported PC indirect argument `kind`.
-fn min_stride(kind: u32) -> Option<u32> {
+pub(crate) fn min_stride(kind: u32) -> Option<u32> {
     match kind {
         0 => Some(16),
         1 => Some(20),
@@ -1024,6 +1026,18 @@ mod guarded_tests {
             assert!(guarded(h), "{h}");
         }
         assert!(!guarded("0000000000000000"));
+    }
+
+    #[test]
+    fn single_mesh_record_at_the_observed_driving_session_offset_is_valid() {
+        // The warning supplied a length and offset, but no pipeline state.
+        // Check the layout separately from subsequent host preparation.
+        let args = Buffer { base: 0x10000, width: 182_452_224, offset: 114_484_052 };
+        let spec = (10, 12, 1);
+        let valid = records(spec, args, None).unwrap();
+        assert_eq!((valid.address, valid.bytes, valid.counter), (args.base + args.offset, 12, None));
+        assert!(records(spec, Buffer { width: args.offset + 11, ..args }, None).is_none());
+        assert!(records(spec, Buffer { offset: args.offset + 2, ..args }, None).is_none());
     }
 
     #[test]
