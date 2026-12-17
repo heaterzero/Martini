@@ -96,14 +96,17 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn translation_inputs() {
     // build() hashes both the translator and shader_cache.rs itself.
-    // Wine intentionally changes the translator (integer folds and opt-in
-    // live-range shortening). Pin the merged sources, not stock v0.7.2.
-    // The stock pin was independently reproduced before computing this one;
-    // the changed digest means stock/older translations may need rebuilding.
+    // Martini intentionally changes the translator. The previous source
+    // snapshot (b4c9aa3fb732a39909728cbfd78a4c737796e755f7b77bf33e261a872b7e6dba)
+    // passed 50011211102. Checkpoint fe9816e adds only the upstream local
+    // pixel-discard cleanup and its two tests to the translator inputs.
+    // Pin the new framed source digest observed in Windows CI 50013346602.
+    // Runtime build() still hashes the changed code into the translation key;
+    // old translated entries miss and are regenerated, never silently reused.
     pin(
-        "translator",
+        "Martini 0.5.0 translator snapshot",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "b4c9aa3fb732a39909728cbfd78a4c737796e755f7b77bf33e261a872b7e6dba",
+        "b491f8cd9e3c1be9655dfd7f4ad49688e2bfe70611b49acef602c903a09299eb",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
