@@ -1660,6 +1660,22 @@ fn release_standby_for_pressure(budget: u64, used: u64) -> bool {
     budget != 0 && budget.saturating_sub(used) < 256 * (1 << 20)
 }
 
+// Optional, quality-preserving 4K memory experiment. Release the idle
+// SR slot at the existing card-memory target rather than waiting for the
+// critical threshold. A real SR fallback can rebuild the feature; outstanding
+// command lists still own their Arc, so this never forcibly frees GPU work.
+fn release_standby_at_target(m: crate::cardmem::Figures, earlier: bool) -> bool {
+    release_standby_for_pressure(m.budget, m.used)
+        || (earlier && m.budget != 0 && m.used > m.target())
+}
+
+fn early_standby_release() -> bool {
+    static EARLY: OnceLock<bool> = OnceLock::new();
+    *EARLY.get_or_init(|| std::env::var("LARP_RR_STANDBY_TARGET").is_ok_and(|v| {
+        matches!(v.trim(), "1" | "on" | "true")
+    }))
+}
+
 fn finite_motion_scale(value: f32) -> f32 {
     if value.is_finite() && value != 0.0 { value } else { 1.0 }
 }
@@ -2085,10 +2101,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 list.hold(Box::new(feature));
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
-                    let pressure = crate::cardmem::figures().is_some_and(|m| release_standby_for_pressure(m.budget, m.used));
+                    let pressure = crate::cardmem::figures().is_some_and(|m| release_standby_at_target(m, early_standby_release()));
                     if !keep_sr_with_rr() || pressure {
                         if release_idle(&ctx.feature) && pressure {
-                            tracing::debug!("DLSS: released standby SR under critical local memory pressure");
+                            tracing::debug!("DLSS: released standby SR under local memory pressure");
                         }
                     } else if made && crate::enabled_by_default("LARP_RR_PREWARM_SR") {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
@@ -2514,6 +2530,20 @@ mod tests {
         assert!(!super::prewarm_room(11 << 30, 10 << 30));
         assert!(!super::prewarm_room(11 << 30, 12 << 30));
         assert!(super::prewarm_room(11 << 30, 9 << 30));
+    }
+
+    #[test]
+    fn optional_early_release_uses_the_card_target_and_preserves_default() {
+        let mut m = crate::cardmem::Figures { budget: 16 << 30, system: 16 << 30, used: 0 };
+        m.used = m.target();
+        assert!(!super::release_standby_at_target(m, true));
+        m.used += 1;
+        assert!(super::release_standby_at_target(m, true));
+        assert!(!super::release_standby_at_target(m, false));
+        m.used = m.budget;
+        assert!(super::release_standby_at_target(m, false));
+        m.budget = 0;
+        assert!(!super::release_standby_at_target(m, true));
     }
 
     #[test]

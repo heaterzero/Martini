@@ -640,14 +640,14 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
     let mut parts: Parts = vec![(Vec::new(), Vec::new(), Vec::new())];
     // The lists taken: where its host lists are (entry, places), or none
     // for a list with a wait.
-    let mut seen = crate::host::FastMap::<This, Option<(usize, Vec<usize>)>>::default();
+    let mut seen = crate::host::FastMap::<This, Option<(usize, std::ops::Range<usize>)>>::default();
     for &this in lists {
         if this.is_null() {
             continue;
         }
         if let Some(at) = seen.get(&this) {
             match at {
-                Some((entry, places)) if entry + 1 == parts.len() => parts[*entry].2.extend_from_slice(places),
+                Some((entry, places)) if entry + 1 == parts.len() => parts[*entry].2.extend(places.clone()),
                 _ => {
                     static ONCE: std::sync::Once = std::sync::Once::new();
                     ONCE.call_once(|| {
@@ -680,28 +680,28 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
         let spare = spare_state();
         let state = std::mem::replace(&mut *list.state.lock().unwrap_or_else(|e| e.into_inner()), spare);
         let single = gate.is_empty() && earlier.iter().all(|part| part.waits.is_empty());
-        let mut pieces: Vec<(Vec<ValueWait>, Detached)> = earlier
-            .into_iter()
-            .map(|part| {
-                (
-                    part.waits,
-                    Detached {
-                        host: part.host,
-                        _uploads: Vec::new(),
-                        _state: None,
-                    },
-                )
-            })
-            .collect();
-        pieces.push((
+        // Consume the earlier parts directly. The final part takes exactly
+        // the same upload/state ownership, including when a wait cuts it.
+        let pieces = earlier.into_iter().map(|part| {
+            (
+                part.waits,
+                Detached {
+                    host: part.host,
+                    _uploads: Vec::new(),
+                    _state: None,
+                },
+            )
+        }).chain(std::iter::once((
             gate,
             Detached {
                 host,
                 _uploads: uploads,
                 _state: Some(state),
             },
-        ));
-        let mut places = Vec::new();
+        )));
+        // An uncut list's places are contiguous in this entry. A range
+        // avoids allocating an index vector for every submitted list.
+        let start = parts.last().expect("initial part").1.len();
         for (waits, detached) in pieces {
             if !waits.is_empty() {
                 parts.push((waits, Vec::new(), Vec::new()));
@@ -711,9 +711,8 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
             let place = taken.len();
             order.push(place);
             taken.push(detached);
-            places.push(place);
         }
-        seen.insert(this, single.then(|| (parts.len() - 1, places)));
+        seen.insert(this, single.then(|| (parts.len() - 1, start..parts.last().expect("part").1.len())));
     }
     // (The first entry is empty if the first list begins with a wait.)
     parts.retain(|(_, taken, _)| !taken.is_empty());

@@ -158,13 +158,20 @@ function scheduleColorSave(): void {
   }, 220)
 }
 
-async function refreshSettings(report = false): Promise<void> {
+async function refreshSettings(report = false, background = false): Promise<void> {
   if (state.savingCount > 0 || Object.keys(state.pendingSettingWrites).length > 0 || !state.config.paths.dataDir) return
+  // Slow reads must not queue a new periodic IPC on every timer tick.
+  // Explicit refreshes may still supersede them after navigation or edits.
+  if (background && state.settingsReads > 0) return
   const request = ++state.settingsRequest
+  const dataDir = state.config.paths.dataDir
+  state.settingsReads++
   try {
-    const snapshot = await invoke<Values>('load_settings', { dataDir: state.config.paths.dataDir })
-    if (request !== state.settingsRequest) return
-    const changed = JSON.stringify(snapshot) !== JSON.stringify(state.values)
+    const snapshot = await invoke<Values>('load_settings', { dataDir })
+    if (request !== state.settingsRequest || dataDir !== state.config.paths.dataDir) return
+    const keys = Object.keys(snapshot)
+    const changed = keys.length !== Object.keys(state.values).length ||
+      keys.some(key => !Object.hasOwn(state.values, key) || snapshot[key] !== state.values[key])
     state.values = snapshot
     if (changed) {
       if (state.tab === 'Play') views.updateQuickGraphics()
@@ -173,6 +180,8 @@ async function refreshSettings(report = false): Promise<void> {
     if (report) setNotice(t('Reloaded settings.ini from disk.'))
   } catch (error) {
     if (report && request === state.settingsRequest) setNotice(error, true)
+  } finally {
+    state.settingsReads--
   }
 }
 

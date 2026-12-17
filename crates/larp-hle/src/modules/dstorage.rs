@@ -771,30 +771,31 @@ impl Lanes {
         // A full worker probe must never transfer one request's wait to a
         // different lane. Serve fronts at the bypass bound first, breaking
         // ties by the same weighted order as ordinary work.
-        let ((can_bypass, _), winner, bytes) = self
-            .lanes
-            .iter()
-            .filter_map(|(&id, l)| {
-                let (seq, req, ..) = l.reads.front()?;
-                let order = (l.bypasses < MAX_HOL_BYPASS, key(l, *seq));
-                Some((order, id, staging_bytes(req)))
-            })
-            .min_by_key(|&(k, ..)| k)?;
+        // Track both candidates in the same lane traversal. Under staging
+        // pressure this avoids a second map scan and repeated front/size
+        // lookups. Their independent ordering is unchanged: a capped
+        // winner takes precedence, whereas a bypass uses normal ordering.
+        type ReadOrder = (u64, usize, u64, u64);
+        let mut winner: Option<((bool, ReadOrder), u64, u64)> = None;
+        let mut next: Option<(ReadOrder, u64)> = None;
+        for (&id, lane) in &self.lanes {
+            let Some((seq, req, ..)) = lane.reads.front() else { continue };
+            let order = key(lane, *seq);
+            let bytes = staging_bytes(req);
+            let priority = (lane.bypasses < MAX_HOL_BYPASS, order);
+            if winner.as_ref().is_none_or(|candidate| priority < candidate.0) {
+                winner = Some((priority, id, bytes));
+            }
+            if staged != 0 && fits(bytes) && next.as_ref().is_none_or(|candidate| order < candidate.0) {
+                next = Some((order, id));
+            }
+        }
+        let ((can_bypass, _), winner, bytes) = winner?;
 
         let id = if fits(bytes) {
             winner
         } else {
-            let next = if can_bypass {
-                self.lanes
-                    .iter()
-                    .filter_map(|(&id, l)| {
-                        let (seq, req, ..) = l.reads.front()?;
-                        fits(staging_bytes(req)).then_some((key(l, *seq), id))
-                    })
-                    .min_by_key(|&(k, _)| k)
-            } else {
-                None
-            };
+            let next = if can_bypass { next } else { None };
             let Some((admitted, id)) = next else {
                 if !can_bypass {
                     stats::capped_probe();

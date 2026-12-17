@@ -534,10 +534,32 @@ pub(crate) fn on_disk(name: &str) -> bool {
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
 }
 
+/// A queued entry shares its writer's Arc. Disk reads own the already
+/// validated file bytes; keep the tiny header rather than copy the payload
+/// into a second allocation solely for the driver's synchronous call.
+enum CachedBlob {
+    Queued(Arc<[u8]>),
+    Disk(Vec<u8>),
+}
+
+impl CachedBlob {
+    fn from_disk(bytes: Vec<u8>) -> Option<Self> {
+        validated_payload(&bytes)?;
+        Some(Self::Disk(bytes))
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Queued(blob) => blob,
+            Self::Disk(bytes) => &bytes[HEADER..],
+        }
+    }
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(CachedBlob),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -547,7 +569,7 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(CachedBlob::Queued(blob.clone()));
     }
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
@@ -556,8 +578,7 @@ fn read(name: &str) -> Found {
     let found = match bytes {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
+        Ok(bytes) => CachedBlob::from_disk(bytes).map_or(Found::Damaged, Found::Blob),
     };
     COUNTS.read.add(began.elapsed());
     found
@@ -744,12 +765,12 @@ pub(super) fn pipeline(
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
+                create(Attempt { name, cached: Some(blob.bytes()) })
             };
             match made {
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
-                    COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
+                    COUNTS.blob_bytes[kind].fetch_add(blob.bytes().len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
                     crate::host::trail(|| {
                         format!(
@@ -1339,6 +1360,24 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_disk_blob_reuses_verified_file_allocation() {
+        let data = b"driver pipeline payload";
+        let mut file = header(data).to_vec();
+        file.extend_from_slice(data);
+        let address = file[HEADER..].as_ptr();
+        let blob = CachedBlob::from_disk(file.clone()).unwrap();
+        assert_eq!(blob.bytes(), data);
+        let original = CachedBlob::from_disk(file).unwrap();
+        assert_eq!(original.bytes().as_ptr(), address);
+        assert_eq!(CachedBlob::Queued(Arc::from(data.as_slice())).bytes(), data);
+        let mut corrupt = header(data).to_vec();
+        corrupt.extend_from_slice(data);
+        corrupt[HEADER] ^= 1;
+        assert!(CachedBlob::from_disk(corrupt).is_none());
+        assert!(CachedBlob::from_disk(header(data).to_vec()).is_none());
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {

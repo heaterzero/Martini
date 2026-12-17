@@ -424,7 +424,7 @@ function wireEvents(): void {
 
   window.setInterval(() => {
     if (!document.hidden && (state.tab === 'Settings' || state.tab === 'Play')) {
-      void refreshSettings()
+      void refreshSettings(false, true)
     }
   }, 2500)
 
