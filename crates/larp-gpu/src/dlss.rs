@@ -1580,13 +1580,17 @@ fn feature_request(
 
 struct FeatureSlot<T = Feature> {
     feature: Option<Arc<T>>,
+    /// The slot was made only as a speculative fallback, and has never been
+    /// requested for actual SR evaluation. Real requests clear this marker
+    /// before taking a share, even if evaluation subsequently fails.
+    standby_only: bool,
     /// A refused creation is only retried with a different request.
     refused: Option<FeatureRequest>,
 }
 
 impl<T> Default for FeatureSlot<T> {
     fn default() -> Self {
-        Self { feature: None, refused: None }
+        Self { feature: None, standby_only: false, refused: None }
     }
 }
 
@@ -1607,7 +1611,7 @@ fn ensure_feature(
             && (f.auto_exposure || !request.auto_exposure)
             && f.packed == request.packed
     }) {
-        return (slot.feature.clone(), false);
+        return (slot.requested(), false);
     }
     // A refused request can coexist with a different, prewarmed SR
     // feature. A cache hit on the refusal must leave that fallback intact.
@@ -1619,6 +1623,7 @@ fn ensure_feature(
         make_feature(ngx, ctx, raw, request).map(Arc::new)
     };
     slot.refused = feature.is_none().then_some(request);
+    slot.standby_only = false;
     let old = std::mem::replace(&mut slot.feature, feature.clone());
     // Dropping the last share calls NGX and takes its lock.
     drop(slot);
@@ -1627,7 +1632,7 @@ fn ensure_feature(
 }
 
 fn release_idle(slot: &Mutex<FeatureSlot>) -> bool {
-    let feature = slot.lock().unwrap_or_else(|e| e.into_inner()).feature.take();
+    let feature = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     feature.is_some()
 }
 
@@ -1650,30 +1655,64 @@ fn standby_request(rr: FeatureRequest, resident: bool, refused: Option<FeatureRe
     (!resident && refused != Some(sr)).then_some(sr)
 }
 
-fn prewarm_room(budget: u64, used: u64) -> bool {
-    budget >= 10 << 30 && budget.saturating_sub(used) >= 2 << 30
+// Preserve the existing 2 GiB prewarm reserve *in addition to* the card
+// memory system's margin. Missing/zero budget never authorizes speculation.
+fn prewarm_room(m: crate::cardmem::Figures) -> bool {
+    m.budget >= 10 << 30 && m.target().saturating_sub(m.used) >= 2 << 30
 }
 
-// Only discard speculative standby SR when local headroom is critically low.
-// Active features and submitted list references are never evicted here.
-fn release_standby_for_pressure(budget: u64, used: u64) -> bool {
-    budget != 0 && budget.saturating_sub(used) < 256 * (1 << 20)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StandbyPressure {
+    Normal,
+    Target,
+    Critical,
 }
 
-// Optional, quality-preserving 4K memory experiment. Release the idle
-// SR slot at the existing card-memory target rather than waiting for the
-// critical threshold. A real SR fallback can rebuild the feature; outstanding
-// command lists still own their Arc, so this never forcibly frees GPU work.
-fn release_standby_at_target(m: crate::cardmem::Figures, earlier: bool) -> bool {
-    release_standby_for_pressure(m.budget, m.used)
-        || (earlier && m.budget != 0 && m.used > m.target())
+fn standby_pressure(figures: Option<crate::cardmem::Figures>) -> StandbyPressure {
+    let Some(m) = figures.filter(|m| m.budget != 0) else {
+        return StandbyPressure::Normal;
+    };
+    // Keep the existing emergency boundary. Only never-used speculative
+    // slots qualify for earlier trim at the established card-memory target.
+    if m.budget.saturating_sub(m.used) < 256 * (1 << 20) {
+        StandbyPressure::Critical
+    } else if m.used > m.target() {
+        StandbyPressure::Target
+    } else {
+        StandbyPressure::Normal
+    }
 }
 
-fn early_standby_release() -> bool {
-    static EARLY: OnceLock<bool> = OnceLock::new();
-    *EARLY.get_or_init(|| std::env::var("LARP_RR_STANDBY_TARGET").is_ok_and(|v| {
-        matches!(v.trim(), "1" | "on" | "true")
-    }))
+/// Reclaim a genuinely idle SR feature only during confirmed pressure.
+/// No GPU wait, eviction of an in-flight feature, or recreation retry is
+/// introduced. The mutex prevents a new request from taking a share while
+/// the slot is removed; outstanding recorded lists keep an Arc until done.
+fn trim_standby<T>(
+    slot: &Mutex<FeatureSlot<T>>,
+    observed: StandbyPressure,
+    fresh: impl FnOnce() -> Option<crate::cardmem::Figures>,
+) -> bool {
+    if observed == StandbyPressure::Normal {
+        return false;
+    }
+    {
+        let slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !slot.can_trim(observed) {
+            return false;
+        }
+    }
+    // Query the driver outside the slot mutex, so another SR request need
+    // not wait on DXGI. Recheck provenance and ownership after reacquiring.
+    let confirmed = standby_pressure(fresh());
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if !slot.can_trim(observed) || !slot.can_trim(confirmed) {
+        return false;
+    }
+    let feature = slot.take();
+    // NGX release takes its own lock. Never call it holding the slot lock.
+    drop(slot);
+    drop(feature);
+    true
 }
 
 fn finite_motion_scale(value: f32) -> f32 {
@@ -1686,6 +1725,25 @@ impl<T> FeatureSlot<T> {
     fn install_standby(&mut self, standby: &Option<Arc<T>>) {
         debug_assert!(self.feature.is_none());
         self.feature.clone_from(standby);
+        self.standby_only = standby.is_some();
+    }
+
+    fn requested(&mut self) -> Option<Arc<T>> {
+        self.standby_only = false;
+        self.feature.clone()
+    }
+
+    fn take(&mut self) -> Option<Arc<T>> {
+        self.standby_only = false;
+        self.feature.take()
+    }
+
+    fn can_trim(&self, pressure: StandbyPressure) -> bool {
+        // The slot is the sole owner. If an evaluation or a prewarm's
+        // recorded command list still holds a share, leave it available.
+        self.feature.as_ref().is_some_and(|f| Arc::strong_count(f) == 1)
+            && (pressure == StandbyPressure::Critical
+                || (pressure == StandbyPressure::Target && self.standby_only))
     }
 }
 
@@ -2101,15 +2159,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 list.hold(Box::new(feature));
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
-                    let pressure = crate::cardmem::figures().is_some_and(|m| release_standby_at_target(m, early_standby_release()));
-                    if !keep_sr_with_rr() || pressure {
-                        if release_idle(&ctx.feature) && pressure {
-                            tracing::debug!("DLSS: released standby SR under local memory pressure");
+                    let pressure = standby_pressure(crate::cardmem::figures());
+                    if !keep_sr_with_rr() {
+                        // Preserve the player's explicit opt-out from keeping SR.
+                        release_idle(&ctx.feature);
+                    } else if pressure != StandbyPressure::Normal {
+                        if trim_standby(&ctx.feature, pressure, crate::cardmem::fresh_figures) {
+                            tracing::debug!(?pressure, "DLSS: reclaimed idle SR after confirming local memory pressure");
                         }
                     } else if made && crate::enabled_by_default("LARP_RR_PREWARM_SR") {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(sr) = standby_request(request, slot.feature.is_some(), slot.refused)
-                            && crate::cardmem::fresh_figures().is_some_and(|m| prewarm_room(m.budget, m.used))
+                            && crate::cardmem::fresh_figures().is_some_and(prewarm_room)
                         {
                             let standby = {
                                 let _held = lock();
@@ -2515,43 +2576,106 @@ mod tests {
             let other = super::FeatureRequest { quality: 0, ..sr };
             let refused = Some(other);
             assert!(super::standby_request(rr, false, refused) == Some(sr));
-            let mut slot = super::FeatureSlot { feature: None, refused };
+            let mut slot = super::FeatureSlot { feature: None, standby_only: false, refused };
             slot.install_standby(&None);
-            assert!(slot.feature.is_none() && slot.refused == refused);
+            assert!(slot.feature.is_none() && !slot.standby_only && slot.refused == refused);
             slot.install_standby(&Some(std::sync::Arc::new(sr)));
-            assert!(slot.feature.as_deref() == Some(&sr));
+            assert!(slot.feature.as_deref() == Some(&sr) && slot.standby_only);
             assert!(super::standby_request(other, false, slot.refused).is_none());
         }
     }
 
-    #[test]
-    fn sr_prewarm_respects_budget_and_available_room() {
-        assert!(!super::prewarm_room(8 << 30, 1 << 30));
-        assert!(!super::prewarm_room(11 << 30, 10 << 30));
-        assert!(!super::prewarm_room(11 << 30, 12 << 30));
-        assert!(super::prewarm_room(11 << 30, 9 << 30));
+    fn memory(budget: u64, used: u64) -> crate::cardmem::Figures {
+        crate::cardmem::Figures { budget, system: budget, used }
     }
 
     #[test]
-    fn optional_early_release_uses_the_card_target_and_preserves_default() {
-        let mut m = crate::cardmem::Figures { budget: 16 << 30, system: 16 << 30, used: 0 };
-        m.used = m.target();
-        assert!(!super::release_standby_at_target(m, true));
+    fn sr_prewarm_reserves_room_above_the_card_target() {
+        assert!(!super::prewarm_room(memory(0, 0)));
+        assert!(!super::prewarm_room(memory(8 << 30, 1 << 30)));
+        assert!(!super::prewarm_room(memory(11 << 30, 10 << 30)));
+        assert!(!super::prewarm_room(memory(11 << 30, 12 << 30)));
+        let mut m = memory(16 << 30, 0);
+        m.used = m.target() - (2 << 30);
+        assert!(super::prewarm_room(m));
         m.used += 1;
-        assert!(super::release_standby_at_target(m, true));
-        assert!(!super::release_standby_at_target(m, false));
-        m.used = m.budget;
-        assert!(super::release_standby_at_target(m, false));
-        m.budget = 0;
-        assert!(!super::release_standby_at_target(m, true));
+        assert!(!super::prewarm_room(m));
     }
 
     #[test]
-    fn critical_headroom_only_discards_standby_and_invalid_motion_is_neutral() {
-        assert!(!super::release_standby_for_pressure(0, u64::MAX));
-        assert!(super::release_standby_for_pressure(8 << 30, 8 << 30));
-        assert!(super::release_standby_for_pressure(8 << 30, 9 << 30));
-        assert!(!super::release_standby_for_pressure(8 << 30, (8 << 30) - (256 << 20)));
+    fn standby_pressure_uses_established_target_and_critical_headroom() {
+        use super::{StandbyPressure::*, standby_pressure};
+        assert_eq!(standby_pressure(None), Normal);
+        assert_eq!(standby_pressure(Some(memory(0, u64::MAX))), Normal);
+        let mut m = memory(16 << 30, 0);
+        m.used = m.target();
+        assert_eq!(standby_pressure(Some(m)), Normal);
+        m.used += 1;
+        assert_eq!(standby_pressure(Some(m)), Target);
+        m.used = m.budget - (256 << 20);
+        assert_eq!(standby_pressure(Some(m)), Target);
+        m.used += 1;
+        assert_eq!(standby_pressure(Some(m)), Critical);
+        assert_eq!(standby_pressure(Some(memory(8 << 30, 9 << 30))), Critical);
+    }
+
+    #[test]
+    fn standby_trim_protects_in_flight_and_previously_requested_features() {
+        use super::{FeatureSlot, StandbyPressure::*, trim_standby};
+        use std::sync::{Arc, Mutex};
+        let target = || {
+            let m = memory(16 << 30, 0);
+            Some(memory(m.budget, m.target() + 1))
+        };
+        let critical = || Some(memory(16 << 30, 16 << 30));
+        let slot = Mutex::new(FeatureSlot::<u8>::default());
+        let prewarmed = Arc::new(42);
+        slot.lock().unwrap().install_standby(&Some(prewarmed.clone()));
+        // No new memory query or trim when a list still holds the feature.
+        assert!(!trim_standby(&slot, Critical, || panic!("in-flight")));
+        drop(prewarmed);
+        // Missing, stale or recovered budget must not cause reclamation.
+        assert!(!trim_standby(&slot, Target, || None));
+        assert!(!trim_standby(&slot, Target, || Some(memory(16 << 30, 1))));
+        assert!(slot.lock().unwrap().standby_only);
+        assert!(trim_standby(&slot, Target, target));
+        assert!(slot.lock().unwrap().feature.is_none());
+        assert!(!trim_standby(&slot, Critical, || panic!("empty slot")));
+
+        slot.lock().unwrap().install_standby(&Some(Arc::new(43)));
+        let real_sr = slot.lock().unwrap().requested().unwrap();
+        assert!(!slot.lock().unwrap().standby_only);
+        assert!(!trim_standby(&slot, Critical, || panic!("actual evaluation in flight")));
+        drop(real_sr);
+        assert!(!trim_standby(&slot, Target, || panic!("previously used SR")));
+        // A fresh downgrade to normal target pressure likewise protects it.
+        assert!(!trim_standby(&slot, Critical, target));
+        assert!(trim_standby(&slot, Critical, critical));
+        assert!(slot.lock().unwrap().feature.is_none());
+    }
+
+    #[test]
+    fn new_real_request_during_budget_refresh_cancels_early_trim() {
+        use super::{FeatureSlot, StandbyPressure::*, trim_standby};
+        use std::sync::{Arc, Mutex};
+        let slot = Mutex::new(FeatureSlot::<u8>::default());
+        slot.lock().unwrap().install_standby(&Some(Arc::new(9)));
+        let mut m = memory(16 << 30, 0);
+        m.used = m.target() + 1;
+        assert!(!trim_standby(&slot, Target, || {
+            // The budget query must not hold the mutex; a real request
+            // selects this feature while the driver is confirming pressure.
+            let real = slot.try_lock().expect("budget check must not hold slot").requested().unwrap();
+            drop(real);
+            Some(m)
+        }));
+        let slot = slot.lock().unwrap();
+        assert_eq!(slot.feature.as_deref(), Some(&9));
+        assert!(!slot.standby_only);
+    }
+
+    #[test]
+    fn invalid_motion_is_neutral() {
         for v in [0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] { assert_eq!(super::finite_motion_scale(v), 1.0); }
         assert_eq!(super::finite_motion_scale(-2.0), -2.0);
         assert!(super::view_to_clip([1e20, 2e20], 1.0, 1.0, false).is_none());

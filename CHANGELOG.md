@@ -9,8 +9,8 @@
 - Replace external registry, process inventory and disk-space commands during ordinary Windows checks with native API queries; distinguish unavailable evidence from a clean check.
 - Eliminate extra temporary command-list submission vectors and validated disk-PSO payload copies, without changing wait ordering, shader identity checks or driver fallback.
 - Consolidate DirectStorage blocked-lane selection into one traversal, preserving weighted ordering, staging limits and bypass rules.
-- Add an opt-in RR guide shader variant that replaces exact same/half-resolution hit-distance coordinate division with identity/shift; fall back to the original shader if initialization fails.
-- Add an opt-in early idle-SR release at the card-memory target for 4K testing; normal pressure behavior remains unchanged.
+- Automatically select equivalent same/half-resolution RR hit-distance mapping using identity/shift; retain the full integer calculation for other sizes and the original shader on initialization failure. Profile the guide conversion separately.
+- Automatically reclaim never-used, genuinely idle SR standby features at the existing card-memory target after confirming pressure with a fresh driver sample. Preserve previously requested SR until critical pressure; retain features held by recorded GPU work and the 2 GiB prewarm reserve above the target. No new environment switches.
 - Coalesce periodic launcher settings reads and avoid repainting equivalent settings snapshots.
 - Report validity and coverage of asynchronous per-pipeline GPU timestamp samples separately for graphics and compute queues.
 - Document native 1440p Series S and native 1080p Series X observational baselines and diagnostic capture instructions.

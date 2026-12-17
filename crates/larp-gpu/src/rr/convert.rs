@@ -60,7 +60,7 @@ impl Kinds {
 const SOURCE: &str = r#"
 #define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=5))"
 #ifndef FAST_HIT_MAP
-#define FAST_HIT_MAP 0
+#define FAST_HIT_MAP 1
 #endif
 cbuffer Constants : register(b0) {
     uint width;
@@ -197,17 +197,20 @@ unsafe impl Sync for Made {}
 
 impl Made {
     fn new(device: &ID3D12Device, kinds: Kinds) -> Result<Made, String> {
-        let fast = std::env::var("LARP_RR_FAST_HIT_MAP").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
-        if fast {
-            match Self::compile(device, kinds, true) {
-                Ok(made) => {
-                    tracing::info!("Ray Reconstruction: exact hit-distance mapping fast path enabled");
-                    return Ok(made);
-                }
-                Err(error) => tracing::warn!(%error, "Ray Reconstruction: experimental hit map could not initialize; using original shader"),
+        // Both branches are exact integer mappings, with nonmatching
+        // sizes taking the unchanged general calculation in the shader.
+        // The original implementation remains a compatibility fallback
+        // for drivers/compilers that refuse the optimized pipeline.
+        match Self::compile(device, kinds, true) {
+            Ok(made) => {
+                tracing::info!("Ray Reconstruction: exact hit-distance mapping enabled");
+                Ok(made)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Ray Reconstruction: optimized hit map could not initialize; using original shader");
+                Self::compile(device, kinds, false)
             }
         }
-        Self::compile(device, kinds, false)
     }
 
     fn compile(device: &ID3D12Device, kinds: Kinds, fast: bool) -> Result<Made, String> {
@@ -594,6 +597,7 @@ pub(super) fn record(
     list.keep(&heap);
 
     let (to_uav, to_srv) = barriers_for(&present);
+    crate::cardzones::own(list, "layer: RR guide conversion");
     list.note_gpu_work();
     record_textures(&list.list, &to_uav);
     // SAFETY: open command list, the ring's shader-visible heap & compiled root signature/PSO.
