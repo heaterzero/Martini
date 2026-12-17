@@ -73,3 +73,11 @@ Source blob identities and upstream inventory were checked; six JavaScript profi
 
 - Windows CI run 50013346602 compiled the runtime and passed its library/CLI tests, including grouped storage recovery, scratch reuse, dormant upscaler resets, discard cleanup and old-build shader cache isolation. Both launcher jobs passed. The only failed runtime assertion was the old translator source snapshot in `v072_cache_compat`; the pipeline keys, disk formats, replacement inputs and all 182 shipped replacement hashes passed.
 - Compared checkpoint `fe9816e82b5f944733e79cae92e2f1bdc2c3f9ef` against the fully passing `1bd3d3b0e9354c291af811dfe360745afca9af6d`: the only changed translator input was `emit/bitcode/opt.rs`, with the three reviewed insertion hunks and two upstream regression tests. Pin the observed new framed source digest in the integration test. Do not change the actual cache key, entry digest, source hashing, replacement manifest or any other compatibility assertion. Old translations are regenerated as necessary; no save or cache deletion is required. A complete new CI run and real GPU validation are still required.
+
+
+## Checkpoint 4 — bounded memory and independent profile recovery
+
+- Local owned-copy slab cleanup only above the actual GPU memory budget, at most once per 120 frames. Only an idle allocator reference is relinquished; existing resource ownership and synchronization remain intact. No previously used heap range is recycled.
+- Adapt the upstream submission allocation strategy to Martini's existing host-list interface with an inline list for common batches, preserving host submission order. Ray-tracing post-build request lists likewise use inline storage with heap spill; the request cap and compacted-size semantics are unchanged. These are CPU allocation improvements, not measured shader speedups.
+- Independent launcher retains the previous distinct validated profile in app-owned storage, and loads it into an unsaved draft on explicit request. No game, save, mod, shader or runtime binary is changed. This is profile rollback, not runtime version rollback.
+- CI and matched gameplay performance validation remain required. Full upstream reconciliation, GPU shader execution tuning and independent launcher runtime launch/version repair remain release blockers.

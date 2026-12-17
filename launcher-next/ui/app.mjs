@@ -56,6 +56,7 @@ function reflect() {
 }
 function updateControls(disabled) {
   for (const control of document.querySelectorAll('input,select,#save,#export')) control.disabled = disabled;
+  q('previous-profile').disabled = disabled || !invoke;
 }
 for (const key of ['console', 'resolution']) {
   q(key).addEventListener('change', () => { profile.graphics[key] = q(key).value; edited(); });
@@ -100,6 +101,19 @@ q('save').addEventListener('click', async () => {
   } catch (err) { notify('Save failed: ' + (err?.message ?? String(err))); }
   finally { saving = false; updateControls(false); updateAuditControl(); }
 });
+q('previous-profile').addEventListener('click', async () => {
+  if (!invoke || !loaded || saving || restoreRunning || auditRunning) return;
+  if (!confirm('Load the previous saved profile as an unsaved draft? Current draft changes will be discarded.')) return;
+  saving = true; updateControls(true); updateAuditControl();
+  try {
+    const data = await invoke('load_previous_profile');
+    if (data === null) { notify('No previous saved profile is available.'); return; }
+    profile = normalizeProfile(JSON.parse(data));
+    reflect(); edited();
+    notify('Previous profile loaded as an unsaved draft. Save to apply.');
+  } catch (err) { notify('Recovery failed: ' + (err?.message ?? String(err))); }
+  finally { saving = false; updateControls(false); updateAuditControl(); }
+});
 q('export').addEventListener('click', () => {
   try {
     const url = URL.createObjectURL(new Blob([encodeProfile(profile)], { type: 'application/json' }));
@@ -139,8 +153,8 @@ async function detectHardware() {
 }
 let auditedFolder = null;
 function updateAuditControl() {
-  q('verify-shaders').disabled = !invoke || auditRunning || restoreRunning || !profile.paths.replacements;
-  q('restore-stock').disabled = !invoke || !loaded || auditRunning || restoreRunning;
+  q('verify-shaders').disabled = !invoke || saving || auditRunning || restoreRunning || !profile.paths.replacements;
+  q('restore-stock').disabled = !invoke || !loaded || saving || auditRunning || restoreRunning;
   q('use-stock').disabled = !loaded || restoreRunning || auditRunning || saving || !restoredPack;
   if (auditedFolder !== profile.paths.replacements && !auditRunning) {
     q('shader-results').replaceChildren();
@@ -150,7 +164,7 @@ function updateAuditControl() {
   }
 }
 q('verify-shaders').addEventListener('click', async () => {
-  if (!invoke || auditRunning || restoreRunning || !profile.paths.replacements) return;
+  if (!invoke || saving || auditRunning || restoreRunning || !profile.paths.replacements) return;
   const folder = profile.paths.replacements;
   auditRunning = true;
   updateAuditControl();
@@ -179,7 +193,7 @@ q('verify-shaders').addEventListener('click', async () => {
   }
 });
 q('restore-stock').addEventListener('click', async () => {
-  if (!invoke || !loaded || restoreRunning || auditRunning) return;
+  if (!invoke || !loaded || saving || restoreRunning || auditRunning) return;
   if (!confirm('Create a separate verified stock pack? Your current replacement folder and custom files will not be changed or copied.')) return;
   restoreRunning = true;
   restoredPack = null;

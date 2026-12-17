@@ -3063,7 +3063,7 @@ struct Job {
     scratch: Option<(u64, u64)>,
     /// Where the title asks for the structure's compacted size (its post-build
     /// descriptions' destinations).
-    posts: Vec<u64>,
+    posts: smallvec::SmallVec<[u64; 4]>,
     /// Top level: the title's instance descriptions as read at the call, for the report.
     #[cfg(feature = "diagnostics")]
     described: Vec<[u32; 16]>,
@@ -3208,9 +3208,9 @@ fn scratch_range(sorted: &[u64], at: u64, left: u64) -> u64 {
 /// descriptions (count at +0x30, pointer at +0x38; each D3D12's 16 bytes, the destination
 /// then the info type). Asks of another type are counted and not answered (the first of each
 /// type said once).
-fn post_asks(d: u64) -> Vec<u64> {
-    let (Some(n), Some(at)) = (read::<u32>(d + 0x30), read::<u64>(d + 0x38)) else { return Vec::new() };
-    let mut asks = Vec::new();
+fn post_asks(d: u64) -> smallvec::SmallVec<[u64; 4]> {
+    let (Some(n), Some(at)) = (read::<u32>(d + 0x30), read::<u64>(d + 0x38)) else { return smallvec::SmallVec::new() };
+    let mut asks = smallvec::SmallVec::new();
     for p in 0..u64::from(n.min(16)) {
         let (Some(dest), Some(kind)) = (read::<u64>(at + p * 16), read::<u32>(at + p * 16 + 8)) else { continue };
         if dest == 0 {
@@ -3239,7 +3239,7 @@ fn post_asks(d: u64) -> Vec<u64> {
 
 /// Answers compacted-size requests on the same submission without recording a BVH build.
 fn answer_off(list: usize, count: u64, descs: u64) {
-    let asks: Vec<_> = (0..count)
+    let asks: smallvec::SmallVec<[_; 16]> = (0..count)
         .map(|i| descs + i * 80)
         .filter(|&d| read::<u64>(d).is_some_and(|dest| dest != 0))
         .flat_map(post_asks)
@@ -3568,7 +3568,7 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         geom_sig: 0,
         placement: Placement::Slab,
         scratch: None,
-        posts: Vec::new(),
+        posts: smallvec::SmallVec::new(),
         #[cfg(feature = "diagnostics")]
         described: Vec::new(),
         #[cfg(feature = "diagnostics")]

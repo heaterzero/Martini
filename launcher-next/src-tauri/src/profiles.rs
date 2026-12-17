@@ -9,6 +9,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const PROFILE_NAME: &str = "profile-v1.json";
+const PREVIOUS_NAME: &str = "profile-v1.previous.json";
 const MAX_BYTES: usize = 128 * 1024;
 
 #[derive(Deserialize, Serialize)]
@@ -65,7 +66,15 @@ fn parse(text: &str) -> io::Result<Profile> {
 }
 
 pub fn load(dir: &Path) -> io::Result<Option<String>> {
-    let target = dir.join(PROFILE_NAME);
+    load_named(dir, PROFILE_NAME)
+}
+
+pub fn load_previous(dir: &Path) -> io::Result<Option<String>> {
+    load_named(dir, PREVIOUS_NAME)
+}
+
+fn load_named(dir: &Path, name: &str) -> io::Result<Option<String>> {
+    let target = dir.join(name);
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -83,16 +92,26 @@ pub fn load(dir: &Path) -> io::Result<Option<String>> {
 pub fn save(dir: &Path, text: &str) -> io::Result<()> {
     let validated = parse(text)?;
     // Never replace an existing invalid or unreadable profile automatically.
-    load(dir)?;
+    let prior = load(dir)?;
     let mut bytes = serde_json::to_vec_pretty(&validated)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     bytes.push(b'\n');
     if bytes.len() > MAX_BYTES { return Err(invalid("Profile exceeds 128 KiB")); }
     fs::create_dir_all(dir)?;
+    if let Some(prior) = prior {
+        if prior.as_bytes() == bytes.as_slice() { return Ok(()); }
+        // Do not overwrite an invalid backup or follow a non-regular target.
+        load_previous(dir)?;
+        write_owned(dir, PREVIOUS_NAME, prior.as_bytes())?;
+    }
+    write_owned(dir, PROFILE_NAME, &bytes)
+}
+
+fn write_owned(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut temporary = NamedTempFile::new_in(dir)?;
-    temporary.write_all(&bytes)?;
+    temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(dir.join(PROFILE_NAME)).map_err(|e| e.error)?;
+    temporary.persist(dir.join(name)).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -118,6 +137,19 @@ mod tests {
         assert_eq!(profile.graphics.resolution, "3840x2160");
         assert_eq!(profile.paths.data, "E:\\Saves");
         assert_eq!(fs::read_to_string(dir.path().join("launcher-config.json")).unwrap(), "legacy");
+    }
+
+    #[test]
+    fn retains_previous_distinct_saved_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &sample("1920x1080")).unwrap();
+        assert_eq!(load_previous(dir.path()).unwrap(), None);
+        save(dir.path(), &sample("3840x2160")).unwrap();
+        save(dir.path(), &sample("3840x2160")).unwrap();
+        let previous = load_previous(dir.path()).unwrap().unwrap();
+        assert_eq!(parse(&previous).unwrap().graphics.resolution, "1920x1080");
+        assert!(save(dir.path(), "{}").is_err());
+        assert_eq!(load_previous(dir.path()).unwrap().unwrap(), previous);
     }
 
     #[test]

@@ -25,6 +25,16 @@ async fn load_profile(app: AppHandle, state: State<'_, ProfileState>) -> Result<
 }
 
 #[tauri::command]
+async fn load_previous_profile(app: AppHandle, state: State<'_, ProfileState>) -> Result<Option<String>, String> {
+    let lock = state.inner().0.clone();
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().map_err(|_| "Profile storage is unavailable".to_owned())?;
+        profiles::load_previous(&dir).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn save_profile(app: AppHandle, state: State<'_, ProfileState>, text: String) -> Result<(), String> {
     let lock = state.inner().0.clone();
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
@@ -65,7 +75,7 @@ fn main() {
     tauri::Builder::default()
         .manage(ProfileState::default())
         .manage(AuditState::default())
-        .invoke_handler(tauri::generate_handler![load_profile, save_profile, detect_hardware, verify_stock_shaders, restore_stock_shaders])
+        .invoke_handler(tauri::generate_handler![load_profile, load_previous_profile, save_profile, detect_hardware, verify_stock_shaders, restore_stock_shaders])
         .run(tauri::generate_context!())
         .expect("Martini launcher failed to start");
 }
