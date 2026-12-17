@@ -10,7 +10,7 @@ An original Martini launcher, developed separately from the inherited launcher. 
 
 ## Checks
 
-From this directory, `node --test tests/profile.test.mjs` runs dependency-free profile tests. The browser smoke test uses the pinned Playwright development dependency and Chromium. Native Windows checks use the separate Tauri manifest; direct dependency versions match the previously inspected launcher lock. Generate, verify and commit an independent Cargo lock before packaging a release.
+From this directory, `node --test tests/profile.test.mjs` runs dependency-free profile tests. The browser smoke test uses the pinned Playwright development dependency and Chromium. Native Windows checks use the separate Tauri manifest; direct dependencies use the established compatible major-version ranges (rather than pinning withdrawn registry versions). CI generates a non-yanked resolution, tests and builds with that lock, then exports it for review. Commit the tested independent Cargo lock before packaging a release.
 
 The native storage APIs follow the [Tauri v2 config](https://v2.tauri.app/reference/config/) and [core IPC](https://v2.tauri.app/reference/javascript/api/namespacecore/). The existing Martini icon is reused.
 

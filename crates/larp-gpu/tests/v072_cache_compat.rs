@@ -228,8 +228,10 @@ fn replacement_inputs() {
     );
 }
 
-// larp-gpu has no SHA-256 dependency. Use one batch of the platform's
-// checksum tool, with file names passed as data, never as shell code.
+// larp-gpu has no SHA-256 dependency. Use the platform's SHA-256
+// implementation, with file names passed as data, never as shell code.
+// Windows PowerShell 5.1 may inherit PowerShell 7's incompatible PSModulePath
+// from CI. Use the .NET cryptography API rather than loading Get-FileHash.
 fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
     #[cfg(windows)]
     let output = Command::new("powershell.exe")
@@ -239,9 +241,15 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+                    $stream = [System.IO.File]::OpenRead($name)
+                    try {
+                        [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+                    } finally { $stream.Dispose() }
+                }
+            } finally { $sha.Dispose() }"#,
         ])
         .env("VODKA_HASH_FILES", names.join("|"))
         .output()
