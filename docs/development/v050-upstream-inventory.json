@@ -1,0 +1,2140 @@
+{
+  "schema": 1,
+  "baseline": {
+    "martini": {
+      "commit": "5708e1599fdbd9b7152f9e71b9646bca431158a8",
+      "tree": "1d7ba7aa54566c6fa18b41899313228024769a22"
+    },
+    "comparison": {
+      "version": "0.7.6",
+      "commit": "0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc",
+      "tree": "834a1a8596d74cb42c47caa750839cd1f5f740a9"
+    },
+    "target": {
+      "version": "0.7.7",
+      "commit": "6a4f304a73eb96a7ba3504a956ec93f4d6527614",
+      "tree": "24811f3a46392e116c27bb63344d4b9301627035"
+    }
+  },
+  "meaning": {
+    "clean": "Martini matches comparison blob (or both absent); upstream change is a candidate, not approved.",
+    "overlap": "Both Martini and upstream differ from comparison; review semantics.",
+    "add-conflict": "Both have an added file with different contents.",
+    "martini-missing": "Martini omits a path changed upstream; confirm intentional omission.",
+    "already": "Martini already matches target."
+  },
+  "paths": [
+    {
+      "p": ".agents/skills/babysit-pr/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0781d5c62ef3c4451c68182f4ff2a96343c7a979",
+      "usize": 1664
+    },
+    {
+      "p": ".agents/skills/catch-up/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "c5fa14a384270a2a93f9f0fc6d92dfcb1e4939cd",
+      "usize": 1121
+    },
+    {
+      "p": ".agents/skills/contribution-triage/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "06c84d2c79ba1e9f0460bcc20ad1f6949ceb1fa4",
+      "usize": 1522
+    },
+    {
+      "p": ".agents/skills/council/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "fd52ef8c5d6c3309aa020b2413fb7f31b1bbf124",
+      "usize": 933
+    },
+    {
+      "p": ".agents/skills/file-pr/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "f38310a65e473f722667363d94cccb5c52f673c8",
+      "usize": 2789
+    },
+    {
+      "p": ".agents/skills/full-send/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7cbc6ddce61df52436dc5d354acc1ceab232b037",
+      "usize": 1412
+    },
+    {
+      "p": ".agents/skills/full-stop/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "3c8320c083a19201d70f2cf2aa36d7e9d21729c0",
+      "usize": 2282
+    },
+    {
+      "p": ".agents/skills/leaving-pr-comments/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "f12f77b75d6640cba83de80e55ae4153ddb88003",
+      "usize": 1253
+    },
+    {
+      "p": ".agents/skills/modernize/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "fff9f29f63146c11faf099397add857b4fa4c325",
+      "usize": 1443
+    },
+    {
+      "p": ".agents/skills/sol-loop/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "5431a1d54f96144a738dbf9643a81f7fbd094388",
+      "usize": 1700
+    },
+    {
+      "p": ".agents/skills/takeover/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "6ac7d5ea0b0dc2f0ed492bbcadf38a4d8f34cd62",
+      "usize": 1404
+    },
+    {
+      "p": ".agents/skills/TSTACK-LICENSE.txt",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "a9d9793c5b30c7111d71dc1d9dfc381c861ce12c",
+      "usize": 1346
+    },
+    {
+      "p": ".agents/skills/verify-fix/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "884e37cdc17100c59f72c1bce5efda40d7f3a61d",
+      "usize": 1107
+    },
+    {
+      "p": ".agents/skills/vodka-benchmark/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "f83a40e7c1f3d7f57cc59cb79898e2f40e3284ea",
+      "usize": 2099
+    },
+    {
+      "p": ".agents/skills/vodka-cleanup/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0d88784b407fcad66997cafa7c611e49d0ede1e6",
+      "usize": 1153
+    },
+    {
+      "p": ".agents/skills/vodka-council/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "242bfe2729a780cd3d87d8fb334b4952169ad0c5",
+      "usize": 1605
+    },
+    {
+      "p": ".agents/skills/vodka-investigate/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "fb11a9239ca964c22916ae9c016f445935ff74b1",
+      "usize": 1572
+    },
+    {
+      "p": ".agents/skills/vodka-playtest/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "d728723100a505b42c94cb458bccb921840b9a4a",
+      "usize": 1861
+    },
+    {
+      "p": ".agents/skills/vodka-release/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "84e5ca94d9de4c24d3622086d262decae9c4ddc6",
+      "usize": 2085
+    },
+    {
+      "p": ".agents/skills/vodka-shader-review/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "5e3448b3bd3836472fd10f4873d24fe19886ab8f",
+      "usize": 1339
+    },
+    {
+      "p": ".agents/skills/vodka-upstream/SKILL.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "56ce07acd204fd294137b19934417acd1dd41d96",
+      "usize": 1382
+    },
+    {
+      "p": ".github/pull_request_template.md",
+      "status": "clean",
+      "m": "0002bc797604c9d0486ed136065c9e6cc360bed6",
+      "b": "0002bc797604c9d0486ed136065c9e6cc360bed6",
+      "u": "a0fafe926562920db6e1ebc3321c8f4581ec8163",
+      "usize": 1272
+    },
+    {
+      "p": ".github/scripts/pr-disclosure.cjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "84756484889771844b163d3c02749ef1477aa4a4",
+      "usize": 4617
+    },
+    {
+      "p": ".github/scripts/pr-limits.cjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "571a06849549f0a383c4436a6c96b71d47568809",
+      "usize": 7059
+    },
+    {
+      "p": ".github/scripts/pr-queue.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "603cb1bdbfc2d86e78d1a0ae7aae5e83dc9a57d3",
+      "usize": 18366
+    },
+    {
+      "p": ".github/scripts/pr-size.cjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7ec3face1c9fce6456c77a8970c05b46ec6db621",
+      "usize": 1633
+    },
+    {
+      "p": ".github/VOUCHED.td",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0bc48595cb6f0a664ae2e7ab6daaf22ccb3f12c8",
+      "usize": 113
+    },
+    {
+      "p": ".github/workflows/agent-checks.yml",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "435de0040a0f802b774df6a1727532626c18e5f4",
+      "usize": 4648
+    },
+    {
+      "p": ".github/workflows/pr-queue.yml",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "125d54c072291a7ef1c1aefeba6b970b318b1f28",
+      "usize": 966
+    },
+    {
+      "p": ".gitignore",
+      "status": "clean",
+      "m": "7853a7e188ff412f0180a0bfe2ae8c6fa0690660",
+      "b": "7853a7e188ff412f0180a0bfe2ae8c6fa0690660",
+      "u": "5a0d20da35544301eba0bd215293acc9ab74227d",
+      "usize": 705
+    },
+    {
+      "p": "AGENTS.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "5b80ef08f8123080fe3b60398f28b0f30006e742",
+      "usize": 3835
+    },
+    {
+      "p": "apps/larp/Cargo.toml",
+      "status": "overlap",
+      "m": "631cefa03e605abbf035d6b458876a3638667bdc",
+      "b": "6a4f21e097d7960ba8a958c8cdd023beed049d59",
+      "u": "b366fe716ae12cf405a303e9134ad5b743a63b92",
+      "usize": 1709
+    },
+    {
+      "p": "apps/larp/src/copyback.rs",
+      "status": "clean",
+      "m": "3fd243dd9b0004d20eab0862069db5e8af885ebb",
+      "b": "3fd243dd9b0004d20eab0862069db5e8af885ebb",
+      "u": "981ae78d395f30089673010127b2e865c89ec3d2",
+      "usize": 34615
+    },
+    {
+      "p": "apps/larp/src/hooks.rs",
+      "status": "overlap",
+      "m": "efedb494df4d753cc9718dbd22f2297877dfc3ac",
+      "b": "31981914d34dbfb32b75ed3cf85e1421c80ad50f",
+      "u": "a347d433a7406d2eecf3c623476e2c8ca358b829",
+      "usize": 170261
+    },
+    {
+      "p": "apps/larp/src/main.rs",
+      "status": "overlap",
+      "m": "242f393ebed0c845d6b45b571ca1cfbafcc879d6",
+      "b": "b1b73844d83fb0953e7360ca36162f5cf0c07dd0",
+      "u": "2c39ee01286656ce407da1a42c411aab4ddd9fa4",
+      "usize": 18048
+    },
+    {
+      "p": "apps/larp/src/run.rs",
+      "status": "overlap",
+      "m": "ff83a0ab878c5e7fc0e2ddb9eaa8e6859ffdae6f",
+      "b": "dfafdd863e8adadd606f75467a21a61f8e187657",
+      "u": "07b786fb4c99577bfb67fb7ec645a0eb1003f897",
+      "usize": 29681
+    },
+    {
+      "p": "apps/larp/src/shader_manifest.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "9d73de5537a7ede7746c983bfb7d95e9b6edaaff",
+      "usize": 18487
+    },
+    {
+      "p": "apps/larp/src/subrender.rs",
+      "status": "overlap",
+      "m": "f232549f2f7836124202b886b0b78781bfb0eca6",
+      "b": "0ad65aaa4f98a11adc240da5d0ea17a72ac35446",
+      "u": "b4e4d37665bff7cb6ed0d2ae5132b13ffcf299f2",
+      "usize": 200261
+    },
+    {
+      "p": "apps/larp/src/translate.rs",
+      "status": "overlap",
+      "m": "0827d88b4a0ee032a733bcf8d73c31bcab2d9a0b",
+      "b": "c1eb28dcb46db617c8a5014b0661b554a2744c8f",
+      "u": "a6dcb388e6bac1e5dcdd7cd69c2094c20636fa81",
+      "usize": 50349
+    },
+    {
+      "p": "apps/larp/src/translate/digests.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "05ef2cba6c8dee859b1733444f562e810bc42b6e",
+      "usize": 16950
+    },
+    {
+      "p": "apps/larp/src/translate/journal.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7bae11b84cd347079885eaf862a8b8555bb11b3d",
+      "usize": 35944
+    },
+    {
+      "p": "apps/larp/src/translate/prepare.rs",
+      "status": "overlap",
+      "m": "1394576d52dcaba0e8bc7aac474910e202657ed0",
+      "b": "c32caa5a0243fe200daacf2cb38ee5f5b08594f0",
+      "u": "6b7e7afa454c278f614b2e817c9ae67c8356f809",
+      "usize": 62640
+    },
+    {
+      "p": "Cargo.lock",
+      "status": "overlap",
+      "m": "a0f879849b12865fc9f09dbac52331efc4fa0126",
+      "b": "80e2d821fccbb6801718c561aeb14a0df12a0d77",
+      "u": "e27eaee4f2c216621f6781c142322cf2fc2067bf",
+      "usize": 22895
+    },
+    {
+      "p": "CHANGELOG.md",
+      "status": "overlap",
+      "m": "48f614e7efb52ab983ae480fbc72715b080af745",
+      "b": "780407b08694ff11df8f165612d9083582c69aca",
+      "u": "510fb4f62d7a6e8c399ec78e4072ef19edac3a79",
+      "usize": 158852
+    },
+    {
+      "p": "CLAUDE.md",
+      "status": "add-conflict",
+      "m": "9b6eda2da4ae600c87fec9c15dff2d0c45b8f49d",
+      "b": null,
+      "u": "43c994c2d3617f947bcb5adf1933e21dabe46bb5",
+      "usize": 11
+    },
+    {
+      "p": "CONTRIBUTING.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7ba3cfe5595406df9708b5433dd3cb215293cab5",
+      "usize": 3392
+    },
+    {
+      "p": "crates/larp-deflate/src/lib.rs",
+      "status": "clean",
+      "m": "396f41422633e1630f6c8a1a4cebed06ce541e83",
+      "b": "396f41422633e1630f6c8a1a4cebed06ce541e83",
+      "u": "ce2e29206bb7012e5528cbd634dd4840414ac7ba",
+      "usize": 5789
+    },
+    {
+      "p": "crates/larp-formats/src/xma.rs",
+      "status": "overlap",
+      "m": "efd3108fedd111645bfb51bc8adcb0831d899de3",
+      "b": "69d91c076b563fe1a4ab91845a9fd04da092fd9f",
+      "u": "89206bbda50f3e01ff9d4014484ef243062bc8eb",
+      "usize": 99778
+    },
+    {
+      "p": "crates/larp-game/src/hooks.rs",
+      "status": "clean",
+      "m": "5b3caacc27b33058881e59e8cf96490a64cc71d1",
+      "b": "5b3caacc27b33058881e59e8cf96490a64cc71d1",
+      "u": "4087ab99405f73a3f9993e20a4a7064f642ca806",
+      "usize": 118489
+    },
+    {
+      "p": "crates/larp-game/src/settings.rs",
+      "status": "overlap",
+      "m": "20615f2323f00ad09821373e0f8b32b91c3a0b1c",
+      "b": "5397bcf8f38812a32ca2f6db65f50a1cdb443efa",
+      "u": "92b988da678d94d7649ac4fb64b58d84097223b7",
+      "usize": 66813
+    },
+    {
+      "p": "crates/larp-gpu/src/barriers.rs",
+      "status": "overlap",
+      "m": "0903f57053f9963da2c2fbd73542fa98df1ba1f8",
+      "b": "97863793e58cf215f077161697423630ce6cef4c",
+      "u": "c7023cb295f6d3f40d3cd147cb2ec3d7ba3dd13c",
+      "usize": 164875
+    },
+    {
+      "p": "crates/larp-gpu/src/capture.rs",
+      "status": "overlap",
+      "m": "9fa165aece08ade3b4ff4ae801b9c15e96534776",
+      "b": "1e684649bc196ea14cc94946ed511ec908bdd47c",
+      "u": "b9479a02cc27d303f5b6a9e67132094b8256ac16",
+      "usize": 72841
+    },
+    {
+      "p": "crates/larp-gpu/src/capture/photo.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "339ce4110451152814eaeafe946ffb9863aa782f",
+      "usize": 13891
+    },
+    {
+      "p": "crates/larp-gpu/src/cardmem.rs",
+      "status": "overlap",
+      "m": "db7f7cfeb85bc2dc41b4fead4facd384c6d93b80",
+      "b": "5946e35a8e58101cde32a2628e53872f3178cc67",
+      "u": "5fae16574c420e1de54335b4e6c359ab5c44a1a8",
+      "usize": 56392
+    },
+    {
+      "p": "crates/larp-gpu/src/cardmem/placeline.rs",
+      "status": "clean",
+      "m": "e652b4d1312c59133d8fbe5958c9eea48e5a023b",
+      "b": "e652b4d1312c59133d8fbe5958c9eea48e5a023b",
+      "u": "73c4fdc1c50c6d4f7fbe46f37012a70f80389545",
+      "usize": 16047
+    },
+    {
+      "p": "crates/larp-gpu/src/copyback/buffers.rs",
+      "status": "clean",
+      "m": "ae85450eca7b20d14201a0fdbbcde20506a55d18",
+      "b": "ae85450eca7b20d14201a0fdbbcde20506a55d18",
+      "u": "e552d015c90e351a0dc15986b62c65f44d669bd7",
+      "usize": 35236
+    },
+    {
+      "p": "crates/larp-gpu/src/descriptor.rs",
+      "status": "clean",
+      "m": "0e35c2a0d38beea0a9fbf3356c5a64d1c07afd24",
+      "b": "0e35c2a0d38beea0a9fbf3356c5a64d1c07afd24",
+      "u": "7e39d63f971e352f805664ef6c819ce360b33719",
+      "usize": 120528
+    },
+    {
+      "p": "crates/larp-gpu/src/descriptor/host.rs",
+      "status": "clean",
+      "m": "f500a71c9a352530a27ad56e753aed3720839259",
+      "b": "f500a71c9a352530a27ad56e753aed3720839259",
+      "u": "511a98b4b88218c7d19051b359de746c2295c3a7",
+      "usize": 269655
+    },
+    {
+      "p": "crates/larp-gpu/src/descriptor/stage.rs",
+      "status": "clean",
+      "m": "839985ff8cc2208323f045c5f653687f52627657",
+      "b": "839985ff8cc2208323f045c5f653687f52627657",
+      "u": "a27aa0500dc15175cb7a8724b2fad6c578a23685",
+      "usize": 172287
+    },
+    {
+      "p": "crates/larp-gpu/src/dlss.rs",
+      "status": "overlap",
+      "m": "ce4a4af520209769cb206df7b3aa9c9dea29d02f",
+      "b": "e47d277dec42be7285f237e19ec5af8c5f80cd1a",
+      "u": "0b3dfca7d308b2f28071ed1898a83747171d8146",
+      "usize": 111732
+    },
+    {
+      "p": "crates/larp-gpu/src/dlss/nr.rs",
+      "status": "overlap",
+      "m": "b9831f5f1c06696a6c991141f9be86a11484ff3e",
+      "b": "fda5d74adf5748df2605de3f2a2c531d4441bb75",
+      "u": "f5628078581432135c0551a364567955972c0564",
+      "usize": 75558
+    },
+    {
+      "p": "crates/larp-gpu/src/dlss/nr/runtime.rs",
+      "status": "overlap",
+      "m": "7ea6b067736c99aacd6234a89bda5e818925ef16",
+      "b": "8372a8752e48cff239dbd5c7fc0e0f08f9c702e6",
+      "u": "dabba3f9f91236d9931a7a168d5015c22e0b6195",
+      "usize": 40136
+    },
+    {
+      "p": "crates/larp-gpu/src/dlss/nr/timing.rs",
+      "status": "clean",
+      "m": "56fa4a4ccfb297052dcb47b6ae5df931b8bdc381",
+      "b": "56fa4a4ccfb297052dcb47b6ae5df931b8bdc381",
+      "u": "108a0f1efc2ef7afa26fddaa60f29f21a6936a96",
+      "usize": 4973
+    },
+    {
+      "p": "crates/larp-gpu/src/dlssfg.rs",
+      "status": "overlap",
+      "m": "37980f8eb3a6a4eb73f48073c95beecf706225d3",
+      "b": "66d3209106fc25db968e87584473f6ad533567e3",
+      "u": "af0c54bcbcc08a261a2e74510e4739c35b7f7635",
+      "usize": 137978
+    },
+    {
+      "p": "crates/larp-gpu/src/draw.rs",
+      "status": "overlap",
+      "m": "9b4ccfb984298bbbd5e031031222fd368f0b2d6d",
+      "b": "79d9726d0b79061b00bc7fa7467f0a6aa4e9ba1e",
+      "u": "0d829d065d926a0fcd5c41910d92ab870ae1384e",
+      "usize": 712257
+    },
+    {
+      "p": "crates/larp-gpu/src/drivercache.rs",
+      "status": "overlap",
+      "m": "e64746f87205f6d48dc08324851b5c259f81a816",
+      "b": "d699074d2fa36fd1c08db0e78683d5336b9c104e",
+      "u": "8e2f54d4750001ca65f1f966327b18865f73d84f",
+      "usize": 42563
+    },
+    {
+      "p": "crates/larp-gpu/src/dxgi.rs",
+      "status": "clean",
+      "m": "52bd17f6a8709e578ffc9a314d122a4027e54ec6",
+      "b": "52bd17f6a8709e578ffc9a314d122a4027e54ec6",
+      "u": "d508a48dc4c352e32f36bf5a65fb6bb85b63bd07",
+      "usize": 8604
+    },
+    {
+      "p": "crates/larp-gpu/src/frame.rs",
+      "status": "overlap",
+      "m": "cc78a4d8e4ecaef6e1d425f24b50de1366dad76b",
+      "b": "63f3bd20c1debe921fcc4c3ab1bdd1f1c3ef6028",
+      "u": "e0b34004f8a5e0f3d64aea92f25b9ffb360b3bab",
+      "usize": 17673
+    },
+    {
+      "p": "crates/larp-gpu/src/framewarp.rs",
+      "status": "overlap",
+      "m": "d0569978a4a1d6ca8c0c0d504e81eba123b65f60",
+      "b": "8a231de04620b0e633406b41c42a5f5deb013b93",
+      "u": "732ff411728df2a5dddf9e91c85c47f4410edc0c",
+      "usize": 103159
+    },
+    {
+      "p": "crates/larp-gpu/src/framewarp/field/tests.rs",
+      "status": "clean",
+      "m": "a1e96c0fee22ca2f41c63b9bc5043ee8cd707767",
+      "b": "a1e96c0fee22ca2f41c63b9bc5043ee8cd707767",
+      "u": "3115e6b59721915dbd872d77e9d88361b5e58bbf",
+      "usize": 10207
+    },
+    {
+      "p": "crates/larp-gpu/src/heapfeed.rs",
+      "status": "clean",
+      "m": "430a3738ab281d69cc6348efd8e4891de9e30446",
+      "b": "430a3738ab281d69cc6348efd8e4891de9e30446",
+      "u": "27693394c347e3d1fd491b612e0c13ae0aa49dd5",
+      "usize": 216368
+    },
+    {
+      "p": "crates/larp-gpu/src/heaps.rs",
+      "status": "overlap",
+      "m": "557a692efb185fae8aeaf480d437a8117cde93c9",
+      "b": "c1457e62d1d97a1fcec39dcbd9da043a0b7a3e3c",
+      "u": "af24c2ea37c0404d2e07a89908dbda36775883c6",
+      "usize": 55430
+    },
+    {
+      "p": "crates/larp-gpu/src/host.rs",
+      "status": "overlap",
+      "m": "e8bf5f116f72c2ee5a31f61bc23b409837a47123",
+      "b": "e13ecb66a95434c13b9c3a74d58c49233b2b9ea9",
+      "u": "d61ae0ea1e53471c96a4f7e1d891a0d06780f102",
+      "usize": 980291
+    },
+    {
+      "p": "crates/larp-gpu/src/host/sendprep.rs",
+      "status": "overlap",
+      "m": "34cb71284954cc807e4b0c53b9d760b71424c5b0",
+      "b": "59c3b871d2442af015e30cf1f7a55cbe51ff0690",
+      "u": "dac13434d7469c95f09cf4252f33c1e66be1508d",
+      "usize": 35448
+    },
+    {
+      "p": "crates/larp-gpu/src/host/wait_test_support.rs",
+      "status": "clean",
+      "m": "a0da605984193052af3694018253bf87e62eff3c",
+      "b": "a0da605984193052af3694018253bf87e62eff3c",
+      "u": "a66a69beb9c005b7573de5ccc3e036fbe1ad60dc",
+      "usize": 10571
+    },
+    {
+      "p": "crates/larp-gpu/src/lib.rs",
+      "status": "overlap",
+      "m": "18ff685249a4a4609b4244e58ecc737161826738",
+      "b": "5c8ed1ab3550c599286431eb9fd52048249561e5",
+      "u": "9c0092e00f346e510c6e1c166fa0e3f860bc31a9",
+      "usize": 7159
+    },
+    {
+      "p": "crates/larp-gpu/src/list.rs",
+      "status": "overlap",
+      "m": "dde015c6bfbd6fb60e5200b7e4a598d8a253016d",
+      "b": "e3110cab3a12b103ef1be4bd1225154aa45344e9",
+      "u": "5a8b941f4d68a1e08a3e49badec9cd685fece76c",
+      "usize": 146586
+    },
+    {
+      "p": "crates/larp-gpu/src/list/thin.rs",
+      "status": "overlap",
+      "m": "95bc09c59e4408745abda1b672e4cb86d13ac168",
+      "b": "028614649a35bc7ab0394409c45ab33146b94716",
+      "u": "ce636b64d26ff8b911707376203a986d870e78f0",
+      "usize": 198933
+    },
+    {
+      "p": "crates/larp-gpu/src/mips.rs",
+      "status": "overlap",
+      "m": "6ea70ec7dbe6f958b3e2799b1842005b50061bc6",
+      "b": "56095be82e63c752d3e719500af78dbceec7f7e0",
+      "u": "044171711ee08cb4a8fe6b3d76bf66d4ec103d1c",
+      "usize": 213841
+    },
+    {
+      "p": "crates/larp-gpu/src/overlay/advisor.rs",
+      "status": "martini-missing",
+      "m": null,
+      "b": "6ad73b59de2baaa37f0c89269dbeec6a53161017",
+      "u": "07f3bd236b979b0e740e573eb5102f94e7a30ac2",
+      "usize": 76576
+    },
+    {
+      "p": "crates/larp-gpu/src/overlay/perf.rs",
+      "status": "overlap",
+      "m": "0beab0b4ddc216bcb679ff06bf6cb665583c5e89",
+      "b": "3d74db5ad5889b0069d75e9b5876b7da8623d505",
+      "u": "4c2474301bc8ec5dae63ae7c027d2cd588fc4a1d",
+      "usize": 45653
+    },
+    {
+      "p": "crates/larp-gpu/src/ownedslab.rs",
+      "status": "clean",
+      "m": "111ef02ed1847a3889d39e0cb5341866b5aa77a8",
+      "b": "111ef02ed1847a3889d39e0cb5341866b5aa77a8",
+      "u": "d031a058cd5f93fef76155080c013a994569f6ef",
+      "usize": 50468
+    },
+    {
+      "p": "crates/larp-gpu/src/pager.rs",
+      "status": "overlap",
+      "m": "7c464b36024dd5c67ffc043aef900254aad4ac6b",
+      "b": "064cff1b50cd891377c2891d8fc08f08ff9585f4",
+      "u": "0e05f0c6ce308394fe05e1a495d01fca5bf54911",
+      "usize": 144236
+    },
+    {
+      "p": "crates/larp-gpu/src/pieces.rs",
+      "status": "clean",
+      "m": "ef08b56b81c4bc5c903e6223552778fab28c0716",
+      "b": "ef08b56b81c4bc5c903e6223552778fab28c0716",
+      "u": "7cbaf2c75b59c17b0c3be16059bbe49ad031be4d",
+      "usize": 77042
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline.rs",
+      "status": "clean",
+      "m": "2349fb2acfa9bf9d51750999f1173527f7f8cb18",
+      "b": "2349fb2acfa9bf9d51750999f1173527f7f8cb18",
+      "u": "3a497f06fb781c66bf79b83bfac4840be03348bf",
+      "usize": 70583
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline/blobs.rs",
+      "status": "overlap",
+      "m": "e63a08574bc40cc1dc9423283c70089d7ab3d508",
+      "b": "6c80f808a795082da7d6237c5b0d5460e2a203ec",
+      "u": "3f0b7a36b0649e1d6755a0f19b60f440dd57471a",
+      "usize": 67015
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline/compiler_guard.rs",
+      "status": "clean",
+      "m": "a4fb679331989a45ab87a48f34fe6c2b86de7752",
+      "b": "a4fb679331989a45ab87a48f34fe6c2b86de7752",
+      "u": "749a0538197c71f512571ab66ef42e9533ed9f75",
+      "usize": 14368
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline/host.rs",
+      "status": "overlap",
+      "m": "651b5d5bdfbfa2ee1f46f15285c9706093be7e22",
+      "b": "47a637d80d8a925ff79a9eab1ef073ef1c10948d",
+      "u": "e2203f0b2219a86071731aa94846b34ff5c2c567",
+      "usize": 147099
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline/make.rs",
+      "status": "overlap",
+      "m": "5c2e282908f0e83189a07c0d2883114daec0d605",
+      "b": "a69a783b1a54bf29b64263b0ed551e27de1faf57",
+      "u": "aa51488b20385b6524ab904737982b46f9a0ac0e",
+      "usize": 221676
+    },
+    {
+      "p": "crates/larp-gpu/src/pipeline/manifest.rs",
+      "status": "overlap",
+      "m": "aba9ec30192e4435216ce4f654df9398f23130fb",
+      "b": "554bfd09675e79491da58e975d799d79f00284ac",
+      "u": "6644e9332659ae6fdb66b12836d127520974b10f",
+      "usize": 59679
+    },
+    {
+      "p": "crates/larp-gpu/src/poolheap.rs",
+      "status": "clean",
+      "m": "ac5dfecd3a4748ad9d3aea5f307ed7cdf82d8707",
+      "b": "ac5dfecd3a4748ad9d3aea5f307ed7cdf82d8707",
+      "u": "d52fdf0e05ca4da079a97088c3a3a07f4a7352cd",
+      "usize": 81476
+    },
+    {
+      "p": "crates/larp-gpu/src/primitive.rs",
+      "status": "clean",
+      "m": "dc008c87201208b8bbc237c8052e0a942b5bd3be",
+      "b": "dc008c87201208b8bbc237c8052e0a942b5bd3be",
+      "u": "8b69e4d22c87e7937f2f1b56f7e600968a6633f3",
+      "usize": 5937
+    },
+    {
+      "p": "crates/larp-gpu/src/queue.rs",
+      "status": "overlap",
+      "m": "5be4776aa78884493435f56a14badaa62b67ad29",
+      "b": "97cea0fd88a236a241f6e231a2dfd5c82f3004e8",
+      "u": "6b372becabc578d92f31993d14e0cb0c90c8c29f",
+      "usize": 58552
+    },
+    {
+      "p": "crates/larp-gpu/src/queues.rs",
+      "status": "clean",
+      "m": "bb863df4c90245b85725818d7bbd7caba1ebaf9c",
+      "b": "bb863df4c90245b85725818d7bbd7caba1ebaf9c",
+      "u": "c48e334a14894e2b064c5f1f3d380b51412a6b0f",
+      "usize": 24725
+    },
+    {
+      "p": "crates/larp-gpu/src/reflex.rs",
+      "status": "clean",
+      "m": "fdc967ea50dc056bac1b43d1a41ac54f176b5859",
+      "b": "fdc967ea50dc056bac1b43d1a41ac54f176b5859",
+      "u": "6ea1872c1049051f6496f13736dbce7ed468376f",
+      "usize": 22726
+    },
+    {
+      "p": "crates/larp-gpu/src/regions.rs",
+      "status": "clean",
+      "m": "1402ad4da6359a6be675cc233ee9568a4ac4017e",
+      "b": "1402ad4da6359a6be675cc233ee9568a4ac4017e",
+      "u": "a1cae5b510cc3ed862736998a8627348381aa6be",
+      "usize": 113713
+    },
+    {
+      "p": "crates/larp-gpu/src/renderopt.rs",
+      "status": "overlap",
+      "m": "e65f8acb3b8b31fcf7fb44c36ab2f54d7a374026",
+      "b": "cdb8f52f8956bb9d865a89f548f15cf88219b8c6",
+      "u": "e6d9752a14efb57346cdaf3a8edaa34ff1a84d34",
+      "usize": 10708
+    },
+    {
+      "p": "crates/larp-gpu/src/resource.rs",
+      "status": "clean",
+      "m": "8599126992034b9a59e0c41ca97d6f28f2c777ab",
+      "b": "8599126992034b9a59e0c41ca97d6f28f2c777ab",
+      "u": "69ef251fde4d1659e74a224e39886145e8a157b8",
+      "usize": 146375
+    },
+    {
+      "p": "crates/larp-gpu/src/rt.rs",
+      "status": "overlap",
+      "m": "c6a179609371c8644fb071fd482c108a22c03321",
+      "b": "c96dfe8032787270e8e284a810a9e32103cd8bd3",
+      "u": "0ac2369a94cc37974b4989c82d0e183c2a058402",
+      "usize": 401897
+    },
+    {
+      "p": "crates/larp-gpu/src/safecopy.rs",
+      "status": "overlap",
+      "m": "cb6eea419c43d4feea224935435a1f0f003f04e0",
+      "b": "3cd0f5e5cb0d82152d08d68bdcfe64fbc660957b",
+      "u": "7245c02ec137235dbe44cc5966923c2182b4a8a9",
+      "usize": 26207
+    },
+    {
+      "p": "crates/larp-gpu/src/sampler.rs",
+      "status": "clean",
+      "m": "86d68b6785ad14f90a166a72d759a7ce084bd584",
+      "b": "86d68b6785ad14f90a166a72d759a7ce084bd584",
+      "u": "418658ea52e5cf1ae637a3b54752a826aa1470ba",
+      "usize": 6089
+    },
+    {
+      "p": "crates/larp-gpu/src/shader_cache.rs",
+      "status": "clean",
+      "m": "671a1ef11bbba3be5eb20a2dbc6e69d5f1e9e886",
+      "b": "671a1ef11bbba3be5eb20a2dbc6e69d5f1e9e886",
+      "u": "fb3c246b61c2bf52c4dfc5832efff640cbd3ab3b",
+      "usize": 83131
+    },
+    {
+      "p": "crates/larp-gpu/src/shader_replace.rs",
+      "status": "clean",
+      "m": "463f76bed9ea2c4daf59b3cec7dc3c774fcd2860",
+      "b": "463f76bed9ea2c4daf59b3cec7dc3c774fcd2860",
+      "u": "ac78acfa664b5b0d9d079d1b2ea243d93c47e343",
+      "usize": 93936
+    },
+    {
+      "p": "crates/larp-gpu/src/shadow.rs",
+      "status": "overlap",
+      "m": "c5eae6d714cbdd14547c69ef2cad5fa765616652",
+      "b": "3194414d54f8b8bc76f7e9783d0c0e69ea891813",
+      "u": "c323b46471af801e8000212fa30b5c83ddfff7b4",
+      "usize": 319970
+    },
+    {
+      "p": "crates/larp-gpu/src/sharpen/replay/telemetry.rs",
+      "status": "clean",
+      "m": "4ca3cba0d3c6b9761ae935a8c434d2a411903d5b",
+      "b": "4ca3cba0d3c6b9761ae935a8c434d2a411903d5b",
+      "u": "d3d7c0c7c9ffac0fa83630576d5f0d8930fa6a78",
+      "usize": 4719
+    },
+    {
+      "p": "crates/larp-gpu/src/slotfree.rs",
+      "status": "clean",
+      "m": "e1c24b3af4c78f735f26d0e6f09c57264ee9c249",
+      "b": "e1c24b3af4c78f735f26d0e6f09c57264ee9c249",
+      "u": "77b89f1a3f3e372fe831f5158352d76ba0287dd8",
+      "usize": 25631
+    },
+    {
+      "p": "crates/larp-gpu/src/sparse.rs",
+      "status": "clean",
+      "m": "7d4cf96c81377173914cb30edd109fe2429a1394",
+      "b": "7d4cf96c81377173914cb30edd109fe2429a1394",
+      "u": "44272945b5a0184d42f116796c080ed24c9a6a9c",
+      "usize": 35058
+    },
+    {
+      "p": "crates/larp-gpu/src/streamline.rs",
+      "status": "overlap",
+      "m": "8236d019edee70b458e2eeb98a1c8c88455bd4cc",
+      "b": "613b33ea04e4f374e477461596d58193872afb77",
+      "u": "50beed4697ceb5170fca5f8c5b11049bbca11105",
+      "usize": 54974
+    },
+    {
+      "p": "crates/larp-gpu/src/texevents.rs",
+      "status": "overlap",
+      "m": "37c1cf9cf45b21e083bafa09b11b1fdf01c91434",
+      "b": "0e53199566dae82f16682df3dcd7e56928bd7168",
+      "u": "b2ba164695dcca209d32a4cdc1aed95b4d2c880b",
+      "usize": 292163
+    },
+    {
+      "p": "crates/larp-gpu/src/texheap.rs",
+      "status": "clean",
+      "m": "49723ad7be6a97467b1551d6fbc03a0049bdb84b",
+      "b": "49723ad7be6a97467b1551d6fbc03a0049bdb84b",
+      "u": "abcd091ab41892e38db1f7a8b0c8806540f7f803",
+      "usize": 25566
+    },
+    {
+      "p": "crates/larp-gpu/src/vendor.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "87c685b926a888e50ec8e1f4c9a7210d17f667f9",
+      "usize": 58152
+    },
+    {
+      "p": "crates/larp-gpu/src/xefg.rs",
+      "status": "clean",
+      "m": "81ea4ed348dac71c069d5ff62b2d81e1e01677d9",
+      "b": "81ea4ed348dac71c069d5ff62b2d81e1e01677d9",
+      "u": "421b960bb5f9c84d9846193b4af51aba5849b898",
+      "usize": 31421
+    },
+    {
+      "p": "crates/larp-gpu/src/xess.rs",
+      "status": "clean",
+      "m": "66582a2036007f64ced19b5e0dae3cfa14af8a81",
+      "b": "66582a2036007f64ced19b5e0dae3cfa14af8a81",
+      "u": "dfdfe109719ad36d00781daaadb1a7165fdf6004",
+      "usize": 30115
+    },
+    {
+      "p": "crates/larp-gpu/tests/v072_cache_compat.rs",
+      "status": "overlap",
+      "m": "5761746f4b3e0f1a454babe7cd56ef2ef5221bdc",
+      "b": "b504c30aaed77547df4a1b545b1d0d62629cb800",
+      "u": "2354ff3a48623ee6069301deedc009f5c93f7e46",
+      "usize": 29543
+    },
+    {
+      "p": "crates/larp-hle/src/modules/audio.rs",
+      "status": "clean",
+      "m": "bc77f9ad5f2fe2a21d3d7512e9f7239826b7fd0b",
+      "b": "bc77f9ad5f2fe2a21d3d7512e9f7239826b7fd0b",
+      "u": "3c25820243c0b08e9b938c5f95eb8b12cd48f982",
+      "usize": 73487
+    },
+    {
+      "p": "crates/larp-hle/src/modules/display.rs",
+      "status": "clean",
+      "m": "26dba62404339320fc2620d96b2f90a7b765f104",
+      "b": "26dba62404339320fc2620d96b2f90a7b765f104",
+      "u": "2ace2efb9e47d74a2c3c5adb4c2f8961d5dc6ad9",
+      "usize": 11208
+    },
+    {
+      "p": "crates/larp-hle/src/modules/dsp.rs",
+      "status": "clean",
+      "m": "c9b2f5ef36b3d02f04e30fba017841b5bf837cca",
+      "b": "c9b2f5ef36b3d02f04e30fba017841b5bf837cca",
+      "u": "135db439cb8057c7a3be739892d1261d69febf28",
+      "usize": 44466
+    },
+    {
+      "p": "crates/larp-hle/src/modules/dstorage.rs",
+      "status": "overlap",
+      "m": "a212d66385f0cdfe6a6465c9065ee1916e104356",
+      "b": "5817739a21442127e0abd39fa8d9854a5946466c",
+      "u": "ef1bdf5a9a10341804dce540c72ce4b2afccd908",
+      "usize": 132204
+    },
+    {
+      "p": "crates/larp-hle/src/modules/dstorage/inflate_cache.rs",
+      "status": "overlap",
+      "m": "58c461ff8bbc5f2c58bd4d16b619d43c585d3176",
+      "b": "dc159420c7d28aa489546ac3ffdf2b6793579768",
+      "u": "7ff84a32646c3dd16280d98431357865b5a7de2f",
+      "usize": 43668
+    },
+    {
+      "p": "crates/larp-hle/src/modules/dstorage/scratch.rs",
+      "status": "clean",
+      "m": "4d1598b1d0a07f324278d3741f064f6ad246d137",
+      "b": "4d1598b1d0a07f324278d3741f064f6ad246d137",
+      "u": "42408e0c2475b132d07c43d02c4d22235b068666",
+      "usize": 9653
+    },
+    {
+      "p": "crates/larp-hle/src/modules/dstorage/store.rs",
+      "status": "overlap",
+      "m": "e2df44694781df8dbfe5645d0b105d49f3a404c7",
+      "b": "1d91d629d99ce81f8e705d1194058963a58a6bf6",
+      "u": "0e33dc9d57de046af9f5a68563b6615190d091b7",
+      "usize": 82532
+    },
+    {
+      "p": "crates/larp-hle/src/modules/gameinput.rs",
+      "status": "overlap",
+      "m": "cc3769c86dc13d0b772aedc418c2cf1d996e04e5",
+      "b": "ed7755d61cc58800827b76b7ee3a2c6a22ed36b0",
+      "u": "9d957133dfafa2d6be7c28751321ecebbd1275db",
+      "usize": 108479
+    },
+    {
+      "p": "crates/larp-hle/src/modules/gameinput/mnk.rs",
+      "status": "overlap",
+      "m": "0c91d489328ed453c7f1d4b9368a91ca0199a551",
+      "b": "8216c3f31ae797bc1a287b64e3d44f9c01dc80b4",
+      "u": "7dfca2ef20cec10ebe8e0da2711d71e06f867338",
+      "usize": 233305
+    },
+    {
+      "p": "crates/larp-hle/src/modules/gameinput/sticks.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1806e34b3130848733d5a06512510f8341dbf8bd",
+      "usize": 12258
+    },
+    {
+      "p": "crates/larp-hle/src/modules/kernel.rs",
+      "status": "clean",
+      "m": "2007f0482a720a983941d0940e1a0a47f20760ea",
+      "b": "2007f0482a720a983941d0940e1a0a47f20760ea",
+      "u": "cb6fd874a88746211cbd94c7ed396a09e24d2d3a",
+      "usize": 28809
+    },
+    {
+      "p": "crates/larp-hle/src/modules/lifecycle.rs",
+      "status": "overlap",
+      "m": "f18a5485289570d2051695365b21f292964395d4",
+      "b": "c0628d45a469724cd89ddd769b63a2496b28113c",
+      "u": "1267640da7e2b38a1ee165adf33a2e7135b029c3",
+      "usize": 15346
+    },
+    {
+      "p": "crates/larp-hle/src/modules/xmem.rs",
+      "status": "overlap",
+      "m": "1a2e3b766194438d3a93c464f5330eb3fef96316",
+      "b": "7a5c443a1b1ad32c5f83d4b60e4d6a9f7f34f5fc",
+      "u": "8615e7a1722ed17a1c5ebf8b8369a36e0d18c07c",
+      "usize": 94565
+    },
+    {
+      "p": "crates/larp-hle/src/mouselook.rs",
+      "status": "overlap",
+      "m": "551eefafe7ca61694ff92779b6dd650f7d6b7e0a",
+      "b": "a7e085f7c3815b0cfbf58905fe21caf1c3ae16f0",
+      "u": "f8ff3226f48e6ab2c86a13df86b37a97623f5887",
+      "usize": 93254
+    },
+    {
+      "p": "crates/larp-hle/src/settings.rs",
+      "status": "overlap",
+      "m": "58633324d85d88a7af8e2278f3073ceecb997063",
+      "b": "41cb1a18931dad2699aadcfa6e8164b3c5dbb975",
+      "u": "276f768bddf3aae11ac4b097fa5245998998818c",
+      "usize": 85030
+    },
+    {
+      "p": "crates/larp-hle/src/settings/menu.rs",
+      "status": "overlap",
+      "m": "1166796f5b86c001b1a1a3f8f0df46fe254dcc28",
+      "b": "7bd5411da0a76f4e5ad2985afc1173a433b65948",
+      "u": "299c39972518908d28966238bb2a3c023da6c335",
+      "usize": 79321
+    },
+    {
+      "p": "crates/larp-hle/src/settings/menu/fov.rs",
+      "status": "overlap",
+      "m": "6921c13bee5b5d05ba7a2209aff60760309d70da",
+      "b": "838523ddb1605b066894293eefec30f55266bdc9",
+      "u": "09d08d58cb1792b764d20750f486ec27c1f72041",
+      "usize": 10459
+    },
+    {
+      "p": "crates/larp-hle/src/spatial_fallback.rs",
+      "status": "overlap",
+      "m": "2ed74ae162bcf0c44850f1d66a11a59c4b5c1600",
+      "b": "08ccdd3ccc1c552f3c060a961776959e7e5dae26",
+      "u": "56591481c866083b0b5a9787fe22fdc431ff1e1d",
+      "usize": 39981
+    },
+    {
+      "p": "crates/larp-loader/src/crash.rs",
+      "status": "clean",
+      "m": "1d4d1be7154dda1f43e52b03a9ab4d672a30a312",
+      "b": "1d4d1be7154dda1f43e52b03a9ab4d672a30a312",
+      "u": "836b63ef416c30e318477265cd86b5d66e319be8",
+      "usize": 89807
+    },
+    {
+      "p": "crates/larp-loader/src/lib.rs",
+      "status": "clean",
+      "m": "2f177bc8623de93dfd15b12c38d1d78012fdbe2a",
+      "b": "2f177bc8623de93dfd15b12c38d1d78012fdbe2a",
+      "u": "9e0165663445843ea44b2fdec83eb57504909a12",
+      "usize": 2806
+    },
+    {
+      "p": "crates/larp-opus/build.rs",
+      "status": "clean",
+      "m": "b3e8cc04b1e69091075b45aad65774170465dca5",
+      "b": "b3e8cc04b1e69091075b45aad65774170465dca5",
+      "u": "7c5bca7688c0ed3bc84b0fff0a84147c082b5a63",
+      "usize": 9584
+    },
+    {
+      "p": "crates/larp-opus/src/lib.rs",
+      "status": "clean",
+      "m": "33e1aa5fe8eeea61d4c38ffb79fa595e0e78d4e3",
+      "b": "33e1aa5fe8eeea61d4c38ffb79fa595e0e78d4e3",
+      "u": "a29e5db267c63a5a4caf5da63bd828f1db83d9f3",
+      "usize": 11081
+    },
+    {
+      "p": "crates/larp-shader/build.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1aa1c8add27ea8177bcc127a716970434fd4a112",
+      "usize": 1595
+    },
+    {
+      "p": "crates/larp-shader/Cargo.toml",
+      "status": "clean",
+      "m": "08735641f877067812c845a68cfb73c858599a7d",
+      "b": "08735641f877067812c845a68cfb73c858599a7d",
+      "u": "b4079c5c1d293fc1bf2c18f7ce5bd439607d8bf2",
+      "usize": 946
+    },
+    {
+      "p": "crates/larp-shader/src/emit/bitcode.rs",
+      "status": "clean",
+      "m": "06fa4b6c163675395d45d018c38e106c763dadff",
+      "b": "06fa4b6c163675395d45d018c38e106c763dadff",
+      "u": "8e01dc47ba8dde688a85b20ef1cb7b11c991da01",
+      "usize": 106273
+    },
+    {
+      "p": "crates/larp-shader/src/emit/bitcode/opt.rs",
+      "status": "overlap",
+      "m": "e4f505237d67a907c5f1db7c40093569e05e9b91",
+      "b": "818d7537e4e1cb966849ba3274e8461f7ae7a7e2",
+      "u": "a0afb07a8788b971042a02dd43a2a6564b1ea0fc",
+      "usize": 796876
+    },
+    {
+      "p": "crates/larp-shader/src/emit/by_hash.rs",
+      "status": "clean",
+      "m": "9b2d3b20f1bed07878c5149f38ee1ab39e2946b5",
+      "b": "9b2d3b20f1bed07878c5149f38ee1ab39e2946b5",
+      "u": "ddd2f2a24dc70ef4add2b43b49819a9dedcacc63",
+      "usize": 53150
+    },
+    {
+      "p": "crates/larp-shader/src/emit/key.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "a7b4883c11042679a7ebc7a1532995090ccee923",
+      "usize": 8963
+    },
+    {
+      "p": "crates/larp-shader/src/emit/lower.rs",
+      "status": "clean",
+      "m": "4cc004077ce3a34df5f6db1948c7493ead968d48",
+      "b": "4cc004077ce3a34df5f6db1948c7493ead968d48",
+      "u": "a5560f7cdc88c328767fa8ffa2eceaab7fbbc3fd",
+      "usize": 906386
+    },
+    {
+      "p": "crates/larp-shader/src/emit/mod.rs",
+      "status": "overlap",
+      "m": "561d13754c15d723f4c3b08a2da6b84b1ed9ad24",
+      "b": "5f733bbe4891dbf3a5a737076541256b79d00520",
+      "u": "37015a6d9ff8c1b9fad2e3d156d762b0760d5a70",
+      "usize": 109312
+    },
+    {
+      "p": "crates/larp-shader/src/emit/shader.rs",
+      "status": "clean",
+      "m": "91e83b80437393f4795fa31a91f4856c8742e22a",
+      "b": "91e83b80437393f4795fa31a91f4856c8742e22a",
+      "u": "9355d34582d804dcb6e9cc3e3ee00cea078d270a",
+      "usize": 80896
+    },
+    {
+      "p": "crates/larp-shader/src/lib.rs",
+      "status": "clean",
+      "m": "956b8b051a89480089ebcad9effc9085133196cb",
+      "b": "956b8b051a89480089ebcad9effc9085133196cb",
+      "u": "7c1dbf359b15d1f4e6165a0afd7518d349540e46",
+      "usize": 9359
+    },
+    {
+      "p": "crates/larp-shader/tests/key.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7c3f57501c4e260eeadb45b333c4a44a0a574b91",
+      "usize": 28208
+    },
+    {
+      "p": "crates/larp-shader/translation_format.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "d47d20efa676df244ace178f62e2acf7055cc2da",
+      "usize": 14198
+    },
+    {
+      "p": "crates/larp-shader/translation/amd-rdna2.digests",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7e758c9b98045d632deae7e78730f4601d99b650",
+      "usize": 2818398
+    },
+    {
+      "p": "crates/larp-shader/translation/amd-rdna4.digests",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0b907b8dbe73696ebca82a5ba65503d4e448ea9a",
+      "usize": 2818398
+    },
+    {
+      "p": "crates/larp-shader/translation/amd-wine.digests",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1d1bc8ef33b8db4b3124c2695ae41ba453897894",
+      "usize": 2818398
+    },
+    {
+      "p": "crates/larp-shader/translation/amd.digests",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "fd63f198be0d82ba6e8f65c381d94dff2b64d4e0",
+      "usize": 2818398
+    },
+    {
+      "p": "crates/larp-shader/translation/manifest.txt",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0c20b09bcdb89315ab08addc39f36011e0d35b92",
+      "usize": 18580
+    },
+    {
+      "p": "crates/larp-shader/translation/nvidia.digests",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7adc610db7e9e93a56c16bace6e7579e12e5f71e",
+      "usize": 2818383
+    },
+    {
+      "p": "crates/larp-ultrawide/src/options.rs",
+      "status": "clean",
+      "m": "1d78ac06a898e10dbf7494197aacf24fe8a91dff",
+      "b": "1d78ac06a898e10dbf7494197aacf24fe8a91dff",
+      "u": "135d9db0d472fc7525d35b3bbbb414fce5732d62",
+      "usize": 17174
+    },
+    {
+      "p": "crates/larp-ultrawide/src/patches.rs",
+      "status": "overlap",
+      "m": "38a449680d8f4ed360257d9296200493639e65d7",
+      "b": "8214182900caa77667c1582924f3519c9366a2b5",
+      "u": "a26f12ff04dfbbbbe7fedd28202793eadf844453",
+      "usize": 88413
+    },
+    {
+      "p": "docs/development/agents.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "47cf5c44b430d2b1471a148739420ac2c9ede30c",
+      "usize": 4441
+    },
+    {
+      "p": "docs/development/architecture.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "8cd7527a4e5431124ec02bf5a3d8759219767fa9",
+      "usize": 1955
+    },
+    {
+      "p": "docs/development/performance.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "94434edb6ea639c3b0d0af9817dd6adf080d0651",
+      "usize": 3945
+    },
+    {
+      "p": "docs/development/regressions.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "68f3cd9ce7d2b014f1f3ffb9af61c4cc9f5bf067",
+      "usize": 4364
+    },
+    {
+      "p": "docs/development/shader-cache.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "2dbd8ac7e982a838ce6a7287f2f09af999ed6915",
+      "usize": 2733
+    },
+    {
+      "p": "docs/development/testing.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "c20a3803def024fc647825a87395ac3cdc773df6",
+      "usize": 2009
+    },
+    {
+      "p": "docs/engineering/lessons.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "47550561bf8f072ec7d05308f0b4163e297010e9",
+      "usize": 2447
+    },
+    {
+      "p": "docs/visual-regression.md",
+      "status": "clean",
+      "m": "0c34dac0e0665909323d0e6d2837decaeee67ab8",
+      "b": "0c34dac0e0665909323d0e6d2837decaeee67ab8",
+      "u": "a52d74bb6917ebb6014b2b4fadcc75682c751e59",
+      "usize": 16332
+    },
+    {
+      "p": "evals/agents.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "6e3193a36b8963f33dc27d2f140e67e9c7875965",
+      "usize": 5177
+    },
+    {
+      "p": "evals/history.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "b2d4e895902b241acf4bc97e387aff84282ca0c8",
+      "usize": 2884
+    },
+    {
+      "p": "evals/README.md",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "632fe8e50d606ac602e5c0bbef56eba6b046a5c5",
+      "usize": 2074
+    },
+    {
+      "p": "evals/run.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "6c8821ddc4d9f6d8d7fefe506d4029cc3f30fb63",
+      "usize": 2980
+    },
+    {
+      "p": "evals/scenarios.json",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "91f67e1aeec89468794f7f392b8799fbe544326f",
+      "usize": 5831
+    },
+    {
+      "p": "launcher/package.json",
+      "status": "overlap",
+      "m": "372957b770a589c5074d352678e969f955af10ce",
+      "b": "5b4bebc880ef1c78be9f8e33ef3f1ec00dd6e680",
+      "u": "05d0375813710558f23862ac8ead51abcde3f084",
+      "usize": 478
+    },
+    {
+      "p": "launcher/src-tauri/capabilities/main.json",
+      "status": "clean",
+      "m": "ff08c18c0a07ed7420a7c1286bf0ea3fec810d6a",
+      "b": "ff08c18c0a07ed7420a7c1286bf0ea3fec810d6a",
+      "u": "5f25a3ba3d633eee8babf308a1ff9210b3be7197",
+      "usize": 421
+    },
+    {
+      "p": "launcher/src-tauri/Cargo.lock",
+      "status": "overlap",
+      "m": "1d640b99dde7894ccabe611b9d44276c151306de",
+      "b": "0bf3d63c7937adae594bba3dad1134fdb3c15ebb",
+      "u": "40f91e46601a7e8b840747dd789a6f9d98850b1f",
+      "usize": 128889
+    },
+    {
+      "p": "launcher/src-tauri/Cargo.toml",
+      "status": "overlap",
+      "m": "96efdbc547efa20baea60a16ecabdf5a0e89b3cf",
+      "b": "6ff0588641a247f6bad374efc7b9aae322c7d862",
+      "u": "03f56f0f47c32fab5b7cf9b0d31da5a9857880e9",
+      "usize": 1132
+    },
+    {
+      "p": "launcher/src-tauri/src/budget.rs",
+      "status": "martini-missing",
+      "m": null,
+      "b": "8d921cf27e44e1dc984711f3fadfb5797970b449",
+      "u": "45b458de7ecc830725fa3c0cfc1f69c78afbac82",
+      "usize": 15287
+    },
+    {
+      "p": "launcher/src-tauri/src/config.rs",
+      "status": "overlap",
+      "m": "c8258c9b246e59ba3f8e40d74e742bafa1fec2d3",
+      "b": "4bc563f43b184eec010f493b9b3c1a5ef2379a08",
+      "u": "4aeac93ec2cf0fe4d5a876dd4db8aaa4f8b29272",
+      "usize": 29787
+    },
+    {
+      "p": "launcher/src-tauri/src/diagnostics.rs",
+      "status": "overlap",
+      "m": "e9a91d49a4bbc58a3a125d4848cc07c5a27673f7",
+      "b": "bc4fb828382dffa47832f5aa4526bab1b3365866",
+      "u": "b1bf79349af0bfd755627f0a89d463b268dabdc2",
+      "usize": 12163
+    },
+    {
+      "p": "launcher/src-tauri/src/diagnostics/tests.rs",
+      "status": "overlap",
+      "m": "55aaaa0bcc354a450e71ed582a746a9809a31362",
+      "b": "c4e66725df152d2f4add2d25eef4f0e153ff181b",
+      "u": "536a6423f811c60a5b68905f10ff6d6991d3ceeb",
+      "usize": 11697
+    },
+    {
+      "p": "launcher/src-tauri/src/hardware.rs",
+      "status": "overlap",
+      "m": "77a4cf224a560c3bb954704a85ee79ebdc092501",
+      "b": "27b924695083c2dc17430f0260bab75ba2d64920",
+      "u": "006dca00d3e35c97e027b53a08f59dc2e30a68cb",
+      "usize": 6169
+    },
+    {
+      "p": "launcher/src-tauri/src/main.rs",
+      "status": "overlap",
+      "m": "16e093fe57e8917179d41886614b9bfaec55161b",
+      "b": "7905a11cca7f60fa62f5bbe128493c7c6ddce4d6",
+      "u": "ba7343f2e4e6ceb9d5b32d7b92eb917fd91765b3",
+      "usize": 27841
+    },
+    {
+      "p": "launcher/src-tauri/src/pcsetup.rs",
+      "status": "overlap",
+      "m": "b7dca0f680a8aeaa1b0f7181d18dea3f92f11bc0",
+      "b": "f14d10da3b8fe5f1db3f09f6d23ae41b26d989ce",
+      "u": "3b173009d8a20685b28ac2dcaad2d78aa65b5168",
+      "usize": 46609
+    },
+    {
+      "p": "launcher/src-tauri/src/platform/linux/hardware.rs",
+      "status": "overlap",
+      "m": "27150ddacfbbcf4fd0a6c0d70928b1a4401ce1fc",
+      "b": "14af5fd0feaec7017a79d8a81fd63e5cfe2a5e44",
+      "u": "c5721234600e413bb30d76a0d15517f246f4183b",
+      "usize": 7797
+    },
+    {
+      "p": "launcher/src-tauri/src/platform/linux/legacy_config.rs",
+      "status": "overlap",
+      "m": "c04b1c5c261f9aa6bd524dfe26dc51737eaadaff",
+      "b": "519871ea141fbd4be3c35ba5be31bd89fb36a555",
+      "u": "56167b1fc0689ab1b493d48b3265cb44d8294df5",
+      "usize": 6545
+    },
+    {
+      "p": "launcher/src-tauri/src/platform/windows/checks.rs",
+      "status": "overlap",
+      "m": "4510080352959a7d60e1616f705dd1709592832d",
+      "b": "2c3e94e0d677c15a25de275f68ad4d3612b308cb",
+      "u": "82a8aaccd6f8d71255f2be202ad5bad1b01c2fcf",
+      "usize": 28323
+    },
+    {
+      "p": "launcher/src-tauri/src/platform/windows/hardware.rs",
+      "status": "overlap",
+      "m": "dcadf5d87c5c0cfc79b2768500f1662c00a027a1",
+      "b": "14a9b4d5d9821daba5bc2a4adfb845edf44f2e30",
+      "u": "4044cbf2bf40fc6e5cc7fea08c163d831c429efb",
+      "usize": 7136
+    },
+    {
+      "p": "launcher/src-tauri/src/process.rs",
+      "status": "clean",
+      "m": "3a64b1e036345c8f30721065dcd86490885a5d82",
+      "b": "3a64b1e036345c8f30721065dcd86490885a5d82",
+      "u": "4aa698e97aac85d8a651d4ac92e9c7e769ac97a1",
+      "usize": 2525
+    },
+    {
+      "p": "launcher/src-tauri/src/process/environment.rs",
+      "status": "overlap",
+      "m": "87f15b8987ec062e4a7a5eac7b511a7f277d32c3",
+      "b": "519d379c1f5881a80202ee34aa01320bd3b60b0c",
+      "u": "3df6303aea02379cdeadde2febd441751c4f93be",
+      "usize": 19193
+    },
+    {
+      "p": "launcher/src-tauri/src/process/plan.rs",
+      "status": "overlap",
+      "m": "ea6b15fa15ec8eecd04803f071578d56a941cd27",
+      "b": "7264ea6d4926cf81beb5636f86dfbf69325716ca",
+      "u": "d3a67a2e84fda8ef2623fb5f8ee30913092deff0",
+      "usize": 5135
+    },
+    {
+      "p": "launcher/src-tauri/src/process/runner.rs",
+      "status": "overlap",
+      "m": "c2a8a5d75345762c5a914d0f0a4e8fdfd79936db",
+      "b": "902bf099cf49281b50dc7497803d03b1f92d60e8",
+      "u": "62f5d8e986a4b550cc64efa257e6da19bebd8600",
+      "usize": 19716
+    },
+    {
+      "p": "launcher/src-tauri/src/process/tests_launch.rs",
+      "status": "overlap",
+      "m": "f6a1bbeab1b11c96e7d7845a706359315822807b",
+      "b": "5365acce2e739babc9c1e3e1c766c210de0ac82e",
+      "u": "845c2bcfce926d75807d97f8485a50d00d9571bf",
+      "usize": 29279
+    },
+    {
+      "p": "launcher/src-tauri/src/profiles.rs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "ebc65a72251b8776d5888169acdee9283fbac147",
+      "usize": 26604
+    },
+    {
+      "p": "launcher/src-tauri/src/settings.rs",
+      "status": "overlap",
+      "m": "62d11e9a3f6f323751316f8d9c82ac506231c89e",
+      "b": "e18f190581f4d1e953dc1c89e08a198cb6f227c6",
+      "u": "4be5ef020d2438954d73dccdbd998532631729c8",
+      "usize": 21046
+    },
+    {
+      "p": "launcher/src-tauri/src/tests_contract.rs",
+      "status": "overlap",
+      "m": "9fefdbd76fb1a7479002f5efdd31e9051771ab37",
+      "b": "d3ac6a69e5ddfc62bc2daa415ebbe24c7519a420",
+      "u": "f9bb1cc3d7347cc347cbeccbc3e772699ac02620",
+      "usize": 14434
+    },
+    {
+      "p": "launcher/src-tauri/src/updater.rs",
+      "status": "overlap",
+      "m": "8f7a02db0c88ce9edc7b771dcee8f717648ecfec",
+      "b": "a3de99b659995ea6b9b18a296133ebd3b3075b79",
+      "u": "d7ed2a7ad57cab9c6a3af70964124ae980fe75ea",
+      "usize": 61279
+    },
+    {
+      "p": "launcher/src-tauri/tauri.conf.json",
+      "status": "overlap",
+      "m": "157ac133d3169032f54ca47819e03d54da9959bb",
+      "b": "222bd051117dea9824f5800a741d3f3b15ca796e",
+      "u": "e483b4976666726d67a6f6d1e1a3b966d1efdec2",
+      "usize": 755
+    },
+    {
+      "p": "launcher/src/actionbar.ts",
+      "status": "overlap",
+      "m": "e8c9ca380075414981cc84f7331a29b326c3f567",
+      "b": "1bac9fda0062ca74a1abc92c27cefeb7d7fc0ae4",
+      "u": "12567fc393988fd71450bf4990771a5408a44acb",
+      "usize": 5717
+    },
+    {
+      "p": "launcher/src/budget.ts",
+      "status": "martini-missing",
+      "m": null,
+      "b": "a7831edceb0f2b492d16d666b781154039f2032d",
+      "u": "777ec944716134a977a231a0be6b785daef7cbe5",
+      "usize": 7581
+    },
+    {
+      "p": "launcher/src/controls.ts",
+      "status": "overlap",
+      "m": "c43339896db4a6ded1c6a22a2635aa49e4133fa4",
+      "b": "bdcfc7e356345ad23d4813d33a8ed1e4b4ab99f7",
+      "u": "7da775229b3cff38b3fb25ccfea17f9f64d657ab",
+      "usize": 44025
+    },
+    {
+      "p": "launcher/src/locales/ar.ts",
+      "status": "overlap",
+      "m": "19460e59d5644097c0b5b4e84a852f1a0e7f97a5",
+      "b": "cb6a01f6af350ec196f0dece67fb58187d5dd1f6",
+      "u": "0377771b718d456dc1c0c81378aa891340cccfc6",
+      "usize": 144204
+    },
+    {
+      "p": "launcher/src/locales/de.ts",
+      "status": "overlap",
+      "m": "67cb03a37e37487ca385522ec5ed06be344c9483",
+      "b": "d084f91f9aea0bc8688f817d702cb810c2b3cc87",
+      "u": "d7abc3190d3c1d1297b585e298cfa582ec0959e7",
+      "usize": 115963
+    },
+    {
+      "p": "launcher/src/locales/es.ts",
+      "status": "overlap",
+      "m": "2449fd2b34b76519b1796a36de859555c6823c5e",
+      "b": "7404d9ceb9257f5b5cd0f29e2f45c4a148407af1",
+      "u": "a5a33260c9b5b68c40020cfe5f6ce18ec0120b46",
+      "usize": 117934
+    },
+    {
+      "p": "launcher/src/locales/fr.ts",
+      "status": "overlap",
+      "m": "79921a1abe61d55215360f82246614a5be30ed45",
+      "b": "b6014635415929bfa4ecdd6fd47d147d27eb3990",
+      "u": "5d7c297d61964fcf2f5a2a2262e7c9c79ab7aa12",
+      "usize": 161117
+    },
+    {
+      "p": "launcher/src/locales/it.ts",
+      "status": "overlap",
+      "m": "a1d803bcffbede826343efb19715530e7d3ca50f",
+      "b": "4652d2748db3638ede6df5e263e882c78e5a2b0d",
+      "u": "69125aa500a9a649772a6be0c3e00f9c1d782623",
+      "usize": 117074
+    },
+    {
+      "p": "launcher/src/locales/ja.ts",
+      "status": "martini-missing",
+      "m": null,
+      "b": "f05d70f6cd6b39f01e9ca211baa629c30fd3c285",
+      "u": "4a23f73694f41e1aefd01084594e6e7fc70d5ec3",
+      "usize": 157583
+    },
+    {
+      "p": "launcher/src/locales/ko.ts",
+      "status": "overlap",
+      "m": "0357088822150477b4adc418bf1ec284b983af35",
+      "b": "77986fbf918613ef50d8c9dcd8cb85ef8caf4e9b",
+      "u": "dc930f788809c513d44fc982a6124ea9d304850e",
+      "usize": 156877
+    },
+    {
+      "p": "launcher/src/locales/pl.ts",
+      "status": "overlap",
+      "m": "87142de5ce62e4f7b5862618e4f18cb96d598124",
+      "b": "f640a553ddbcef653b6b8d3fc67a620fa705df29",
+      "u": "a755e2b9d63755ff9bfda697b1cd9e7f9f150d8e",
+      "usize": 117018
+    },
+    {
+      "p": "launcher/src/locales/pt-BR.ts",
+      "status": "overlap",
+      "m": "384bef23271a7827bbca8cc22443544d17751f1d",
+      "b": "c1e7809eeda3e226622ad379d5724e88f975c4ab",
+      "u": "1d41b6196e58deaa7d532e938f2546f88ecb504e",
+      "usize": 116816
+    },
+    {
+      "p": "launcher/src/locales/ru.ts",
+      "status": "overlap",
+      "m": "be885c2385d91414d10bd553d6ead2ae01485a91",
+      "b": "4bad80c2919d34cfa26251e76d864d4d8a7bb814",
+      "u": "6364f3d38a63b8699f510cf019ab6e27b5ec2c29",
+      "usize": 205639
+    },
+    {
+      "p": "launcher/src/locales/tr.ts",
+      "status": "overlap",
+      "m": "e1d4f2699b564cb9bea07aeddeb692ad4a15f75f",
+      "b": "c02f894376053e7bf89e6ab6d2f22aa63c7f4153",
+      "u": "930bd61666481cd82be4ed7afec2860c4b7d2178",
+      "usize": 118673
+    },
+    {
+      "p": "launcher/src/locales/zh-CN.ts",
+      "status": "overlap",
+      "m": "d9c62b5423bb884d83787e0f4b433f973c7db2e5",
+      "b": "310a01186699d0dee605dd7ad9bc141381929da0",
+      "u": "dd447d1a86dbc48b71cd125a96fd5de80b753d62",
+      "usize": 133641
+    },
+    {
+      "p": "launcher/src/locales/zh-TW.ts",
+      "status": "overlap",
+      "m": "bea221f62acfed479fe28b1738e37c71964123fa",
+      "b": "1fa46cb29a85abaeb8edaadb9873a860e05bc51d",
+      "u": "788f71f5b5d9acd3eca00c078319b73339b76af7",
+      "usize": 139842
+    },
+    {
+      "p": "launcher/src/main.ts",
+      "status": "overlap",
+      "m": "b342bdb60431c7d821b8bd897819a842f00994b9",
+      "b": "58b2519b10e0a13eece1963d49008c83e9dfe385",
+      "u": "83bfd16c9e8819efb0e435d0692fb0daad0ae1d5",
+      "usize": 22315
+    },
+    {
+      "p": "launcher/src/pages/play.ts",
+      "status": "overlap",
+      "m": "aa2c570774f0f7235e09aad7e74bf082983846b2",
+      "b": "3a0acfd0f20340aa623426e79f10eb8a9b80df33",
+      "u": "392fc081e6d287cde25ed1152c63a76456e8dbf4",
+      "usize": 15777
+    },
+    {
+      "p": "launcher/src/pages/settings/sections.ts",
+      "status": "clean",
+      "m": "fd81dc33bd82cea69e97b3626a7f809f572ac34b",
+      "b": "fd81dc33bd82cea69e97b3626a7f809f572ac34b",
+      "u": "f062ddadb040cf80c257ab77654059abdedeb25b",
+      "usize": 1690
+    },
+    {
+      "p": "launcher/src/pages/system.ts",
+      "status": "clean",
+      "m": "1f43081f5713fa1949af3409f0475eb8a4a303dc",
+      "b": "1f43081f5713fa1949af3409f0475eb8a4a303dc",
+      "u": "8b79cf1610ae49bf11480c0969bca8312dde78c6",
+      "usize": 23380
+    },
+    {
+      "p": "launcher/src/paths.ts",
+      "status": "overlap",
+      "m": "d74d87e70eb05191a0e5d9991a6d2285eb46d602",
+      "b": "9e98187f6c9db6235a9981fdd9c3300848d36710",
+      "u": "5c51af0a0b9502cabd6a62cb769eb085c26cf040",
+      "usize": 10172
+    },
+    {
+      "p": "launcher/src/persistence.ts",
+      "status": "overlap",
+      "m": "4eb228a4eeeeac85bd83af0227ebac31391fb716",
+      "b": "6405cda5ff0b1ec3730be6b8ca3cd2dd8bf27e5f",
+      "u": "15acec19b925b0c75be3c7931badecf6bb025ce2",
+      "usize": 9248
+    },
+    {
+      "p": "launcher/src/profiles.ts",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1a288386f67ff034e5d72d7435c7981d9181eba0",
+      "usize": 9113
+    },
+    {
+      "p": "launcher/src/render.ts",
+      "status": "overlap",
+      "m": "aa64466d7bf4a0b3373d25f277e7cc6e3862b210",
+      "b": "295d1d793c097a20e1029e89d9b10cefda7cdaa1",
+      "u": "80a94b247d6f2e8996939854afd62079ed4d1ba8",
+      "usize": 32961
+    },
+    {
+      "p": "launcher/src/shell.css",
+      "status": "overlap",
+      "m": "e9dc9d97cd8e40ce5a4451d9c10dbcbdf82f2af1",
+      "b": "b2c96f9b4f59e5b30ca0a04f275ce20b23962ef7",
+      "u": "78f1bd08ca75464b4309519781536f524a1648f3",
+      "usize": 41234
+    },
+    {
+      "p": "launcher/src/shell.ts",
+      "status": "overlap",
+      "m": "f95c9124b18fc57fbab8b9f585492195f3ce1d9d",
+      "b": "44650490ad71411a88d6b548754f09457ec12994",
+      "u": "be2f5a447c903fd6fe47f4f2e09f807a827af594",
+      "usize": 31705
+    },
+    {
+      "p": "launcher/src/state.ts",
+      "status": "overlap",
+      "m": "a3d417b747f82d6f6d90ee403b6730335387e014",
+      "b": "335cbb75f78d2dfcd4043da1079254847cfeb629",
+      "u": "cecf904e3a8b58956f920c6e93591e8ca1fde9d9",
+      "usize": 4129
+    },
+    {
+      "p": "launcher/src/types.ts",
+      "status": "overlap",
+      "m": "30a9ad836dcaa437876b8e71fe5648a230f5a071",
+      "b": "3c25f068dff82d6cdadfeb9a1549eefd72264152",
+      "u": "9a33de0af014ab1d85ab45a9c129d0db24722bad",
+      "usize": 6339
+    },
+    {
+      "p": "launcher/src/updates.ts",
+      "status": "overlap",
+      "m": "1f3ecfa7af6b3892e3927c8c04a8f7bba2edc2ff",
+      "b": "77b7cd1f1a852aca41952a0103538e7076d492cb",
+      "u": "d77f6eb9a9fffbbc303b0811a8204b814f557d83",
+      "usize": 14024
+    },
+    {
+      "p": "launcher/src/views.ts",
+      "status": "clean",
+      "m": "f5ddb43a6bb3034a59ad6c2f2f42691a0a74c620",
+      "b": "f5ddb43a6bb3034a59ad6c2f2f42691a0a74c620",
+      "u": "6d44e986ae67925c3cc30ded8e4d155b7acb82ca",
+      "usize": 673
+    },
+    {
+      "p": "launcher/src/vram-fit.ts",
+      "status": "martini-missing",
+      "m": null,
+      "b": "29cb4c17fe2fc61bf6c50fe6f92e3f9534a9da30",
+      "u": "c814dde6c73df0fa6d26ea4d78e6ddd121e16e17",
+      "usize": 4622
+    },
+    {
+      "p": "launcher/tests/budget.test.mjs",
+      "status": "martini-missing",
+      "m": null,
+      "b": "b45ed4c820e143af0df4a1f25ae54837ca23d6da",
+      "u": "ef132e33e1a9f7f2aaea4626da035db299a451e5",
+      "usize": 14586
+    },
+    {
+      "p": "launcher/tests/localization.test.mjs",
+      "status": "overlap",
+      "m": "ea880442f23a1a92fe6cb56e9936cb6c35b0ac61",
+      "b": "b302e84d1456d71ef59f2f0f50d64b0d02c53ca3",
+      "u": "fde7e5abec5336ac4c44be761e7235670c692ff3",
+      "usize": 65057
+    },
+    {
+      "p": "launcher/tests/navigation.test.mjs",
+      "status": "overlap",
+      "m": "0d2e2512fa1f7da9878cc68ff9f37a2342cdeef5",
+      "b": "8297808d83bd0347b2ba24daa7981437e60d4b6b",
+      "u": "80a7aa30a3643b3b1018e78977f9c4ab3f64850b",
+      "usize": 7200
+    },
+    {
+      "p": "launcher/tests/play.test.mjs",
+      "status": "overlap",
+      "m": "ef2e42d2ecd6d33c4df122e69707e3be8aec3a86",
+      "b": "696ba05e5c017f45c05baa5f79259cd775e4e024",
+      "u": "68f1edda1383c2cac011902e61db59df0964d5a3",
+      "usize": 15284
+    },
+    {
+      "p": "launcher/tests/profiles.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1d76945ec6d3bd8d80df18a57f8a41d5fda1f9f3",
+      "usize": 5385
+    },
+    {
+      "p": "launcher/tests/settings-sections.test.mjs",
+      "status": "overlap",
+      "m": "c9b2d317a13c78652584ff3d9b1912a16d0e66bc",
+      "b": "6d5f079968785ea3f6ad1b4156e215de98aaf1ca",
+      "u": "ce95ea382ee2ce183ccd860827085f84bf228be4",
+      "usize": 15309
+    },
+    {
+      "p": "launcher/tests/system-saves.test.mjs",
+      "status": "clean",
+      "m": "3d24ff54a6e6a02e788d7ba99d163099cf82c255",
+      "b": "3d24ff54a6e6a02e788d7ba99d163099cf82c255",
+      "u": "1e89068f146b411e143a9a2421de608ea699497d",
+      "usize": 5677
+    },
+    {
+      "p": "README.md",
+      "status": "overlap",
+      "m": "233be9d7b453e22d3a0040c3b2079139f9ab86e0",
+      "b": "bc3369549ef88b84e217706ea05e6ea40b8e7264",
+      "u": "8162b284de5a036f9d6e5191a15047014bb8635b",
+      "usize": 35180
+    },
+    {
+      "p": "scripts/evidence/proof.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "ee9bec1d5727e058fb913aa93f3d4a0210bc0280",
+      "usize": 18827
+    },
+    {
+      "p": "scripts/evidence/requirements.lock",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "a45e51eb6f3b48fdf77547808df94cf1bbfe61ae",
+      "usize": 869
+    },
+    {
+      "p": "scripts/evidence/telemetry.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "0c52c38b27d0da60175edbb95da83c43fae0ad19",
+      "usize": 6672
+    },
+    {
+      "p": "scripts/evidence/v1.schema.json",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "f2b486b9109b4dbf1e8b049a681d651d9bf121f1",
+      "usize": 21234
+    },
+    {
+      "p": "scripts/lib/Proof.psm1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "9a482e64d919ef4066cb8d9bdb1d4726b1522084",
+      "usize": 6659
+    },
+    {
+      "p": "scripts/outcomes.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "fbeae0f223c694f6b74b988d6c748d091935f2ef",
+      "usize": 6592
+    },
+    {
+      "p": "scripts/regressions.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "8bd80dae8e73554e1c25dea92a2f38e7714844ec",
+      "usize": 12314
+    },
+    {
+      "p": "scripts/release-check.ps1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "bdd490154c63025545e43fc74730dad31240dc6f",
+      "usize": 15740
+    },
+    {
+      "p": "scripts/stage-playtest.ps1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "d2a15f030aca0cab88393ff6e4640fc9e46399e8",
+      "usize": 22819
+    },
+    {
+      "p": "scripts/tests/evidence/cases.json",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "319f840fbd82ffa63f1cca9013b870769e7410ed",
+      "usize": 1649
+    },
+    {
+      "p": "scripts/tests/evidence/make_fixture.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "6ef0e6421e95c39fc31eb568d76f8e2093b44fb5",
+      "usize": 12871
+    },
+    {
+      "p": "scripts/tests/evidence/test_contract.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "1960602d6cc8ef27b6873ae24ddf9bad194fb1d6",
+      "usize": 10768
+    },
+    {
+      "p": "scripts/tests/pr-disclosure.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "f53ef35f03a7a074dce5638d90164225c993d449",
+      "usize": 5231
+    },
+    {
+      "p": "scripts/tests/pr-limits.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "6d960accbc6cf5b37d09bdcf3fcc9ea243733bd5",
+      "usize": 8541
+    },
+    {
+      "p": "scripts/tests/pr-outcomes.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "01dc449feb0a21a9ac1ddb06382f318502eeb108",
+      "usize": 4904
+    },
+    {
+      "p": "scripts/tests/pr-queue.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "8709c1da5a374edfe2bf1e0323e9860252438caa",
+      "usize": 11866
+    },
+    {
+      "p": "scripts/tests/pr-regressions.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "8b547c540c41fedf880fd5e6febce723ac9e7b05",
+      "usize": 5708
+    },
+    {
+      "p": "scripts/tests/pr-size.test.mjs",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "ecdb48e93dce926a302dfcc04843c74568ddc73d",
+      "usize": 2056
+    },
+    {
+      "p": "scripts/tests/release-check.ps1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "40f657df4c125894843c686a638a8f45fa936013",
+      "usize": 17316
+    },
+    {
+      "p": "scripts/tests/stage-playtest.ps1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "5a60d98b7ea8cbd76fa85ea0cfea13e9b42bc4d8",
+      "usize": 16922
+    },
+    {
+      "p": "scripts/verify-release-gate.ps1",
+      "status": "martini-missing",
+      "m": null,
+      "b": "9376f4d0d43823ca951e2625f3ec85394bfd65c7",
+      "u": "3186e51381e3fec2747efdede7fe6c49a08a14c2",
+      "usize": 21718
+    },
+    {
+      "p": "scripts/virage/budgets.v1.json",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "7259a0e07068ff56def0af3d6db21db3a86c810c",
+      "usize": 1125
+    },
+    {
+      "p": "scripts/virage/compare-virage-runs.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "ae88a2655cd28ae73f33ed8ee501f587c94a0ac9",
+      "usize": 23696
+    },
+    {
+      "p": "scripts/virage/review.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "a46d5caa98910ff907b542dbab4e68ae9d9ea63c",
+      "usize": 14803
+    },
+    {
+      "p": "scripts/virage/run-vodka-virage.ps1",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "e6a12673244012388e251e6ff229c39621c0a359",
+      "usize": 2092
+    },
+    {
+      "p": "scripts/virage/test-virage.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "bd2b57124d700189435b9e31b0d23d7e2846f034",
+      "usize": 23185
+    },
+    {
+      "p": "scripts/virage/tracks.lock.json",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "73b02f2705de2bc0998561c581e1b49eab6a38d5",
+      "usize": 7420
+    },
+    {
+      "p": "scripts/virage/visual-probe.py",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "3586239adf854c53da946447e0f74a982da60c91",
+      "usize": 32330
+    },
+    {
+      "p": "shaders/replace/6871d6e4b3ac9a10.compute.hlsl",
+      "status": "clean",
+      "m": "1c1e3cb2426be49922d4c88a135cbb1e8877d921",
+      "b": "1c1e3cb2426be49922d4c88a135cbb1e8877d921",
+      "u": "d60e94a05bf56f66351afd44071fe347da931241",
+      "usize": 135
+    },
+    {
+      "p": "shaders/replace/6f225b641c5b0708.compute.hlsl",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "63227c3903b6768ce49c21c28147c8dc6b6532f0",
+      "usize": 335
+    },
+    {
+      "p": "shaders/replace/water_transmission.hlsli",
+      "status": "clean",
+      "m": null,
+      "b": null,
+      "u": "54a7ff24b5dd5af2653a7df34cd2c1146eb8fc75",
+      "usize": 144885
+    }
+  ]
+}
