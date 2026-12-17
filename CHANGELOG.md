@@ -1,5 +1,12 @@
 # Martini changelog
 
+## 0.5.0 - Development testing candidate
+
+- Selective upstream VODKA 0.7.7 integration, pipeline stall diagnostics, DirectStorage buffer reuse and contiguous cache writes, and conservative shader translator cleanup.
+- Pressure-aware idle VRAM slab release, inline host submission and ray-tracing post-build request storage.
+- Independent launcher preview with isolated profile storage, hardware detection, verified stock shader recovery and previous-profile restoration. Use the existing Martini launcher to play until the independent launch implementation is complete.
+- Development testing only: full upstream reconciliation, trained PGO, independent launcher feature parity and matched native gameplay benchmarks remain outstanding. No measured FPS gain is claimed.
+
 ## 0.4.1 - Native performance diagnostic development candidate
 
 - Add the [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) and the native 4K Series X telemetry baseline.
