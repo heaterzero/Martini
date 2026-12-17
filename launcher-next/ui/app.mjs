@@ -7,6 +7,7 @@ const invoke = globalThis.__TAURI__?.core?.invoke;
 let profile = emptyProfile();
 let saving = false;
 let stored = false;
+let auditRunning = false;
 function notify(message) { q('status').textContent = message; }
 for (const [key, label] of PATHS) {
   const row = document.createElement('div');
@@ -27,6 +28,7 @@ for (const [key, label] of PATHS) {
 }
 function edited() {
   stored = false;
+  updateAuditControl();
   notify('Unsaved changes.');
   review();
 }
@@ -47,6 +49,7 @@ function reflect() {
   q('console').value = profile.graphics.console;
   q('resolution').value = profile.graphics.resolution;
   review();
+  updateAuditControl();
 }
 function updateControls(disabled) {
   for (const control of document.querySelectorAll('input,select,#save,#export')) control.disabled = disabled;
@@ -56,10 +59,9 @@ for (const key of ['console', 'resolution']) {
 }
 for (const button of document.querySelectorAll('[data-view]')) {
   button.addEventListener('click', () => {
-    const setup = button.dataset.view === 'setup';
-    q('setup').hidden = !setup;
-    q('graphics').hidden = setup;
-    q('heading').textContent = setup ? 'Installation' : 'Graphics';
+    const view = button.dataset.view;
+    for (const section of ['setup','graphics','system']) q(section).hidden = section !== view;
+    q('heading').textContent = {setup:'Installation', graphics:'Graphics', system:'System'}[view];
     for (const other of document.querySelectorAll('[data-view]')) {
       other.classList.toggle('active', other === button);
       if (other === button) other.setAttribute('aria-current', 'page');
@@ -104,6 +106,73 @@ q('export').addEventListener('click', () => {
     notify('Profile exported.');
   } catch (err) { notify('Export failed: ' + (err?.message ?? String(err))); }
 });
+function line(list, value) {
+  const li = document.createElement('li');
+  li.textContent = value;
+  list.append(li);
+}
+function gib(bytes) {
+  return Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 2**30).toFixed(1)} GiB` : 'Not reported';
+}
+async function detectHardware() {
+  const status = q('hardware-status'), results = q('hardware-results');
+  if (!invoke) {
+    status.textContent = 'Native hardware detection is unavailable in a browser preview.';
+    return;
+  }
+  try {
+    const data = await invoke('detect_hardware');
+    results.replaceChildren();
+    line(results, `Available logical processors: ${data.logical_processors_available ?? 'Not reported'}`);
+    line(results, `Physical RAM: ${gib(data.physical_memory_bytes)}`);
+    for (const adapter of data.adapters) {
+      const rec = adapter.recommendation === 'series-s' ? 'Series S' : adapter.recommendation === 'series-x' ? 'Series X' : 'None — dedicated memory not reported';
+      line(results, `${adapter.name || 'Unnamed adapter'} — dedicated: ${gib(adapter.dedicated_bytes)}, shared: ${gib(adapter.shared_bytes)}. Suggested profile: ${rec}.`);
+    }
+    status.textContent = data.adapters.length ?
+      'Detected hardware. Select your rendering adapter’s suggested profile under Graphics if appropriate. No settings were changed.' :
+      'No hardware adapter reported. Keep your existing graphics settings.';
+  } catch (err) { status.textContent = 'Hardware detection failed: ' + (err?.message ?? String(err)); }
+}
+let auditedFolder = null;
+function updateAuditControl() {
+  q('verify-shaders').disabled = !invoke || auditRunning || !profile.paths.replacements;
+  if (auditedFolder !== profile.paths.replacements && !auditRunning) {
+    q('shader-results').replaceChildren();
+    q('shader-status').textContent = !invoke ? 'Native verification is unavailable in a browser preview.' :
+      profile.paths.replacements ? 'Ready to check stock replacements.' : 'Choose a folder under Installation.';
+    auditedFolder = null;
+  }
+}
+q('verify-shaders').addEventListener('click', async () => {
+  if (!invoke || auditRunning || !profile.paths.replacements) return;
+  const folder = profile.paths.replacements;
+  auditRunning = true;
+  updateAuditControl();
+  const list = q('shader-results'), status = q('shader-status');
+  list.replaceChildren();
+  status.textContent = 'Checking replacement files…';
+  try {
+    const result = await invoke('verify_stock_shaders', {folder});
+    if (profile.paths.replacements !== folder) return;
+    auditedFolder = folder;
+    status.textContent = `${result.verified} of ${result.expected} expected stock files verified. Other files are not certified by this check.`;
+    for (const [label, files] of [['Missing', result.missing], ['Different / custom', result.mismatched], ['Unreadable', result.unreadable]]) {
+      if (files.length) {
+        line(list, `${label}: ${files.length}`);
+        for (const name of files) line(list, `  ${name}`);
+      }
+    }
+  } catch (err) {
+    if (profile.paths.replacements === folder) {
+      auditedFolder = folder;
+      status.textContent = 'Verification failed: ' + (err?.message ?? String(err));
+    }
+  } finally {
+    auditRunning = false;
+    updateAuditControl();
+  }
+});
 async function startup() {
   updateControls(true);
   q('storage-mode').textContent = invoke ? 'Martini app storage' : 'Browser-local draft';
@@ -120,3 +189,5 @@ async function startup() {
   updateControls(false);
 }
 await startup();
+updateAuditControl();
+void detectHardware();

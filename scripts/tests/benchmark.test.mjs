@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation, evaluateManifest } from '../../tools/Benchmark.mjs';
+import { summarize, compare, hitchBreakdown, recommendation, tuningProfile, matchedRecommendation, evaluateManifest, releaseComparison } from '../../tools/Benchmark.mjs';
 const runs=(fps,limit=65)=>fps.map(f=>({fps:f,duration:120,frames:f*120,exact:true,bad:0,timingVerified:true,low:f-5,p99:25,perMin:2,min:300,drops:0,pressure:0,limit}));
 test('compares medians with observed ranges, not pooled FPS',()=>{
  const r=compare(runs([40,42,60]),runs([43,45,46]));
@@ -131,4 +131,25 @@ test('direct profile export fails closed on unknown safety or missing matched at
  assert.equal(tuningProfile({...result,candidate:{...result.candidate,drops:null}},manifest),null);
  assert.equal(tuningProfile(result,{...manifest,matchedSettingsVerified:false}),null);
  assert.equal(tuningProfile(result,{...manifest,frameGenerationDisabled:false}),null);
+});
+
+
+test('three-build release comparison requires native case and distinct verified build IDs',()=>{
+  const group = (id,fps)=>runs(fps).map(r=>({...r,build:id}));
+  const a=group('martini-041',[30,31,32]), u=group('vodka-077',[32,33,34]), b=group('martini-050',[40,41,42]);
+  const m={nativeResolutionVerified:true,frameGenerationDisabled:true,frameWarpDisabled:true,stockRuntimesVerified:true,
+    modsDisabled:true,matchedSettingsVerified:true,visualQualityVerified:true,releaseCase:{
+      profile:'series-x',resolution:'1920x1080',internalResolution:'1920x1080',cacheState:'warm',hardware:'fixture',driver:'fixture',
+      baselineBuild:'martini-041',upstreamBuild:'vodka-077',candidateBuild:'martini-050'
+    }};
+  // Make the pacing deterministic and no worse than both references.
+  assert.equal(releaseComparison(a,u,b,m).recommendation.verdict,'candidate-for-confirmation');
+  const result=releaseComparison(a,u,b,m);
+  assert.equal(result.upstream.difference.fps,8);
+  assert.equal(result.baseline.difference.fps,10);
+  assert.equal(releaseComparison(a,u,b,{...m,nativeResolutionVerified:false}).recommendation.verdict,'hold');
+  assert.equal(releaseComparison(a,u,b,{...m,releaseCase:{...m.releaseCase,internalResolution:'1280x720'}}).recommendation.verdict,'hold');
+  assert.equal(releaseComparison(a,a,b,m).recommendation.verdict,'hold');
+  assert.equal(releaseComparison(a,u,b.map(r=>({...r,timingVerified:false})),m).recommendation.verdict,'hold');
+  assert.equal(releaseComparison(a,u,group('martini-050',[24,25,26]),m).recommendation.verdict,'retain-baseline');
 });

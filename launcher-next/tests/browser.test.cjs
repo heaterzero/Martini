@@ -61,4 +61,34 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   assert(await page.getByRole('button',{name:'Save profile'}).isDisabled());
   assert.equal(await page.evaluate(()=>localStorage.getItem('martini-launcher-next:profile:v1')),'bad');
   assert.deepEqual(errors,[]);
+  const native = await browser.newPage({viewport:{width:1120,height:800}});
+  await native.addInitScript(() => {
+    globalThis.__TAURI__ = {core:{invoke: async (command, args) => {
+      if (command === 'load_profile') return null;
+      if (command === 'detect_hardware') return {logical_processors_available:16,physical_memory_bytes:32*2**30,
+        adapters:[{name:'Fixture GPU',dedicated_bytes:16*2**30,shared_bytes:8*2**30,recommendation:'series-x'}]};
+      if (command === 'verify_stock_shaders') {
+        if (!args.folder.includes('shader-replace')) throw new Error('Unexpected folder');
+        return {expected:182,verified:180,missing:['abc.compute.views'],mismatched:['custom.compute.dxil'],unreadable:[]};
+      }
+      throw new Error('Unexpected IPC: '+command);
+    }}};
+  });
+  await native.goto('http://127.0.0.1:'+server.address().port);
+  await native.getByText('No profile saved yet.').waitFor();
+  await native.getByLabel('Stock shader replacements').fill('D:/Martini/shader-replace');
+  await native.getByRole('button',{name:'System',exact:true}).click();
+  await native.getByText('Fixture GPU',{exact:false}).waitFor();
+  assert((await native.getByText('Fixture GPU',{exact:false}).textContent()).includes('Suggested profile: Series X'));
+  await native.getByRole('button',{name:'Verify shaders'}).click();
+  await native.getByText('180 of 182 expected stock files verified.',{exact:false}).waitFor();
+  await native.getByText('custom.compute.dxil',{exact:false}).waitFor();
+  await native.getByRole('button',{name:'Graphics',exact:true}).click();
+  assert.equal(await native.getByLabel('Console profile').inputValue(),'series-s');
+  await native.getByRole('button',{name:'Installation',exact:true}).click();
+  await native.getByLabel('Stock shader replacements').fill('E:/Other/shader-replace');
+  await native.getByRole('button',{name:'System',exact:true}).click();
+  await native.getByText('Ready to check stock replacements.').waitFor();
+  assert.equal(await native.getByText('custom.compute.dxil',{exact:false}).count(),0);
+  await native.close();
 });

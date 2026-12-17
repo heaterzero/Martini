@@ -103,6 +103,42 @@ export function matchedRecommendation(result, manifest) {
     return { verdict: 'hold', reason: 'Each group must contain one identified build.' };
   return recommendation(result, manifest.visualQualityVerified);
 }
+// A release comparison is descriptive unless all three identified builds
+// use a matched native case and pass the existing conservative evidence gate.
+// Attestations do not replace visual review or GPU profiling.
+export function releaseComparison(baseline, upstream, candidate, manifest) {
+  const ids = group => [...new Set(group.map(r=>r.build))];
+  const local = {...compare(baseline,candidate),baselineBuilds:ids(baseline),candidateBuilds:ids(candidate)};
+  const stock = {...compare(upstream,candidate),baselineBuilds:ids(upstream),candidateBuilds:ids(candidate)};
+  const expected = manifest.releaseCase;
+  const groups = [ids(baseline),ids(upstream),ids(candidate)];
+  const identities = groups.map(g=>g[0]);
+  const distinct = groups.every(g=>g.length===1 && typeof g[0]==='string' && g[0].trim()!=='' && g[0]!=='unknown')
+    && new Set(identities).size === 3;
+  const dimensions = ['1920x1080','2560x1440','3840x2160'];
+  const validCase = expected &&
+    ['series-s','series-x'].includes(expected.profile) &&
+    dimensions.includes(expected.resolution) && expected.internalResolution===expected.resolution &&
+    ['cold','warm'].includes(expected.cacheState) &&
+    ['hardware','driver'].every(k=>typeof expected[k]==='string'&&expected[k].trim()) &&
+    distinct && ['baselineBuild','upstreamBuild','candidateBuild'].every((k,i)=>expected[k]===identities[i]);
+  const attestations = ['nativeResolutionVerified','frameGenerationDisabled','frameWarpDisabled','stockRuntimesVerified',
+    'modsDisabled','matchedSettingsVerified','visualQualityVerified'].every(k=>manifest[k]===true);
+  if (!validCase || !attestations) {
+    const hold = {verdict:'hold',reason:'Confirm three distinct build IDs, a matched native-resolution case, stock runtimes, no FG/warp/mods and reviewed visual quality.'};
+    return {baseline:{...local,recommendation:hold},upstream:{...stock,recommendation:hold},recommendation:hold};
+  }
+  local.recommendation = matchedRecommendation(local,manifest);
+  stock.recommendation = matchedRecommendation(stock,manifest);
+  const verdicts = [local.recommendation.verdict,stock.recommendation.verdict];
+  const recommendation = verdicts.includes('retain-baseline') ?
+    {verdict:'retain-baseline',reason:'A comparison regressed against an identified reference.'} :
+    verdicts.every(v=>v==='candidate-for-confirmation') ?
+      {verdict:'candidate-for-confirmation',reason:'Both matched comparisons passed the evidence gate for this case; confirm other cases and actual GPU performance before release.'} :
+      {verdict:'hold',reason:'Both reference comparisons need complete, unambiguous evidence before promotion.'};
+  return {baseline:local,upstream:stock,recommendation};
+}
+
 export async function evaluateManifest(manifest, base) {
   if(typeof manifest.scene!=='string' || !manifest.scene.trim()) throw Error('Specify the matched scene in benchmark.json.');
   const html=await readFile(new URL('./Frame-Report.html',import.meta.url),'utf8');
@@ -141,11 +177,19 @@ export async function evaluateManifest(manifest, base) {
     return runs;
   };
   const a=await readGroup(manifest.baseline),b=await readGroup(manifest.candidate);
-  const requested=[...manifest.baseline,...manifest.candidate].map(r=>r.seconds);
+  const hasUpstream = Object.hasOwn(manifest,'upstream');
+  const upstream = hasUpstream ? await readGroup(manifest.upstream) : null;
+  const requested=[...manifest.baseline,...manifest.candidate,...(hasUpstream?manifest.upstream:[])].map(r=>r.seconds);
   if(!requested.every(v=>v===requested[0])) throw Error('Use the same requested route duration for every run.');
   const result={scene:manifest.scene,baselineBuilds:[...new Set(a.map(r=>r.build))],candidateBuilds:[...new Set(b.map(r=>r.build))], ...compare(a,b),note:'Title frame intervals, not generated FPS. Matched route/settings and visual correctness require manual verification; a difference is not proof of causation.'};
-  result.recommendation = matchedRecommendation(result, manifest);
-  result.tuning = result.recommendation.verdict === "hold" ? null : tuningProfile(result, manifest);
+  if (hasUpstream) {
+    result.releaseComparison = releaseComparison(a,upstream,b,manifest);
+    result.recommendation = result.releaseComparison.recommendation;
+    result.tuning = null; // Three-build validation must never export a tuning policy.
+  } else {
+    result.recommendation = matchedRecommendation(result, manifest);
+    result.tuning = result.recommendation.verdict === "hold" ? null : tuningProfile(result, manifest);
+  }
   return result;
 }
 async function main(path) {
