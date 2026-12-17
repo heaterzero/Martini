@@ -18,7 +18,7 @@ The launcher audit identified main-thread filesystem work, overlapping startup d
 | P1 | Reuse launch-local hardware snapshot when selecting NVIDIA profile | Identical profile decisions including missing GPU information; fresh detection on each actual launch |
 | P1 | Fixed-capacity log history with constant-time eviction and indexed rendering | Ordering, counts, clipboard, search, oversized batches, scroll and absolute indices preserved |
 | P0 | Separate Martini installation identity, defaults and automatic writes | Explicit legacy import, read-only old data, clean-install/upgrade/portable/custom path tests; no silent migration or loss |
-| P1 | Native OS checks, startup/request consolidation, log viewport virtualization, targeted settings/DOM refresh | Stepwise Windows/WebView2 profiling; accessibility and navigation tests |
+| P1 | Native Windows pagefile, disk-space and process checks; startup/request consolidation, log viewport virtualization, targeted settings/DOM refresh | Stepwise Windows/WebView2 profiling; accessibility and navigation tests |
 | P1 | Profile GPU queue and per-pipeline occupancy, PSO/cache stalls, descriptor work and command submission | Repeated matched captures; identify bottlenecks before changing scheduling or compilation |
 | P1 | Investigate 4K memory headroom, VRAM residency, feature lifetimes, texture streaming and DirectStorage | No premature release, fence regression, missed uploads, visual defects or memory growth |
 | P2 | Evaluate shader execution, register pressure, RT execution, pipeline caching, GPU scheduling and DLSS/RR/Reflex initialization | One change at a time with quality-matched A/B, explicit opt-in for experimental behavior |
@@ -38,4 +38,4 @@ First tranche implements the first five rows. The four-permit query pool covers 
 
 Repeat the isolated history benchmark with `node launcher/tests/log-buffer.bench.mjs` (Node 24+). It compares identical generated records and verifies their final stored history, indexes and counters. It is not a WebView2 or gameplay benchmark.
 
-Native compilation, real startup measurements, hardware checks, cross-install migration, viewport virtualization and rendering optimizations remain separate acceptance work. No native FPS or end-to-end startup gain may be claimed from isolated buffer benchmarks.
+Second tranche replaces normal pagefile, disk-space and process inventory utility subprocesses with native Windows API calls. Explicit user-approved system fixes still use the existing elevation path. Failing native reads produce unknown status, not an assertion that the machine is healthy. Native compilation, real startup measurements, further hardware checks, cross-install migration, viewport virtualization and rendering optimizations remain separate acceptance work. No native FPS or end-to-end startup gain may be claimed from isolated buffer benchmarks.

@@ -528,12 +528,37 @@ mod tests {
     }
 
     #[test]
-    fn reg_query_output_is_parsed() {
-        let data = r"C:\pagefile.sys 16 4096\0D:\pagefile.sys 0 0";
-        let text = format!(
-            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    {data}\r\n\r\n"
-        );
-        assert_eq!(parse_reg_value(&text, "PagingFiles").as_deref(), Some(data));
+    fn native_multi_string_preserves_unicode_and_literal_backslash_zero() {
+        let first = r"C:\0 Folder\pagefile.sys 16 4096";
+        let second = r"D:\日本語\pagefile.sys 16 2048";
+        let data: Vec<u16> = first.encode_utf16().chain([0]).chain(second.encode_utf16()).chain([0, 0]).collect();
+        let values = decode_multi_sz(&data).unwrap();
+        assert_eq!(values, vec![first.to_owned(), second.to_owned()]);
+        assert_eq!(parse_pagefile_entries(values.iter().map(String::as_str)), Pagefile::Custom(6144));
+        assert_eq!(decode_multi_sz(&[0]), Some(vec![]));
+        assert_eq!(decode_multi_sz(&[0, 0]), Some(vec![]));
+        assert_eq!(decode_multi_sz(&[]), None);
+        assert_eq!(decode_multi_sz(&[65, 0]), None);
+        assert_eq!(decode_multi_sz(&[0, 65, 0, 0]), None);
+        assert_eq!(decode_multi_sz(&[0xD800, 0, 0]), None);
+    }
+
+    #[test]
+    fn native_disk_query_accepts_real_and_not_yet_created_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_gb(dir.path()).is_some());
+        assert!(free_gb(&dir.path().join("not-created")).is_some());
+        assert!(free_gb(Path::new("relative")).is_none());
+        let file = dir.path().join("file");
+        fs::write(&file, b"file").unwrap();
+        assert!(free_gb(&file).is_none());
+    }
+
+    #[test]
+    fn native_process_snapshot_includes_the_current_test_process() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        assert!(processes().unwrap().contains(&name));
     }
 
     #[test]
@@ -596,26 +621,12 @@ mod tests {
     }
 
     #[test]
-    fn a_turned_off_pagefile_is_read_as_off() {
-        // With "No paging file" on every drive PagingFiles is an empty
-        // REG_MULTI_SZ, and `reg query` prints no data after the type.
-        let text =
-            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
-        let data = parse_reg_value(text, "PagingFiles");
-        assert_eq!(data.as_deref(), Some(""));
-        assert_eq!(parse_pagefile(&data.unwrap()), Pagefile::None);
-        // Another value that only starts with the name is not it.
-        assert_eq!(
-            parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"),
-            None
-        );
-        assert_eq!(
-            parse_reg_value(
-                "ERROR: The system was unable to find the specified registry key or value.\r\n",
-                "PagingFiles"
-            ),
-            None
-        );
+    fn a_turned_off_pagefile_is_distinct_from_unreadable_registry_data() {
+        let facts = Facts::default();
+        let off = pagefile_check(&facts, Some(vec![]));
+        assert_eq!((off.status, off.fix), (Status::Bad, Some("Set to System Managed")));
+        let unreadable = pagefile_check(&facts, None);
+        assert_eq!((unreadable.status, unreadable.fix), (Status::Info, None));
     }
 }
 

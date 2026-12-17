@@ -5,6 +5,7 @@
 - Add the [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) and the native 4K Series X telemetry baseline.
 - Verify stock shader-pair identity before automatic sidecar repair; retain existing no-clobber and custom-pack protections.
 - Bound background filesystem queries, defer secondary startup save discovery, reuse launch-local GPU detection, and replace log history shifting with a circular buffer.
+- Replace external registry, process inventory and disk-space commands during ordinary Windows checks with native API queries; distinguish unavailable evidence from a clean check.
 - Report validity and coverage of asynchronous per-pipeline GPU timestamp samples separately for graphics and compute queues.
 - Document native 1440p Series S and native 1080p Series X observational baselines and diagnostic capture instructions.
 - Preserve the existing rendering paths and quality settings. No measured native FPS improvement, completed optimization audit, or hardware validation is claimed.
