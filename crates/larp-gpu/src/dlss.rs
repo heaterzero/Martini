@@ -314,6 +314,14 @@ fn asked_for() -> u64 {
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
 }
 
+/// VODKA 0.7.7 avoids requesting a frame reset for a dormant host scale
+/// while the title's own upscaler is selected. Keep Martini's scale values
+/// intact for its existing size hooks and adaptive-selection safeguards.
+fn needs_frame_reset(taken: u64, asked: u64) -> bool {
+    taken != NOT_TAKEN && taken != asked
+        && (upscaler_of(taken) != OWN || upscaler_of(asked) != OWN)
+}
+
 fn native_fallback(taken: u64) -> bool {
     crate::console::current() == Console::SeriesS
         && upscaler_of(taken) != OWN
@@ -385,7 +393,7 @@ pub fn status() -> String {
         said.push(format!("{} not there: {why}.", name(asked)));
     }
     match TAKEN.load(Relaxed) {
-        taken if taken != NOT_TAKEN && taken != asked_for() => {
+        taken if needs_frame_reset(taken, asked_for()) => {
             said.push(if live() { "Waits for the title's frame reset." } else { "Taken at the next start." }.to_owned());
         }
         taken if taken != NOT_TAKEN && native_fallback(taken) => {
@@ -419,7 +427,7 @@ fn taken() -> u64 {
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    if request != 0 && taken != NOT_TAKEN && taken != asked_for() {
+    if request != 0 && needs_frame_reset(taken, asked_for()) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -478,7 +486,7 @@ pub fn resetting() {
 /// DLSS or FSR answers in place of the title's own upscaler (for the
 /// detour of its pick): the layer answers the title's FidelityFX path.
 pub fn answers() -> bool {
-    upscaler_of(taken()) != OWN
+    NOT_USED.get().is_none() && upscaler_of(taken()) != OWN
 }
 
 /// Ask the title for the active image size before it builds its render targets.
@@ -2334,6 +2342,23 @@ mod tests {
         Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
+
+    #[test]
+    fn dormant_scale_does_not_reset_the_title_own_upscaler() {
+        let selected = |backend: u32, scale: f32| {
+            u64::from(scale.to_bits()) | (u64::from(backend) << super::UPSCALER_SHIFT)
+        };
+        let own = selected(OWN, 0.5);
+        assert!(!super::needs_frame_reset(own, selected(OWN, 1.0)));
+        assert!(!super::needs_frame_reset(super::NOT_TAKEN, own));
+        for backend in [DLSS, FSR, XESS] {
+            let native = selected(backend, 1.0);
+            assert!(super::needs_frame_reset(own, native));
+            assert!(super::needs_frame_reset(native, own));
+            assert!(super::needs_frame_reset(native, selected(backend, 0.5)));
+            assert!(!super::needs_frame_reset(native, native));
+        }
+    }
 
     #[test]
     fn frame_history_forwards_the_evaluated_reset_across_gaps_and_switches() {

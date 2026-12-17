@@ -51,11 +51,21 @@ async fn verify_stock_shaders(state: State<'_, AuditState>, folder: String) -> R
     }).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn restore_stock_shaders(app: AppHandle, state: State<'_, AuditState>) -> Result<shaders::RestoredPack, String> {
+    let lock = state.inner().0.clone();
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    async_runtime::spawn_blocking(move || {
+        let _guard = lock.try_lock().map_err(|_| "Another shader operation is running".to_owned())?;
+        shaders::restore_stock(&dir)
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ProfileState::default())
         .manage(AuditState::default())
-        .invoke_handler(tauri::generate_handler![load_profile, save_profile, detect_hardware, verify_stock_shaders])
+        .invoke_handler(tauri::generate_handler![load_profile, save_profile, detect_hardware, verify_stock_shaders, restore_stock_shaders])
         .run(tauri::generate_context!())
         .expect("Martini launcher failed to start");
 }

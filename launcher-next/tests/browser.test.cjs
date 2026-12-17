@@ -67,6 +67,7 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
       if (command === 'load_profile') return null;
       if (command === 'detect_hardware') return {logical_processors_available:16,physical_memory_bytes:32*2**30,
         adapters:[{name:'Fixture GPU',dedicated_bytes:16*2**30,shared_bytes:8*2**30,recommendation:'series-x'}]};
+      if (command === 'restore_stock_shaders') return {folder:'C:/MartiniData/restored-stock-packs/stock-fixture',verified:182};
       if (command === 'verify_stock_shaders') {
         if (!args.folder.includes('shader-replace')) throw new Error('Unexpected folder');
         return {expected:182,verified:180,missing:['abc.compute.views'],mismatched:['custom.compute.dxil'],unreadable:[]};
@@ -90,5 +91,13 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   await native.getByRole('button',{name:'System',exact:true}).click();
   await native.getByText('Ready to check stock replacements.').waitFor();
   assert.equal(await native.getByText('custom.compute.dxil',{exact:false}).count(),0);
+  native.on('dialog', dialog => dialog.accept());
+  await native.getByRole('button',{name:'Restore clean stock pack'}).click();
+  await native.getByText('Restored 182 verified stock files',{exact:false}).waitFor();
+  // Restoration does not select or save a new profile automatically.
+  assert.equal(await native.locator('#path-replacements').inputValue(),'E:/Other/shader-replace');
+  await native.getByRole('button',{name:'Use restored pack'}).click();
+  await native.getByText('Restored stock pack selected as an unsaved path.',{exact:false}).waitFor();
+  assert.equal(await native.locator('#path-replacements').inputValue(),'C:/MartiniData/restored-stock-packs/stock-fixture');
   await native.close();
 });

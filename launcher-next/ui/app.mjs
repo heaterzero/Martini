@@ -8,6 +8,9 @@ let profile = emptyProfile();
 let saving = false;
 let stored = false;
 let auditRunning = false;
+let restoreRunning = false;
+let loaded = false;
+let restoredPack = null;
 function notify(message) { q('status').textContent = message; }
 for (const [key, label] of PATHS) {
   const row = document.createElement('div');
@@ -87,7 +90,7 @@ q('import').addEventListener('change', async () => {
 });
 q('save').addEventListener('click', async () => {
   if (saving) return;
-  saving = true; updateControls(true);
+  saving = true; updateControls(true); updateAuditControl();
   try {
     const data = encodeProfile(profile);
     if (invoke) await invoke('save_profile', { text: data });
@@ -95,7 +98,7 @@ q('save').addEventListener('click', async () => {
     stored = true;
     notify('Profile saved. Existing installation files are unchanged.');
   } catch (err) { notify('Save failed: ' + (err?.message ?? String(err))); }
-  finally { saving = false; updateControls(false); }
+  finally { saving = false; updateControls(false); updateAuditControl(); }
 });
 q('export').addEventListener('click', () => {
   try {
@@ -136,7 +139,9 @@ async function detectHardware() {
 }
 let auditedFolder = null;
 function updateAuditControl() {
-  q('verify-shaders').disabled = !invoke || auditRunning || !profile.paths.replacements;
+  q('verify-shaders').disabled = !invoke || auditRunning || restoreRunning || !profile.paths.replacements;
+  q('restore-stock').disabled = !invoke || !loaded || auditRunning || restoreRunning;
+  q('use-stock').disabled = !loaded || restoreRunning || auditRunning || saving || !restoredPack;
   if (auditedFolder !== profile.paths.replacements && !auditRunning) {
     q('shader-results').replaceChildren();
     q('shader-status').textContent = !invoke ? 'Native verification is unavailable in a browser preview.' :
@@ -145,7 +150,7 @@ function updateAuditControl() {
   }
 }
 q('verify-shaders').addEventListener('click', async () => {
-  if (!invoke || auditRunning || !profile.paths.replacements) return;
+  if (!invoke || auditRunning || restoreRunning || !profile.paths.replacements) return;
   const folder = profile.paths.replacements;
   auditRunning = true;
   updateAuditControl();
@@ -173,6 +178,29 @@ q('verify-shaders').addEventListener('click', async () => {
     updateAuditControl();
   }
 });
+q('restore-stock').addEventListener('click', async () => {
+  if (!invoke || !loaded || restoreRunning || auditRunning) return;
+  if (!confirm('Create a separate verified stock pack? Your current replacement folder and custom files will not be changed or copied.')) return;
+  restoreRunning = true;
+  restoredPack = null;
+  updateAuditControl();
+  const status = q('restore-status');
+  status.textContent = 'Writing and verifying a new stock pack…';
+  try {
+    const result = await invoke('restore_stock_shaders');
+    restoredPack = result.folder;
+    status.textContent = `Restored ${result.verified} verified stock files in ${result.folder}. Your existing folder is unchanged.`;
+  } catch (err) { status.textContent = 'Restoration failed: ' + (err?.message ?? String(err)); }
+  finally { restoreRunning = false; updateAuditControl(); }
+});
+q('use-stock').addEventListener('click', () => {
+  if (!restoredPack || !loaded || restoreRunning || auditRunning || saving) return;
+  if (!confirm('Use the clean stock folder in this draft? Any custom replacements in the previous folder will not be active. The previous folder remains untouched.')) return;
+  profile.paths.replacements = restoredPack;
+  reflect();
+  edited();
+  notify('Restored stock pack selected as an unsaved path. Save to keep the new selection.');
+});
 async function startup() {
   updateControls(true);
   q('storage-mode').textContent = invoke ? 'Martini app storage' : 'Browser-local draft';
@@ -186,6 +214,7 @@ async function startup() {
     // Do not let a corrupt/unreadable previous configuration be overwritten silently.
     return;
   }
+  loaded = true;
   updateControls(false);
 }
 await startup();

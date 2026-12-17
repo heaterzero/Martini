@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Read-only stock shader audit. Never writes to an installation. This
+//! Stock shader audit and isolated verified restoration. Never writes to an existing installation. This
 //! manifest describes the CI-verified checkpoint, not future upstream packs.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File, Metadata}, io::{self, Read}, path::{Path, PathBuf}};
+use std::{fs::{self, File, Metadata}, io::{self, Read, Write}, path::{Path, PathBuf}};
 
 const MANIFEST: &str = include_str!("stock-shaders.sha256");
 const MAX_FILE_BYTES: u64 = 16 << 20;
+const MAX_PACK_BYTES: u64 = 64 << 20;
+include!(concat!(env!("OUT_DIR"), "/stock_pack.rs"));
 
 #[derive(Debug, Serialize, Default)]
 pub struct Audit {
@@ -133,6 +135,73 @@ pub fn audit(dir: &Path) -> Result<Audit, String> {
     Ok(result)
 }
 
+#[derive(Debug, Serialize)]
+pub struct RestoredPack {
+    folder: String,
+    verified: usize,
+}
+
+fn hash_bytes(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// Create only the launcher-owned path passed by the Tauri application path
+// resolver, never a renderer-supplied installation path. Don't follow links.
+fn create_owned_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(_) => return checked_dir(dir),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    let parent = dir.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid app directory"))?;
+    create_owned_dir(parent)?;
+    match fs::create_dir(dir) {
+        Ok(()) => checked_dir(dir),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => checked_dir(dir),
+        Err(e) => Err(e),
+    }
+}
+
+fn restore_with(app_dir: &Path, pack: &[(&str, &[u8])]) -> Result<RestoredPack, String> {
+    let entries = manifest()?;
+    let mut total = 0u64;
+    if pack.len() != entries.len() { return Err("Embedded stock pack count mismatch".into()); }
+    // Validate every member before creating any directory or writing bytes.
+    for ((name, expected), (actual_name, bytes)) in entries.iter().zip(pack) {
+        total = total.checked_add(bytes.len() as u64).ok_or("Stock pack is too large")?;
+        if name != actual_name || bytes.is_empty() || bytes.len() as u64 > MAX_FILE_BYTES
+            || total > MAX_PACK_BYTES || hash_bytes(bytes) != *expected
+        {
+            return Err(format!("Embedded stock pack failed verification: {name}"));
+        }
+    }
+    let root = app_dir.join("restored-stock-packs");
+    create_owned_dir(&root).map_err(|e| e.to_string())?;
+    let root = checked_root(&root).map_err(|e| e.to_string())?;
+    // Each restoration is a fresh directory. Interrupted or failed writes
+    // cannot replace an earlier complete pack, alter mods, or change profiles.
+    let staging = tempfile::Builder::new().prefix("stock-").tempdir_in(&root)
+        .map_err(|e| e.to_string())?;
+    checked_dir(staging.path()).map_err(|e| e.to_string())?;
+    for (name, bytes) in pack {
+        let file_path = staging.path().join(name);
+        let parent = file_path.parent().ok_or("Invalid stock file path")?;
+        create_owned_dir(parent).map_err(|e| e.to_string())?;
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&file_path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+    }
+    let verified = audit(staging.path())?;
+    if verified.verified != entries.len() { return Err("Written stock pack failed verification".into()); }
+    let folder = staging.path().to_str().ok_or("Stock folder cannot be represented in a profile")?.to_owned();
+    let _retained = staging.keep();
+    Ok(RestoredPack { folder, verified: verified.verified })
+}
+
+pub fn restore_stock(app_dir: &Path) -> Result<RestoredPack, String> {
+    restore_with(app_dir, STOCK_PACK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +226,34 @@ mod tests {
         assert_eq!(fs::read(folder.path().join(name)).unwrap(), b"custom replacement");
         assert_eq!(fs::read(folder.path().join("mod.txt")).unwrap(), b"keep");
     }
+    #[test]
+    fn restored_packs_are_verified_separate_and_no_existing_file_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let app_dir = root.path().canonicalize().unwrap().join("app");
+        let original = root.path().join("shader-replace");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("custom.txt"), b"keep").unwrap();
+        let first = restore_stock(&app_dir).unwrap();
+        let second = restore_stock(&app_dir).unwrap();
+        assert_eq!(first.verified, 182);
+        assert_ne!(first.folder, second.folder);
+        assert!(Path::new(&first.folder).starts_with(&app_dir));
+        assert_eq!(audit(Path::new(&first.folder)).unwrap().verified, 182);
+        assert_eq!(audit(Path::new(&second.folder)).unwrap().verified, 182);
+        assert_eq!(fs::read(original.join("custom.txt")).unwrap(), b"keep");
+        assert!(!app_dir.join("profile-v1.json").exists());
+    }
+
+    #[test]
+    fn corrupt_embedded_bytes_fail_before_creating_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let app_dir = root.path().join("app");
+        let mut corrupt = STOCK_PACK.to_vec();
+        corrupt[0].1 = b"damaged";
+        assert!(restore_with(&app_dir, &corrupt).is_err());
+        assert!(!app_dir.exists());
+    }
+
     #[test]
     fn reject_traversal_and_invalid_manifest_names() {
         assert!(audit(Path::new("../shader-replace")).is_err());
