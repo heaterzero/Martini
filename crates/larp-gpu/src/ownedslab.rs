@@ -105,6 +105,7 @@ struct Now<H> {
     heap: H,
     next: u64,
     book: Arc<Book>,
+    idle_at: Option<u64>,
 }
 
 /// The heaps copies are placed in, of `H` (a host heap; a stand-in in the
@@ -141,6 +142,7 @@ impl<H: Clone> Slabs<H> {
             && let Some((at, end)) = fit(n.next, bytes)
         {
             n.next = end;
+            n.idle_at = None;
             counts.live.fetch_add(bytes, Relaxed);
             let placed = Placed {
                 book: n.book.clone(),
@@ -168,6 +170,7 @@ impl<H: Clone> Slabs<H> {
             heap: heap.clone(),
             next: end,
             book,
+            idle_at: None,
         });
         out.placed = Some((heap, at, placed));
         out
@@ -190,19 +193,34 @@ fn enabled() -> bool {
     crate::perf_flags::env_bool(&ON, "LARP_COPY_SLAB", "owned-copy slab heaps")
 }
 
-/// Drop only the idle local slab's own reference. GPU resources retain
-/// their existing heap references; never reuse a previously placed range.
-fn take_idle<H>(slabs: &Mutex<Slabs<H>>) -> Option<H> {
+/// Frames between pressure checks for the unused local copy heap.
+pub(crate) const TRIM_PERIOD: u64 = 120;
+
+// Hard overruns keep the existing immediate trim. Near the target on a
+// small card, the same slab must be idle across two consecutive checks.
+// Every intervening placement clears idle_at, even if it has already died.
+fn take_idle<H>(slabs: &Mutex<Slabs<H>>, near_target_frame: Option<u64>) -> Option<H> {
     let mut slabs = slabs.try_lock().ok()?;
-    if slabs.now.as_ref().is_some_and(|n| Arc::strong_count(&n.book) == 1) {
-        return slabs.now.take().map(|n| n.heap);
+    let n = slabs.now.as_mut()?;
+    if Arc::strong_count(&n.book) != 1 {
+        n.idle_at = None;
+        return None;
     }
-    None
+    if let Some(frame) = near_target_frame {
+        let prior = n.idle_at.replace(frame)?;
+        if frame.checked_sub(prior) != Some(TRIM_PERIOD) {
+            return None;
+        }
+    }
+    slabs.now.take().map(|n| n.heap)
 }
 
-pub(crate) fn trim_idle() {
+pub(crate) fn trim_idle(near_target_frame: Option<u64>) {
     // Driver release can be expensive: do it outside the allocator lock.
-    drop(take_idle(&SLABS));
+    if let Some(heap) = take_idle(&SLABS, near_target_frame) {
+        drop(heap);
+        tracing::debug!(bytes = HEAP, near_target = near_target_frame.is_some(), "host copies: released idle local slab");
+    }
 }
 
 /// A fresh range for an owned copy, or None to commit on its own.
@@ -305,12 +323,28 @@ mod tests {
         let slabs = Mutex::new(Slabs { counts: c, now: None });
         let (heap, _, placed) = place_owned(&slabs, ALIGN, true, || Some(7u32)).unwrap();
         assert_eq!(heap, 7);
-        assert_eq!(take_idle(&slabs), None);
+        assert_eq!(take_idle(&slabs, None), None);
         assert_eq!(c.kept.load(Relaxed), HEAP);
         drop(placed);
-        assert_eq!(take_idle(&slabs), Some(7));
+        assert_eq!(take_idle(&slabs, None), Some(7));
         assert_eq!(c.kept.load(Relaxed), 0);
-        assert_eq!(take_idle(&slabs), None);
+        assert_eq!(take_idle(&slabs, None), None);
+    }
+
+    #[test]
+    fn near_target_requires_two_idle_checks_and_no_intervening_allocation() {
+        let slabs = Mutex::new(Slabs { counts: counts(), now: None });
+        let allocate = || place_owned(&slabs, ALIGN, true, || Some(7u32)).unwrap();
+        let check = |period: u64| take_idle(&slabs, Some(TRIM_PERIOD * period));
+        let held = allocate();
+        assert_eq!(check(1), None);
+        drop(held);
+        assert_eq!(check(2), None);
+        drop(allocate());
+        assert_eq!(check(3), None);
+        assert_eq!(check(5), None);
+        assert_eq!(check(6), Some(7));
+        assert_eq!(check(7), None);
     }
 
     #[test]
