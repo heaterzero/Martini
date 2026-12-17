@@ -10,7 +10,7 @@ Martini ships substantial, consolidated updates rather than a numbered release f
 
 ## Current milestone — consolidated stability and quality audit
 
-Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and compatibility identifiers intact. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
+Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and low-level compatibility identifiers intact; isolate launcher-managed application identity and state. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
 
 | Workstream | Completion gate |
 | --- | --- |

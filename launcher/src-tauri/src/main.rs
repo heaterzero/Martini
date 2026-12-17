@@ -786,27 +786,11 @@ fn main() {
         .expect("LARP Launcher failed to start");
 }
 
-// Preserve existing installations without selecting a developer-specific drive
-// on a new player's PC just because a folder happens to exist there.
-#[cfg(any(windows, test))]
-fn use_legacy_directory(dir: &Path, debug: bool) -> bool {
-    dir.join("launcher-config.json").is_file() || (debug && dir.parent().is_some_and(Path::is_dir))
-}
-
-#[test]
-fn release_only_reuses_an_existing_legacy_configuration() {
-    let tmp = tempfile::tempdir().unwrap();
-    let old = tmp.path().join("larp-launcher");
-    assert!(use_legacy_directory(&old, true));
-    assert!(!use_legacy_directory(&old, false));
-    fs::create_dir(&old).unwrap();
-    assert!(!use_legacy_directory(&old, false));
-    fs::write(old.join("launcher-config.json"), b"{}").unwrap();
-    assert!(use_legacy_directory(&old, false));
-}
-
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("vodka-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file()
+        || dir.join("vodka-portable.txt").is_file()
+        || dir.join("martini-portable.txt").is_file()
+        || dir.join("martini-state/launcher-config.json").is_file()
 }
 
 #[test]

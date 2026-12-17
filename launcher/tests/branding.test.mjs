@@ -30,7 +30,7 @@ test('Martini launcher branding retains upstream attribution and compatibility I
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'))
   assert.equal(conf.productName, 'Martini')
   assert.equal(conf.app.windows[0].title, 'Martini')
-  assert.equal(conf.identifier, 'app.skuza.vodka')
+  assert.equal(conf.identifier, 'app.heaterzero.martini')
 })
 
 

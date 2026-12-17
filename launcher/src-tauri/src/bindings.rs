@@ -220,6 +220,14 @@ pub fn resolve_path(bindings: &Path, game_dir: &Path, data_dir: &Path, base: &Pa
     if use_configured(bindings) {
         return bindings.to_owned();
     }
+    // New managed Martini state must not create or edit the shared game's
+    // default keybindings. Explicit custom paths still work as before.
+    if data_dir.file_name().is_some_and(|n| n == "data")
+        && data_dir.parent().and_then(Path::file_name).is_some_and(|n|
+            n == "app.heaterzero.martini" || n == "martini-state" || n == "martini")
+    {
+        return data_dir.join(FILE);
+    }
     if !game_dir.as_os_str().is_empty() {
         return default_path(game_dir, data_dir);
     }
@@ -902,6 +910,20 @@ mod tests {
 
     fn reset(path: &Path) -> Result<BindingsPayload> {
         edit(path, &load(path)?.source, None)
+    }
+
+    #[test]
+    fn managed_state_ignores_shared_game_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        fs::create_dir(&game).unwrap();
+        let shared = game.join(FILE);
+        fs::write(&shared, "A = Enter\n").unwrap();
+        let base = dir.path().join("martini-state");
+        let data = base.join("data");
+        assert_eq!(resolve_path(Path::new(""), &game, &data, &base), data.join(FILE));
+        assert_eq!(resolve_path(&shared, &game, &data, &base), shared);
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "A = Enter\n");
     }
 
     #[test]

@@ -63,6 +63,9 @@ pub(crate) fn host_facts(
     }
     f.prefixes = c.linux.prefixes(&env).ok();
     f.import_path = candidate(base).ok().flatten();
+    if f.import_path.is_some() {
+        f.messages.push(("importScope", "Martini imports launcher preferences into separate defaults. Previous saves remain available for import; review custom paths and Wine/Proton prefixes before playing.".into()));
+    }
     if let Err(error) = prior(base) {
         f.messages.push(("repairConfig", format!("{error:#}")));
     }

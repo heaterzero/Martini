@@ -27,7 +27,7 @@ cd vodka
 
 Use **Saves** to import existing saves, back up current progress or restore a backup. In **Settings**, **Create shortcut** writes a quick-play entry named `VODKA.desktop` that runs this installation with `--play`. Remove it before moving the installation and recreate it afterwards.
 
-Settings live in `$XDG_CONFIG_HOME/vodka/launcher-config.json` (usually `~/.config/vodka/launcher-config.json`), with launcher logs under `logs/` in the same directory. For portable settings, create `vodka-portable.txt` beside the launcher before first use. **Inherit** preserves environment variables and in-game settings. Explicit graphics overrides pin the corresponding F10 settings until you switch back to **Inherit**. Blank paths use the defaults below. An exported `WINEPREFIX` applies only to the runner selected by `VODKA_RUNNER` in the shell (Proton by default).
+Settings live in `$XDG_CONFIG_HOME/martini/launcher-config.json` (usually `~/.config/martini/launcher-config.json`), with launcher logs under `logs/` in the same directory. For portable settings, create `martini-portable.txt` beside the launcher before first use (legacy marker is also supported; state is stored in `martini-state/`). **Inherit** preserves environment variables and in-game settings. Explicit graphics overrides pin the corresponding F10 settings until you switch back to **Inherit**. Blank paths use the defaults below. An exported `WINEPREFIX` applies only to the runner selected by `VODKA_RUNNER` in the shell (Proton by default).
 
 **Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash. Linux updates are manual. Extract the new package into a fresh folder, retain your configuration, prefixes, saves and cache, then repeat the setup checks. If the previous installation is still present and the launcher reports a different core, choose **Use bundled core** to select the new copy of `vodka.exe`.
 
@@ -55,7 +55,7 @@ Use a dedicated, initialized 64-bit prefix with the standard `Z:` mapping to `/`
 
 ```bash
 export VODKA_RUNNER=wine
-export WINEPREFIX="$HOME/.local/share/vodka/wine"
+export WINEPREFIX="$HOME/.local/share/martini/wine"
 # If needed, select an executable with export WINE=/absolute/path/to/wine
 ```
 
@@ -66,7 +66,7 @@ Then use the same setup and run commands above. The wrapper requests native D3D1
 Neither portable archive includes the optional GPU runtimes. Auto uses DLSS where available, then FSR, then the game's own upscaler. For FSR, use a trusted matching pair of Windows x64 files named `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll`. Point to their folder before starting the wrapper.
 
 ```bash
-export LARP_FSR_PATH="$HOME/.local/share/vodka/fsr"
+export LARP_FSR_PATH="$HOME/.local/share/martini/fsr"
 bash linux/run.sh --print-env "/path/to/title"
 ```
 
@@ -77,10 +77,10 @@ The graphics driver must expose Shader Model 6.6 and enhanced barriers through v
 ## Paths, options and troubleshooting
 
 - If the window does not open, run `./vodka-launcher` from a terminal in your graphical session. The system loader reports missing libraries before the launcher can show a dialog. For a trusted release, `ldd ./vodka-launcher | grep 'not found'` lists missing dependencies. Check GTK 3, WebKitGTK 4.1 and your display session. For problems opening folders, check `/usr/bin/xdg-open`.
-- Saves default to `$XDG_DATA_HOME/vodka/data` (usually `~/.local/share/vodka/data`). The default prefix is a sibling named `proton` or `wine`. Cache defaults to `$XDG_CACHE_HOME/vodka` (usually `~/.cache/vodka`). Keep saves, prefix and cache separate and outside the source tree. Back up saves before changing builds or runners.
+- Saves default to `$XDG_DATA_HOME/martini/data` (usually `~/.local/share/martini/data`). The default prefix is a sibling named `proton` or `wine`. Cache defaults to `$XDG_CACHE_HOME/martini` (usually `~/.cache/martini`). Keep saves, prefix and cache separate and outside the source tree. Back up saves before changing builds or runners.
 - Set `LARP_LINUX_DATA`, `LARP_LINUX_CACHE` and `WINEPREFIX` to absolute Linux directories to override these defaults. The wrapper also accepts absolute Linux paths in `LARP_DATA_DIR` and `LARP_CACHE_DIR`. It converts paths to Windows syntax before launching. Avoid colons and backslashes in Linux filenames.
 - Set `LARP_GAME_EXE` to reuse a game path. Put runtime options after `--`. For example, `LARP_FRAME_RATE=60 bash linux/run.sh "$LARP_GAME_EXE" -- --console series-s`. For runner output, append `>>"$HOME/vodka.log" 2>&1`.
-- Some Proton versions lose VODKA’s terminal output. Under Proton, `run.sh` prints the path to a separate VODKA log (normally `~/.cache/vodka/last-run.log`). Copy it before the next run, including `--config` or shader preparation. Set `LARP_LOG_FILE=` to disable it. Wine leaves file logging off by default.
+- Some Proton versions lose VODKA’s terminal output. Under Proton, `run.sh` prints the path to a separate VODKA log (normally `~/.cache/martini/last-run.log`). Copy it before the next run, including `--config` or shader preparation. Set `LARP_LOG_FILE=` to disable it. Wine leaves file logging off by default.
 - To choose a log on Proton or Wine, set `LARP_LOG_FILE` to an absolute file path in an existing writable directory outside the checkout. Each launch overwrites that file. The wrapper skips Linux paths pointing to symlinks or special files. If the file cannot be opened, logging continues on stderr. Review paths before sharing.
 - For missing imports, check the complete archive and the chosen runner's x64 libraries. For shader errors, check the matching `shader-replace/` folder and verified compiler. Use a fresh folder if an existing DLL conflicts. An SDK cabinet warning about extra bytes at the end can occur during extraction. Both hashes must pass.
 - If the log says `Load4` is missing on `RWByteAddressBuffer` while compiling `copies of positions`, check which shader compiler Wine loaded. Run `bash linux/setup.sh --check` from the extracted archive. If the compiler is missing, use `bash linux/setup.sh --install-compiler`, then launch through `linux/run.sh`. It requests the native compiler for that launch only. The expected x64 DLL SHA-256 is `3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914`. With hardware ray tracing enabled and supported, look for `host ray tracing: on` in the startup log. See [the Proton report in #3](https://github.com/skuza-oss/vodka/issues/3).

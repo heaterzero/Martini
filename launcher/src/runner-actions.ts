@@ -198,7 +198,9 @@ export async function reviewLauncherImport(): Promise<void> {
   if (!path) return
   const problem = facts.messages.find(([id]) => id === 'repairConfig')?.[1]
   const text = problem || t('Import your previous settings? The original file stays unchanged.')
-  const accept = !problem && await confirmAction(t('Previous launcher settings'), `<p>${esc(text)}</p><bdi dir="ltr">${esc(path)}</bdi>`, t('Import settings'), t('More options'))
+  const scope = facts.messages.find(([id]) => id === 'importScope')?.[1]
+  const scopeNotice = scope ? `<p>${esc(scope)}</p>` : ''
+  const accept = !problem && await confirmAction(t('Previous launcher settings'), `<p>${esc(text)}</p>${scopeNotice}<bdi dir="ltr">${esc(path)}</bdi>`, t('Import settings'), t('More options'))
   if (!accept && !await confirmAction(t('Use new settings?'), `<p>${esc(problem || path)}</p><p>${tx('This skips the import and keeps the original file. Cancel to decide later.')}</p>`, t('Use defaults'))) {
     state.boot.notice = t('Review the previous settings before saving or playing.')
     return
