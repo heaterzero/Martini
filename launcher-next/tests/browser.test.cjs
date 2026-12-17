@@ -55,6 +55,7 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   assert.equal((await download).suggestedFilename(),'martini-profile-v1.json');
   await page.setViewportSize({width:390,height:844});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert(await page.getByRole('button',{name:'Restore previous profile'}).isDisabled());
   await page.evaluate(()=>localStorage.setItem('martini-launcher-next:profile:v1','bad'));
   await page.reload();
   await page.getByText('Could not load profile:',{exact:false}).waitFor();
@@ -65,6 +66,7 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   await native.addInitScript(() => {
     globalThis.__TAURI__ = {core:{invoke: async (command, args) => {
       if (command === 'load_profile') return null;
+      if (command === 'load_previous_profile') return JSON.stringify({schema:1,paths:{runtime:'C:/Martini/martini.exe',game:'D:/Game',data:'E:/PreviousSaves',cache:'',replacements:'',mods:'',bindings:''},graphics:{console:'series-x',resolution:'1920x1080'}});
       if (command === 'detect_hardware') return {logical_processors_available:16,physical_memory_bytes:32*2**30,
         adapters:[{name:'Fixture GPU',dedicated_bytes:16*2**30,shared_bytes:8*2**30,recommendation:'series-x'}]};
       if (command === 'restore_stock_shaders') return {folder:'C:/MartiniData/restored-stock-packs/stock-fixture',verified:182};
@@ -99,5 +101,8 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   await native.getByRole('button',{name:'Use restored pack'}).click();
   await native.getByText('Restored stock pack selected as an unsaved path.',{exact:false}).waitFor();
   assert.equal(await native.locator('#path-replacements').inputValue(),'C:/MartiniData/restored-stock-packs/stock-fixture');
+  await native.getByRole('button',{name:'Restore previous profile'}).click();
+  await native.getByText('Previous profile loaded as an unsaved draft.',{exact:false}).waitFor();
+  assert.equal(await native.locator('#path-data').inputValue(),'E:/PreviousSaves');
   await native.close();
 });
