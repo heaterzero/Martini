@@ -15846,7 +15846,6 @@ impl Meter {
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
-        crate::dlss::note_present_after_reset();
         let thresh = hitch_threshold_us();
         // The threshold is process-constant. With logging disabled no worker
         // records hitch time, so skip the exchanges and sharded draw scan too.
@@ -16314,6 +16313,7 @@ impl Host {
         frame: u64,
     ) -> Option<bool> {
         let _zone = larp_tracy::zone!("present: copy and Present");
+        let transition_id = crate::dlss::transition::current();
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
@@ -16441,6 +16441,7 @@ impl Host {
         let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &over, size, size, format, read_now);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
+            crate::dlss::transition::presented(transition_id, false);
             p.meter.frame(p.hwnd);
             return Some(false);
         }
@@ -16598,6 +16599,9 @@ impl Host {
                 let result = p.swap_chain.Present(sync_interval, flags);
                 presented(result);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                if result.0 == 0 {
+                    crate::dlss::transition::presented(transition_id, !xefg);
+                }
                 if !xefg && result.0 == 0 {
                     crate::dlssfg::probe_dlss_after_present();
                 }
