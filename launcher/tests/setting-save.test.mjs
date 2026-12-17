@@ -23,7 +23,7 @@ const script = new Script(launcherScript(parts.map(node => node.getText()).join(
 
 function launcher(hardware, saved) {
   const state = {
-    values: { ...saved }, pendingSettingWrites: {}, settingsRequest: 0, settingFlushTimer: undefined,
+    values: { ...saved }, pendingSettingWrites: {}, settingsRequest: 0, settingsReads: 0, settingFlushTimer: undefined,
     definitions: new Map([
       ['frame_generation', { label: 'Frame generation' }], ['frame_generator', { key: 'frame_generator', label: 'Frame generator' }],
       ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
@@ -318,4 +318,49 @@ test('Frame Warp is an NVIDIA switch that can always be turned off', () => {
       assert.equal(app.getFieldDimState('frame_warp_reach').disabled, true)
     }
   }
+})
+
+
+test('periodic settings refreshes do not overlap or repaint equivalent snapshots', async () => {
+  const app = launcher(nvidia, { gamma: '15', hdr: 'on' })
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  let calls = 0, paints = 0
+  Object.assign(app, { tab: 'Play', config: { paths: { dataDir: 'A' } }, savingCount: 0,
+    invoke(command) { assert.equal(command, 'load_settings'); return ++calls === 1 ? first.promise : second.promise },
+    updateQuickGraphics() { paints++ },
+  })
+  const loading = app.refreshSettings(false, true)
+  await app.refreshSettings(false, true)
+  assert.equal(calls, 1)
+  first.resolve({ hdr: 'on', gamma: '15' })
+  await loading
+  assert.equal(paints, 0)
+  assert.equal(app.settingsReads, 0)
+  const later = app.refreshSettings(false, true)
+  second.resolve({ gamma: '16', hdr: 'on' })
+  await later
+  assert.equal(calls, 2)
+  assert.equal(paints, 1)
+  assert.equal(app.values.gamma, '16')
+})
+
+test('explicit settings refresh supersedes an outstanding periodic read from a previous data path', async () => {
+  const app = launcher(nvidia, { gamma: '15' })
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  let calls = 0
+  Object.assign(app, { tab: 'Play', config: { paths: { dataDir: 'A' } }, savingCount: 0,
+    invoke() { return ++calls === 1 ? first.promise : second.promise },
+    updateQuickGraphics() {},
+  })
+  const loading = app.refreshSettings(false, true)
+  app.config.paths.dataDir = 'B'
+  const explicit = app.refreshSettings()
+  second.resolve({ gamma: '17' })
+  await explicit
+  first.resolve({ gamma: '1' })
+  await loading
+  assert.equal(app.values.gamma, '17')
+  assert.equal(app.settingsReads, 0)
 })

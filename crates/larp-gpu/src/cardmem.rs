@@ -501,6 +501,10 @@ pub(crate) fn pressure_tick(frame: u64) {
         return;
     }
     let card = figures();
+    // At most once per 120 frames, and only above the actual VRAM budget.
+    if frame % 120 == 0 && card.as_ref().is_some_and(Figures::over_budget) {
+        crate::ownedslab::trim_idle();
+    }
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };

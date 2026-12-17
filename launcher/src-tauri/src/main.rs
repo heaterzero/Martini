@@ -129,9 +129,38 @@ async fn hardware_info() -> Reply<hardware::Hardware> {
     async_runtime::spawn_blocking(hardware::detect).await.map_err(|e|e.to_string())
 }
 
+// Keep read-only filesystem IPC away from the WebView event thread and cap
+// concurrent work. A cancelled IPC must not release its permit while the
+// blocking operation is still running.
+static FILESYSTEM_QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+pub(crate) async fn filesystem_query<T: Send + 'static>(
+    query: impl FnOnce() -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    let permit = FILESYSTEM_QUERIES.acquire().await.map_err(|error| error.to_string())?;
+    async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        query()
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+#[test]
+fn filesystem_query_preserves_result_and_runs_off_caller_thread() {
+    let caller = std::thread::current().id();
+    async_runtime::block_on(async {
+        assert_eq!(filesystem_query(move || {
+            assert_ne!(std::thread::current().id(), caller);
+            Ok(42)
+        }).await, Ok(42));
+        assert_eq!(filesystem_query(|| Err::<(), String>("fixture".into())).await,
+            Err("fixture".into()));
+    });
+}
+
 #[tauri::command]
-fn check_path(key: String, path: PathBuf) -> Reply<()> {
-    reply(platform::check_path(&key, &path))
+async fn check_path(key: String, path: PathBuf) -> Reply<()> {
+    filesystem_query(move || reply(platform::check_path(&key, &path))).await
 }
 
 // The mutex serializes saves. A transition to frozen waits for the last
@@ -294,9 +323,12 @@ fn save_config(
 }
 
 #[tauri::command]
-fn load_settings(state: State<'_, Launcher>, data_dir: PathBuf) -> Reply<Values> {
-    let _lock = state.settings_io.lock().unwrap();
-    reply(config::data_dir(&data_dir).and_then(|dir| settings::load(&dir)))
+async fn load_settings(state: State<'_, Launcher>, data_dir: PathBuf) -> Reply<Values> {
+    let state = state.inner().clone();
+    filesystem_query(move || {
+        let _lock = state.settings_io.lock().unwrap();
+        reply(config::data_dir(&data_dir).and_then(|dir| settings::load(&dir)))
+    }).await
 }
 
 #[tauri::command]
@@ -306,15 +338,18 @@ fn save_settings(state: State<'_, Launcher>, data_dir: PathBuf, changes: Values)
 }
 
 #[tauri::command]
-fn load_bindings(
+async fn load_bindings(
     state: State<'_, Launcher>,
     bindings_path: PathBuf,
     game_dir: PathBuf,
     data_dir: PathBuf,
 ) -> Reply<bindings::BindingsPayload> {
-    let _lock = state.settings_io.lock().unwrap();
-    let target = bindings::resolve_path(&bindings_path, &game_dir, &data_dir, &state.base);
-    reply(bindings::load(&target))
+    let state = state.inner().clone();
+    filesystem_query(move || {
+        let _lock = state.settings_io.lock().unwrap();
+        let target = bindings::resolve_path(&bindings_path, &game_dir, &data_dir, &state.base);
+        reply(bindings::load(&target))
+    }).await
 }
 
 #[tauri::command]
@@ -554,8 +589,8 @@ async fn pc_fix(state: State<'_, Launcher>, config: Config, id: String) -> Reply
 }
 
 #[tauri::command]
-fn find_saves(data_dir: PathBuf, extra: Option<PathBuf>) -> Vec<pcsetup::SaveSource> {
-    pcsetup::find_saves(&data_dir, extra.as_deref())
+async fn find_saves(data_dir: PathBuf, extra: Option<PathBuf>) -> Reply<Vec<pcsetup::SaveSource>> {
+    filesystem_query(move || Ok(pcsetup::find_saves(&data_dir, extra.as_deref()))).await
 }
 
 #[tauri::command]
@@ -571,8 +606,8 @@ fn open_link(name: String) -> Reply<()> {
 }
 
 #[tauri::command]
-fn list_mods(config: Config) -> mods::ModList {
-    mods::list(&config)
+async fn list_mods(config: Config) -> Reply<mods::ModList> {
+    filesystem_query(move || Ok(mods::list(&config))).await
 }
 
 // Serialize changes with Play, shader preparation, save imports and updates.
@@ -586,8 +621,8 @@ fn change_mod<T>(state: &Launcher, change: impl FnOnce() -> Result<T>) -> Reply<
 }
 
 #[tauri::command]
-fn check_mods_dir(config: Config, path: PathBuf) -> Reply<PathBuf> {
-    reply(mods::validate_extra_dir(&config, &path))
+async fn check_mods_dir(config: Config, path: PathBuf) -> Reply<PathBuf> {
+    filesystem_query(move || reply(mods::validate_extra_dir(&config, &path))).await
 }
 
 #[tauri::command]
@@ -751,27 +786,11 @@ fn main() {
         .expect("LARP Launcher failed to start");
 }
 
-// Preserve existing installations without selecting a developer-specific drive
-// on a new player's PC just because a folder happens to exist there.
-#[cfg(any(windows, test))]
-fn use_legacy_directory(dir: &Path, debug: bool) -> bool {
-    dir.join("launcher-config.json").is_file() || (debug && dir.parent().is_some_and(Path::is_dir))
-}
-
-#[test]
-fn release_only_reuses_an_existing_legacy_configuration() {
-    let tmp = tempfile::tempdir().unwrap();
-    let old = tmp.path().join("larp-launcher");
-    assert!(use_legacy_directory(&old, true));
-    assert!(!use_legacy_directory(&old, false));
-    fs::create_dir(&old).unwrap();
-    assert!(!use_legacy_directory(&old, false));
-    fs::write(old.join("launcher-config.json"), b"{}").unwrap();
-    assert!(use_legacy_directory(&old, false));
-}
-
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("vodka-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file()
+        || dir.join("vodka-portable.txt").is_file()
+        || dir.join("martini-portable.txt").is_file()
+        || dir.join("martini-state/launcher-config.json").is_file()
 }
 
 #[test]

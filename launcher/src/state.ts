@@ -53,6 +53,7 @@ class LauncherState {
   runtimesChecked = false
   runtimeRequest = 0
   settingsRequest = 0
+  settingsReads = 0
   cacheEdit: CacheEdit | undefined
   cacheWrite: { value: string; done: Promise<void> } | undefined
   configQueue: Promise<void> = Promise.resolve()

@@ -25,3 +25,8 @@ finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue
 ```
 
 These commands build the checked-out source; the published Signature release is tied to its exact candidate commit. See [stock shader verification](../ci/README.md) and the [development status](development/DEV20.md) for limitations. The runtime retains upstream compatibility version metadata and paths; public Martini versions are independent of that metadata. The Windows workflow builds only in the canonical owner repository, validates the portable package and exports a CI artifact without automatically publishing releases.
+
+
+## Upgrading to v0.4.1 (development)
+
+Extract a candidate into a separate folder. The launcher now keeps managed portable Windows configuration, data and cache in `martini-state/` (installed state uses the Martini application ID). If an older launcher configuration is found, review the import prompt. Import copies selected preferences, not the old shader directory or executable. Existing saves remain in the original location; use **Saves** to import them, and explicitly reselect any custom mod locations. Keep the previous install/backups until saves and controls are confirmed. Explicit environment variables or user-selected shared paths can still point at another installation. Standalone runtime fallback paths have not been migrated; launch through the Martini launcher for the isolated defaults.

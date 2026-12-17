@@ -1,0 +1,143 @@
+name: Martini v0.5.0 development validation
+on:
+  push:
+    branches: [martini-v0.5.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: martini-v050-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launcher-frontend:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.5.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: launcher-next
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/profile.test.mjs
+      - run: node --test ../scripts/tests/benchmark.test.mjs
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+  launcher-native:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.5.0'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test independent native launcher
+        run: cargo test --locked --manifest-path launcher-next/src-tauri/Cargo.toml
+      - name: Compile independent native launcher
+        run: cargo build --locked --manifest-path launcher-next/src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: martini-launcher-next-cargo-lock
+          path: launcher-next/src-tauri/Cargo.lock
+          if-no-files-found: error
+
+  runtime:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.5.0'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stock shader replacements
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Validate runtime and cache compatibility (no release package)
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = Join-Path $PWD 'ci\verified-stock-shaders'
+          try { .\scripts\check.ps1 -Scope Runtime }
+          finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+
+
+  package-windows:
+    needs: [launcher-frontend, launcher-native, runtime]
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.5.0'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare existing Windows packaging tools
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm setup failed.' }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain unavailable.' }
+      - name: Verify portable packaging regressions
+        run: |
+          .\scripts\tests\build-release.ps1
+          python -B -m unittest discover -s scripts/tests -p test_rename_portable.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Export tests failed.' }
+      - name: Build verified Windows portable candidate
+        run: |
+          .\scripts\build-release.ps1 -SkipInstaller -UseVerifiedStockShaders
+          .\scripts\export-martini-alpha.ps1
+      - name: Validate staged shader compatibility and final executable identity
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = Join-Path $PWD 'dist\vodka-win64\shader-replace'
+          try {
+            cargo test --locked -p larp-gpu --test v072_cache_compat
+            if ($LASTEXITCODE -ne 0) { throw 'Staged shader compatibility failed.' }
+          } finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.5.0-Alpha-Windows-x64.zip'
+          $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'ZIP checksum mismatch.' }
+          $stage = Join-Path $env:RUNNER_TEMP ('martini-verify-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          New-Item -Path (Join-Path $stage 'vodka-portable.txt') -ItemType File -Force | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
+          if ($LASTEXITCODE -ne 0) { throw 'Portable executable identity failed.' }
+      - name: Build independent launcher preview
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'martini-next-release'
+          cargo build --locked --release --manifest-path launcher-next/src-tauri/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Independent launcher release compilation failed.' }
+          $exe = Get-Item -LiteralPath (Join-Path $target 'release\martini-launcher-next.exe')
+          if ($exe.Length -le 0) { throw 'Independent launcher executable is empty.' }
+          $out = Join-Path $PWD 'dist\martini-release'
+          Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $out 'martini-launcher-next-preview.exe')
+          $hash = (Get-FileHash -LiteralPath (Join-Path $out 'martini-launcher-next-preview.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt') -Value "$hash  martini-launcher-next-preview.exe" -Encoding ascii
+          @(
+            'Martini v0.5.0 development candidate — Windows x64'
+            "Source commit: $env:GITHUB_SHA"
+            "Workflow run: $env:GITHUB_RUN_ID"
+            'Extract the inner Martini ZIP into a new writable directory and use martini-launcher.exe to play.'
+            'The separate martini-launcher-next-preview.exe is an independent configuration, hardware and shader-management preview, not a game launcher yet.'
+            'Use legally obtained game files. Back up saves, mods and settings; do not overwrite an existing installation.'
+            'The build has passed CI, not matched GPU gameplay testing. No FPS improvement or trained PGO is claimed.'
+          ) | Set-Content -LiteralPath (Join-Path $out 'START-HERE.txt') -Encoding UTF8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Martini-0.5.0-DEVELOPMENT-Windows-x64
+          path: |
+            dist/martini-release/Martini-0.5.0-Alpha-Windows-x64.zip
+            dist/martini-release/martini-launcher-next-preview.exe
+            dist/martini-release/SHA256SUMS.txt
+            dist/martini-release/START-HERE.txt
+          if-no-files-found: error
+          retention-days: 30

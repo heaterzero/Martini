@@ -281,7 +281,7 @@ fn submit_cut(this: This, lists: &[This]) {
         let (taken, order) = crate::list::detach(&lists[..first]);
         host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
     } else if first > 0 && !late {
-        let now: Vec<_> = lists[..first]
+        let now: smallvec::SmallVec<[_; 16]> = lists[..first]
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();
@@ -841,7 +841,8 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         if kept {
             return;
         }
-        let host_lists: Vec<_> = lists
+        // Keep common submissions inline; preserve the exact list order and spill if needed.
+        let host_lists: smallvec::SmallVec<[_; 16]> = lists
             .iter()
             .flat_map(|&l| crate::list::host_lists_of(l))
             .collect();

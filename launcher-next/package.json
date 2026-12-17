@@ -1,0 +1,11 @@
+{
+  "name": "martini-launcher-next",
+  "private": true,
+  "version": "0.5.0-alpha.1",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/profile.test.mjs",
+    "test:browser": "node --test tests/browser.test.cjs"
+  },
+  "devDependencies": { "playwright": "1.62.1" }
+}

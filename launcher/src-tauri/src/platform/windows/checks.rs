@@ -10,47 +10,75 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 // ---------------------------------------------------------------------------
-// Small Windows readers, through the tools every Windows has (reg, tasklist).
+// Native Windows pagefile, disk and process readers.
 // ---------------------------------------------------------------------------
 
-pub(crate) fn run(program: &str, args: &[&str]) -> Option<String> {
-    let out = command(program).args(args).output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+/// Decode native REG_MULTI_SZ without using the console's escaped separator.
+/// An invalid or incomplete list is unknown, not an explicitly empty list.
+pub(crate) fn decode_multi_sz(data: &[u16]) -> Option<Vec<String>> {
+    let Some(last) = data.iter().rposition(|&unit| unit != 0) else {
+        return (!data.is_empty()).then(Vec::new);
+    };
+    if data.len() - last < 3 {
+        return None;
+    }
+    data[..=last].split(|&unit| unit == 0).map(|entry| {
+        if entry.is_empty() { None } else { String::from_utf16(entry).ok() }
+    }).collect()
 }
 
-/// The data of value `name` under `key` as `reg query` prints it.
-pub(crate) fn reg_value(key: &str, name: &str) -> Option<String> {
-    let text = run("reg.exe", &["query", key, "/v", name])?;
-    parse_reg_value(&text, name)
+pub(crate) fn reg_multi_sz(subkey: &str, name: &str) -> Option<Vec<String>> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+    // A pagefile list is small. Cap the read and decline unknown or oversized
+    // values; this is one system call with no size-query race.
+    let mut data = vec![0u16; 32 * 1024];
+    let mut size = std::mem::size_of_val(data.as_slice()) as u32;
+    // SAFETY: both names are terminated and size is the actual buffer capacity.
+    let status = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(subkey), &HSTRING::from(name),
+            RRF_RT_REG_MULTI_SZ, None, Some(data.as_mut_ptr().cast()), Some(&mut size))
+    };
+    if status.is_err() || size % 2 != 0 || size as usize / 2 > data.len() {
+        return None;
+    }
+    decode_multi_sz(&data[..size as usize / 2])
 }
 
-pub(crate) fn parse_reg_value(text: &str, name: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let line = line.trim();
-        let rest = line.strip_prefix(name)?;
-        if !rest.starts_with(char::is_whitespace) {
-            return None;
+/// Lower-case image names from a single system process snapshot.
+/// A failed or incomplete snapshot cannot establish that no overlays run.
+pub(crate) fn processes() -> Option<Vec<String>> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    struct Snapshot(HANDLE);
+    impl Drop for Snapshot {
+        fn drop(&mut self) {
+            // SAFETY: the handle is owned by this snapshot and closed once.
+            let _ = unsafe { CloseHandle(self.0) };
         }
-        let rest = rest.trim_start();
-        // An empty value has nothing after its type.
-        let (kind, data) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-        kind.starts_with("REG_").then(|| data.trim().to_owned())
-    })
-}
-
-/// Lower-case image names of the running processes.
-pub(crate) fn processes() -> Vec<String> {
-    run("tasklist.exe", &["/FO", "CSV", "/NH"])
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            l.trim()
-                .strip_prefix('"')?
-                .split('"')
-                .next()
-                .map(str::to_ascii_lowercase)
-        })
-        .collect()
+    }
+    // SAFETY: snapshot is read-only and the entry is initialized with its size.
+    let snapshot = Snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    unsafe { Process32FirstW(snapshot.0, &mut entry) }.ok()?;
+    let mut items = Vec::new();
+    loop {
+        let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        items.push(String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase());
+        match unsafe { Process32NextW(snapshot.0, &mut entry) } {
+            Ok(()) => {}
+            Err(err) if err.code() == ERROR_NO_MORE_FILES.to_hresult() => return Some(items),
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
@@ -449,25 +477,28 @@ pub(crate) fn check_overlays(procs: &[String]) -> Option<Check> {
 
 #[cfg(windows)]
 pub(crate) fn free_gb(path: &Path) -> Option<f64> {
-    let drive = path
-        .components()
-        .next()?
-        .as_os_str()
-        .to_string_lossy()
-        .into_owned();
-    let text = run(
-        "powershell.exe",
-        &[
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!("(Get-PSDrive '{}').Free", drive.trim_end_matches(':')),
-        ],
-    )?;
-    text.trim()
-        .parse::<f64>()
-        .ok()
-        .map(|b| b / (1u64 << 30) as f64)
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+    if !path.is_absolute() {
+        return None;
+    }
+    // Cache directories need not exist yet. Resolve their nearest existing
+    // ancestor, but do not fall back past an inaccessible directory or file.
+    let mut directory = None;
+    for ancestor in path.ancestors().filter(|p| p.is_absolute()) {
+        match ancestor.metadata() {
+            Ok(meta) if meta.is_dir() => { directory = Some(ancestor); break; }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            _ => return None,
+        }
+    }
+    // UNC share roots require a trailing separator. The API respects quotas
+    // and directory mount points, unlike a drive-letter-only query.
+    let name = HSTRING::from(directory?.join("").as_os_str());
+    let mut available = 0u64;
+    // SAFETY: name is terminated and available is a live u64 out parameter.
+    unsafe { GetDiskFreeSpaceExW(&name, Some(&mut available), None, None) }.ok()?;
+    Some(available as f64 / (1u64 << 30) as f64)
 }
 
 pub(crate) fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
@@ -481,6 +512,9 @@ pub(crate) fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
         } else {
             notes.push(format!("{:.0} GB RAM.", facts.ram_gb));
         }
+    } else {
+        status = Status::Info;
+        notes.push("Could not read RAM.".into());
     }
     if let Some(free) = (!cache_dir.as_os_str().is_empty())
         .then(|| free_gb(cache_dir))
@@ -494,6 +528,11 @@ pub(crate) fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
         } else {
             notes.push(format!("{free:.0} GB free on the shader cache drive."));
         }
+    } else if !cache_dir.as_os_str().is_empty() {
+        if status == Status::Ok {
+            status = Status::Info;
+        }
+        notes.push("Could not read free space on the shader cache drive.".into());
     }
     Check::new("memory", title, status, notes.join(" "))
 }
@@ -517,8 +556,13 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
-    checks.push(check_controllers(&procs));
-    checks.extend(check_overlays(&procs));
+    if let Some(procs) = procs {
+        checks.push(check_controllers(&procs));
+        checks.extend(check_overlays(&procs));
+    } else {
+        checks.push(Check::new("remappers", "Controller remappers", Status::Info, "Could not be checked."));
+        checks.push(Check::new("overlays", "Overlays", Status::Info, "Could not be checked."));
+    }
     checks.push(check_memory(&facts, &config.paths.cache_dir));
     checks
 }

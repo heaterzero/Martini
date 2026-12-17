@@ -96,14 +96,17 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn translation_inputs() {
     // build() hashes both the translator and shader_cache.rs itself.
-    // Wine intentionally changes the translator (integer folds and opt-in
-    // live-range shortening). Pin the merged sources, not stock v0.7.2.
-    // The stock pin was independently reproduced before computing this one;
-    // the changed digest means stock/older translations may need rebuilding.
+    // Martini intentionally changes the translator. The previous source
+    // snapshot (b4c9aa3fb732a39909728cbfd78a4c737796e755f7b77bf33e261a872b7e6dba)
+    // passed 50011211102. Checkpoint fe9816e adds only the upstream local
+    // pixel-discard cleanup and its two tests to the translator inputs.
+    // Pin the new framed source digest observed in Windows CI 50013346602.
+    // Runtime build() still hashes the changed code into the translation key;
+    // old translated entries miss and are regenerated, never silently reused.
     pin(
-        "translator",
+        "Martini 0.5.0 translator snapshot",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "b4c9aa3fb732a39909728cbfd78a4c737796e755f7b77bf33e261a872b7e6dba",
+        "b491f8cd9e3c1be9655dfd7f4ad49688e2bfe70611b49acef602c903a09299eb",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -228,8 +231,10 @@ fn replacement_inputs() {
     );
 }
 
-// larp-gpu has no SHA-256 dependency. Use one batch of the platform's
-// checksum tool, with file names passed as data, never as shell code.
+// larp-gpu has no SHA-256 dependency. Use the platform's SHA-256
+// implementation, with file names passed as data, never as shell code.
+// Windows PowerShell 5.1 may inherit PowerShell 7's incompatible PSModulePath
+// from CI. Use the .NET cryptography API rather than loading Get-FileHash.
 fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
     #[cfg(windows)]
     let output = Command::new("powershell.exe")
@@ -239,9 +244,15 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+                    $stream = [System.IO.File]::OpenRead($name)
+                    try {
+                        [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+                    } finally { $stream.Dispose() }
+                }
+            } finally { $sha.Dispose() }"#,
         ])
         .env("VODKA_HASH_FILES", names.join("|"))
         .output()

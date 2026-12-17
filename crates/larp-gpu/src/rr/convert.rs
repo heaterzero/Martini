@@ -59,6 +59,9 @@ impl Kinds {
 
 const SOURCE: &str = r#"
 #define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=5))"
+#ifndef FAST_HIT_MAP
+#define FAST_HIT_MAP 1
+#endif
 cbuffer Constants : register(b0) {
     uint width;
     uint height;
@@ -116,6 +119,18 @@ float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     return mad(SpecularColor, max(0, scale), max(0, bias));
 }
 
+// The outer bounds check guarantees id < output_size. For a same-size
+// or exactly half-size guide the old integer mapping is mathematically
+// identical to id or id >> 1. All lanes see the same dimensions; retain
+// the exact old integer expression for odd or otherwise scaled inputs.
+uint2 hit_coord(uint2 id, uint2 hit_size, uint2 output_size) {
+#if FAST_HIT_MAP
+    [branch] if (all(hit_size == output_size)) return id;
+    [branch] if (all(hit_size * 2u == output_size)) return id >> 1u;
+#endif
+    return min(id * hit_size / output_size, hit_size - 1);
+}
+
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -125,7 +140,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((flags & 1u) != 0u) {
         uint2 hit_size;
         hit_in.GetDimensions(hit_size.x, hit_size.y);
-        hit_out[id.xy] = hit_in[min(id.xy * hit_size / uint2(width, height), hit_size - 1)];
+        hit_out[id.xy] = hit_in[hit_coord(id.xy, hit_size, uint2(width, height))];
     }
     if ((flags & 2u) != 0u) {
         float3 c = color_in[id.xy].rgb;
@@ -182,7 +197,24 @@ unsafe impl Sync for Made {}
 
 impl Made {
     fn new(device: &ID3D12Device, kinds: Kinds) -> Result<Made, String> {
-        let source = format!("{}{SOURCE}", kinds.defines());
+        // Both branches are exact integer mappings, with nonmatching
+        // sizes taking the unchanged general calculation in the shader.
+        // The original implementation remains a compatibility fallback
+        // for drivers/compilers that refuse the optimized pipeline.
+        match Self::compile(device, kinds, true) {
+            Ok(made) => {
+                tracing::info!("Ray Reconstruction: exact hit-distance mapping enabled");
+                Ok(made)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Ray Reconstruction: optimized hit map could not initialize; using original shader");
+                Self::compile(device, kinds, false)
+            }
+        }
+    }
+
+    fn compile(device: &ID3D12Device, kinds: Kinds, fast: bool) -> Result<Made, String> {
+        let source = format!("#define FAST_HIT_MAP {}\n{}{SOURCE}", u32::from(fast), kinds.defines());
         let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
             .map_err(|e| format!("HLSL compile: {e}"))?;
         // SAFETY: valid compiled DXBC blob containing `[RootSignature(RS)]`.
@@ -565,6 +597,7 @@ pub(super) fn record(
     list.keep(&heap);
 
     let (to_uav, to_srv) = barriers_for(&present);
+    crate::cardzones::own(list, "layer: RR guide conversion");
     list.note_gpu_work();
     record_textures(&list.list, &to_uav);
     // SAFETY: open command list, the ring's shader-visible heap & compiled root signature/PSO.
@@ -587,10 +620,34 @@ mod tests {
     #[test]
     fn convert_hlsl_compiles_for_default_kinds() {
         let map = Map::parse(super::super::BUILT_IN).unwrap();
-        let source = format!("{}{SOURCE}", Kinds::of(&map).defines());
-        let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
-            .expect("RR convert HLSL must compile under FXC cs_5_1");
-        assert!(!code.is_empty());
+        for fast in [false, true] {
+            let source = format!("#define FAST_HIT_MAP {}\n{}{SOURCE}", u32::from(fast), Kinds::of(&map).defines());
+            let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+                .expect("RR convert HLSL must compile under FXC cs_5_1");
+            assert!(!code.is_empty());
+        }
+    }
+
+    #[test]
+    fn exact_hit_scaling_matches_original_at_native_and_half_size() {
+        // Check every coordinate of both axes (including edges) for
+        // representative native render dimensions. The vector branch
+        // applies only if BOTH axes match the same scale.
+        for size in [[3840u32, 2160], [2560, 1440], [1920, 1080], [1281, 721], [1, 1]] {
+            for guide in [size, [size[0].div_ceil(2), size[1].div_ceil(2)], [1, 1], [size[0], size[1].div_ceil(2)]] {
+                let same = guide == size;
+                let half = [guide[0] * 2, guide[1] * 2] == size;
+                for axis in 0..2 {
+                    for id in 0..size[axis] {
+                        let original = (id * guide[axis] / size[axis]).min(guide[axis] - 1);
+                        let optimized = if same { id } else if half { id >> 1 } else { original };
+                        assert_eq!(optimized, original);
+                    }
+                }
+            }
+        }
+        assert!(SOURCE.contains("hit_in[hit_coord(id.xy, hit_size, uint2(width, height))]"));
+        assert!(SOURCE.contains("return min(id * hit_size / output_size, hit_size - 1);"));
     }
 
     /// The body of the first block in [`SOURCE`] opened by `header`, braces matched.

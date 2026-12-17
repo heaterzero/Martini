@@ -107,10 +107,13 @@ pub(crate) fn candidate(base: &Path) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let dir = Environment::capture().xdg("XDG_CONFIG_HOME", ".config")?;
-    for path in [
+    let portable = base.file_name().is_some_and(|n| n == "martini-state")
+        .then(|| base.parent().map(|p| p.join("launcher-config.json"))).flatten();
+    for path in portable.into_iter().chain([
+        dir.join("vodka/launcher-config.json"),
         dir.join("vodka/launcher.json"),
         dir.join("app.skuza.vodka/launcher-config.json"),
-    ] {
+    ]) {
         if path.try_exists()? {
             return Ok(Some(path));
         }
@@ -135,11 +138,19 @@ pub(crate) fn prior(base: &Path) -> Result<Option<Config>> {
             c.validate()?;
             c
         };
+        // Import portable preferences, never automatically acquire writable
+        // state paths or another installation's runner/shaders.
+        c.paths.larp_exe.clear();
+        c.paths.data_dir.clear();
+        c.paths.cache_dir.clear();
+        c.paths.bindings.clear();
+        c.paths.shader_replace.clear();
+        c.paths.mods_dir.clear();
+        c.linux.wine_prefix.clear();
+        c.linux.proton_prefix.clear();
+        c.launch.mfg_unlocker.clear();
         let env = Environment::capture();
         if let Ok(i) = Install::resolve(&env, &c.paths.shader_replace) {
-            if c.paths.larp_exe.exists() {
-                i.validate(&c.paths.larp_exe)?;
-            }
             c.paths.larp_exe = i.core;
         }
         env.populate(&mut c)?;

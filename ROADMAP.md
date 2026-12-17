@@ -10,7 +10,7 @@ Martini ships substantial, consolidated updates rather than a numbered release f
 
 ## Current milestone — consolidated stability and quality audit
 
-Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and compatibility identifiers intact. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
+Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and low-level compatibility identifiers intact; isolate launcher-managed application identity and state. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
 
 | Workstream | Completion gate |
 | --- | --- |
@@ -21,6 +21,8 @@ Use the Signature checkpoint as the baseline. Keep its rendering changes, stock 
 | Diagnostics and tooling | Reject stale/malformed measurements, duplicate evidence and unsafe tuning; export actionable first-fault reports. |
 
 The working audit ledger is [CONSOLIDATED-AUDIT.md](docs/development/CONSOLIDATED-AUDIT.md). Open risks and hardware-only checks remain visible until resolved; passing CI alone does not certify rendering quality.
+
+The current [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) sequences the launcher audit and native GPU work with explicit acceptance gates.
 
 ## Release gates
 

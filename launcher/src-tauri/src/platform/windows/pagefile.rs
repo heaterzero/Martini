@@ -1,7 +1,7 @@
-use super::checks::{free_gb, reg_value};
+use super::checks::{free_gb, reg_multi_sz};
 use crate::pcsetup::{Check, Facts, Status};
 use std::path::Path;
-const MEMORY_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
+const MEMORY_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
 /// How the pagefile is set, from the `PagingFiles` value.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Pagefile {
@@ -28,9 +28,14 @@ pub(crate) fn fixed_pagefile(entry: &str) -> Option<(&str, u64)> {
     (initial != 0 || maximum != 0).then_some((path, maximum))
 }
 
+#[cfg(test)]
 pub(crate) fn parse_pagefile(data: &str) -> Pagefile {
+    parse_pagefile_entries(data.split("\\0"))
+}
+
+pub(crate) fn parse_pagefile_entries<'a>(entries: impl Iterator<Item = &'a str>) -> Pagefile {
     let mut limits = std::collections::BTreeMap::new();
-    for entry in data.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+    for entry in entries.map(str::trim).filter(|e| !e.is_empty()) {
         let Some((path, maximum)) = fixed_pagefile(entry) else {
             return Pagefile::Managed;
         };
@@ -57,15 +62,23 @@ pub(crate) fn extract_drive(entry: &str) -> Option<String> {
 /// Drives that have a system-managed pagefile according to `PagingFiles` (and
 /// `ExistingPageFiles` when `PagingFiles` uses `?:\pagefile.sys`), falling back
 /// to `sys_drive` when no explicit drive letter is present (#236).
+#[cfg(test)]
 pub(crate) fn managed_pagefile_drives(
     paging_files: &str,
     existing: Option<&str>,
     sys_drive: &str,
 ) -> Vec<String> {
+    managed_drives(paging_files.split("\\0"), existing.into_iter().flat_map(|s| s.split("\\0")), sys_drive)
+}
+
+fn managed_drives<'a>(
+    paging_files: impl Iterator<Item = &'a str>,
+    existing: impl Iterator<Item = &'a str>,
+    sys_drive: &str,
+) -> Vec<String> {
     let mut drives = Vec::new();
     let mut saw_auto = false;
     for entry in paging_files
-        .split("\\0")
         .map(str::trim)
         .filter(|e| !e.is_empty())
     {
@@ -80,9 +93,8 @@ pub(crate) fn managed_pagefile_drives(
             drives.push(d);
         }
     }
-    if saw_auto && let Some(existing) = existing {
+    if saw_auto {
         for entry in existing
-            .split("\\0")
             .map(str::trim)
             .filter(|e| !e.is_empty())
         {
@@ -100,20 +112,24 @@ pub(crate) fn managed_pagefile_drives(
 }
 
 pub(crate) fn check_pagefile(facts: &Facts) -> Check {
-    pagefile_check(facts, reg_value(MEMORY_KEY, "PagingFiles"))
+    pagefile_check(facts, reg_multi_sz(MEMORY_KEY, "PagingFiles"))
 }
 
-pub(crate) fn pagefile_check(facts: &Facts, raw: Option<String>) -> Check {
+pub(crate) fn pagefile_check(facts: &Facts, raw: Option<Vec<String>>) -> Check {
     let title = "Windows pagefile";
-    let state = raw.as_deref().map(parse_pagefile);
+    let state = raw.as_ref().map(|entries| parse_pagefile_entries(entries.iter().map(String::as_str)));
     let ram_mb = (facts.ram_gb.max(0.0) * 1024.0) as u64;
     let min_commit_mb: u64 = 36 * 1024;
     let wanted_mb = min_commit_mb.saturating_sub(ram_mb).max(16 * 1024);
     let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     match state {
         Some(Pagefile::Managed) => {
-            let existing = reg_value(MEMORY_KEY, "ExistingPageFiles");
-            let drives = managed_pagefile_drives(raw.as_deref().unwrap_or(""), existing.as_deref(), &sys_drive);
+            let existing = reg_multi_sz(MEMORY_KEY, "ExistingPageFiles");
+            let drives = managed_drives(
+                raw.iter().flatten().map(String::as_str),
+                existing.iter().flatten().map(String::as_str),
+                &sys_drive,
+            );
             let best = drives
                 .iter()
                 .filter_map(|d| free_gb(Path::new(&format!("{d}\\"))).map(|free| (d.as_str(), free)))
@@ -129,6 +145,8 @@ pub(crate) fn pagefile_check(facts: &Facts, raw: Option<String>) -> Check {
                         "System managed, but only {free:.1} GB free on {drive} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."
                     ),
                 )
+            } else if best.is_none() {
+                Check::new("pagefile", title, Status::Info, "System managed: free space on the pagefile drive could not be checked.")
             } else {
                 Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory.")
             }

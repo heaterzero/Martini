@@ -1,5 +1,28 @@
 # Martini changelog
 
+## 0.5.0 - Development testing candidate
+
+- Selective upstream VODKA 0.7.7 integration, pipeline stall diagnostics, DirectStorage buffer reuse and contiguous cache writes, and conservative shader translator cleanup.
+- Pressure-aware idle VRAM slab release, inline host submission and ray-tracing post-build request storage.
+- Independent launcher preview with isolated profile storage, hardware detection, verified stock shader recovery and previous-profile restoration. Use the existing Martini launcher to play until the independent launch implementation is complete.
+- Development testing only: full upstream reconciliation, trained PGO, independent launcher feature parity and matched native gameplay benchmarks remain outstanding. No measured FPS gain is claimed.
+
+## 0.4.1 - Native performance diagnostic development candidate
+
+- Add the [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) and the native 4K Series X telemetry baseline.
+- Verify stock shader-pair identity before automatic sidecar repair; retain existing no-clobber and custom-pack protections.
+- Bound background filesystem queries, defer secondary startup save discovery, reuse launch-local GPU detection, and replace log history shifting with a circular buffer.
+- Isolate launcher-managed Martini identity, default data/cache/prefix paths and keybindings from VODKA; offer explicit legacy import and save discovery without relocating old files.
+- Replace external registry, process inventory and disk-space commands during ordinary Windows checks with native API queries; distinguish unavailable evidence from a clean check.
+- Eliminate extra temporary command-list submission vectors and validated disk-PSO payload copies, without changing wait ordering, shader identity checks or driver fallback.
+- Consolidate DirectStorage blocked-lane selection into one traversal, preserving weighted ordering, staging limits and bypass rules.
+- Automatically select equivalent same/half-resolution RR hit-distance mapping using identity/shift; retain the full integer calculation for other sizes and the original shader on initialization failure. Profile the guide conversion separately.
+- Automatically reclaim never-used, genuinely idle SR standby features at the existing card-memory target after confirming pressure with a fresh driver sample. Preserve previously requested SR until critical pressure; retain features held by recorded GPU work and the 2 GiB prewarm reserve above the target. No new environment switches.
+- Coalesce periodic launcher settings reads and avoid repainting equivalent settings snapshots.
+- Report validity and coverage of asynchronous per-pipeline GPU timestamp samples separately for graphics and compute queues.
+- Document native 1440p Series S and native 1080p Series X observational baselines and diagnostic capture instructions.
+- Preserve the existing rendering paths and quality settings. No measured native FPS improvement, completed optimization audit, or hardware validation is claimed.
+
 ## 0.4.0 - Intelligence development candidate
 
 - Fail closed on incomplete benchmark and clock evidence; reject unsafe automatic recommendations and profile exports.

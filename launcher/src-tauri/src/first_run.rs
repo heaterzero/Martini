@@ -18,13 +18,15 @@ pub fn no_config(path: &Path) -> bool {
 
 #[tauri::command]
 pub async fn inspect_game_dir(path: PathBuf) -> Reply<Option<String>> {
-    tauri::async_runtime::spawn_blocking(move || inspect(&path))
-        .await
-        .map_err(|e| e.to_string())?
+    crate::filesystem_query(move || inspect(&path)).await
 }
 
 #[tauri::command]
-pub(crate) fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
+pub(crate) async fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
+    crate::filesystem_query(move || resolve_game_path_sync(path)).await
+}
+
+fn resolve_game_path_sync(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
     #[cfg(target_os = "linux")]
     {
         let file = reply(crate::platform::Environment::capture().game(&path))?;
@@ -40,7 +42,7 @@ pub(crate) fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
 }
 
 fn inspect(path: &Path) -> Reply<Option<String>> {
-    let (folder, file) = resolve_game_path(path.to_owned())?;
+    let (folder, file) = resolve_game_path_sync(path.to_owned())?;
     Ok(image_version(&file).or_else(|| manifest_version(&folder)))
 }
 
@@ -125,7 +127,7 @@ mod tests {
             (game.as_path(), standard.as_path()),
             (custom.as_path(), custom.as_path()),
         ] {
-            assert_eq!(resolve_game_path(path.to_owned()).unwrap(), (game.clone(), file.to_owned()));
+            assert_eq!(resolve_game_path_sync(path.to_owned()).unwrap(), (game.clone(), file.to_owned()));
             assert_eq!(inspect(path).unwrap(), None);
         }
     }

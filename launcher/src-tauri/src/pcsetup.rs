@@ -58,13 +58,14 @@ fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     Ok(format!("{:x}", pack.finalize()))
 }
 
+fn trusted_stock_hashes() -> Option<&'static [(&'static str, [u8; 32])]> {
+    (STOCK_DIAGNOSTIC_FINGERPRINT == SHADER_PACK_SHA256
+        && STOCK_DIAGNOSTIC_HASHES.len() == RELEASE_SHADERS.len() + 1)
+        .then_some(STOCK_DIAGNOSTIC_HASHES)
+}
+
 fn differing_stock_files(dir: &Path) -> Option<Vec<&'static str>> {
-    if STOCK_DIAGNOSTIC_FINGERPRINT != SHADER_PACK_SHA256
-        || STOCK_DIAGNOSTIC_HASHES.len() != RELEASE_SHADERS.len() + 1
-    {
-        return None;
-    }
-    Some(STOCK_DIAGNOSTIC_HASHES.iter()
+    Some(trusted_stock_hashes()?.iter()
         .filter_map(|(name, expected)| {
             (!shader_digest(dir, name).is_ok_and(|actual| actual == *expected)).then_some(*name)
         }).collect())
@@ -112,18 +113,42 @@ fn unlinked_metadata(path: &Path) -> Option<fs::Metadata> {
     (!meta.is_symlink()).then_some(meta)
 }
 
-fn restore_promoted_sidecars(dir: &Path) {
-    use std::io::{ErrorKind, Write};
+fn restore_promoted_sidecars(dir: &Path) -> Vec<String> {
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeMap, io::{ErrorKind, Write}};
 
+    let mut rejected = Vec::new();
     if !unlinked_metadata(dir).is_some_and(|m| m.is_dir()) {
-        return;
+        return rejected;
     }
+    let Some(hashes) = trusted_stock_hashes() else {
+        // The ordinary audit will report the omissions. Never repair using
+        // only a stock-looking filename or an unverified build manifest.
+        return rejected;
+    };
+    let expected = |name: &str| hashes.iter().find(|(key, _)| *key == name).map(|(_, digest)| *digest);
+    let mut parents = BTreeMap::new();
     for &(name, bytes) in PROMOTED_SIDECARS {
         let dest = dir.join(name);
         if RELEASE_SHADERS.binary_search(&name).is_err()
             || !fs::symlink_metadata(&dest).is_err_and(|e| e.kind() == ErrorKind::NotFound)
             || !unlinked_metadata(&dest.with_extension("dxil")).is_some_and(|m| m.is_file())
         {
+            continue;
+        }
+        let parent = Path::new(name).with_extension("dxil").to_string_lossy().into_owned();
+        let valid_parent = *parents.entry(parent.clone()).or_insert_with(|| {
+            expected(&parent).is_some_and(|digest| shader_digest(dir, &parent).is_ok_and(|actual| actual == digest))
+        });
+        if !valid_parent {
+            if !rejected.contains(&parent) {
+                rejected.push(parent);
+            }
+            continue;
+        }
+        let embedded: [u8; 32] = Sha256::digest(bytes).into();
+        if expected(name) != Some(embedded) {
+            rejected.push(name.to_owned());
             continue;
         }
         // Publish complete bytes only, without replacing a concurrently created
@@ -134,12 +159,13 @@ fn restore_promoted_sidecars(dir: &Path) {
             let _ = file.persist_noclobber(dest);
         }
     }
+    rejected
 }
 
 pub(crate) fn repair_bundled_promoted_sidecars(config: &Config, root: &Path) {
     let bundled = root.join("shader-replace");
     if config.paths.shader_replace.as_os_str().is_empty() || config.paths.shader_replace == bundled {
-        restore_promoted_sidecars(&bundled);
+        let _ = restore_promoted_sidecars(&bundled);
     }
 }
 
@@ -150,8 +176,14 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         return shaders::check_shader_replace(config, root);
     }
     let dir = root.join("shader-replace");
-    restore_promoted_sidecars(&dir);
+    let rejected = restore_promoted_sidecars(&dir);
     let mut check = shaders::check_shader_replace(config, root);
+    if !rejected.is_empty() {
+        check.status = Status::Bad;
+        check.fix = None;
+        check.detail = format!("Automatic repair skipped because stock shader identity could not be verified: {}. Checked folder: {}. Restore shader-replace from the matching release.", rejected.join(", "), dir.display());
+        return check;
+    }
     if !dir.is_dir() || check.fix.is_some() || dir.join(".vodka-build").is_dir() {
         return check;
     }
@@ -496,12 +528,37 @@ mod tests {
     }
 
     #[test]
-    fn reg_query_output_is_parsed() {
-        let data = r"C:\pagefile.sys 16 4096\0D:\pagefile.sys 0 0";
-        let text = format!(
-            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    {data}\r\n\r\n"
-        );
-        assert_eq!(parse_reg_value(&text, "PagingFiles").as_deref(), Some(data));
+    fn native_multi_string_preserves_unicode_and_literal_backslash_zero() {
+        let first = r"C:\0 Folder\pagefile.sys 16 4096";
+        let second = r"D:\日本語\pagefile.sys 16 2048";
+        let data: Vec<u16> = first.encode_utf16().chain([0]).chain(second.encode_utf16()).chain([0, 0]).collect();
+        let values = decode_multi_sz(&data).unwrap();
+        assert_eq!(values, vec![first.to_owned(), second.to_owned()]);
+        assert_eq!(parse_pagefile_entries(values.iter().map(String::as_str)), Pagefile::Custom(6144));
+        assert_eq!(decode_multi_sz(&[0]), Some(vec![]));
+        assert_eq!(decode_multi_sz(&[0, 0]), Some(vec![]));
+        assert_eq!(decode_multi_sz(&[]), None);
+        assert_eq!(decode_multi_sz(&[65, 0]), None);
+        assert_eq!(decode_multi_sz(&[0, 65, 0, 0]), None);
+        assert_eq!(decode_multi_sz(&[0xD800, 0, 0]), None);
+    }
+
+    #[test]
+    fn native_disk_query_accepts_real_and_not_yet_created_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_gb(dir.path()).is_some());
+        assert!(free_gb(&dir.path().join("not-created")).is_some());
+        assert!(free_gb(Path::new("relative")).is_none());
+        let file = dir.path().join("file");
+        fs::write(&file, b"file").unwrap();
+        assert!(free_gb(&file).is_none());
+    }
+
+    #[test]
+    fn native_process_snapshot_includes_the_current_test_process() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        assert!(processes().unwrap().contains(&name));
     }
 
     #[test]
@@ -564,26 +621,12 @@ mod tests {
     }
 
     #[test]
-    fn a_turned_off_pagefile_is_read_as_off() {
-        // With "No paging file" on every drive PagingFiles is an empty
-        // REG_MULTI_SZ, and `reg query` prints no data after the type.
-        let text =
-            "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
-        let data = parse_reg_value(text, "PagingFiles");
-        assert_eq!(data.as_deref(), Some(""));
-        assert_eq!(parse_pagefile(&data.unwrap()), Pagefile::None);
-        // Another value that only starts with the name is not it.
-        assert_eq!(
-            parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"),
-            None
-        );
-        assert_eq!(
-            parse_reg_value(
-                "ERROR: The system was unable to find the specified registry key or value.\r\n",
-                "PagingFiles"
-            ),
-            None
-        );
+    fn a_turned_off_pagefile_is_distinct_from_unreadable_registry_data() {
+        let facts = Facts::default();
+        let off = pagefile_check(&facts, Some(vec![]));
+        assert_eq!((off.status, off.fix), (Status::Bad, Some("Set to System Managed")));
+        let unreadable = pagefile_check(&facts, None);
+        assert_eq!((unreadable.status, unreadable.fix), (Status::Info, None));
     }
 }
 
@@ -620,11 +663,14 @@ mod shared_tests {
         fs::write(&shader, b"tampered").unwrap();
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Bad);
-        assert!(check.detail.contains("differ") && check.fix.is_none());
-        assert!(check.detail.contains("Affected files (1): 2dc364df5d3278b8.compute.dxil"), "{}", check.detail);
+        assert!(check.detail.contains("Automatic repair skipped") && check.fix.is_none());
+        assert!(check.detail.contains("2dc364df5d3278b8.compute.dxil"), "{}", check.detail);
         assert!(check.detail.contains("Checked folder:"));
-        assert_eq!(fs::read(shader).unwrap(), b"tampered");
-        assert_ne!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert_eq!(fs::read(&shader).unwrap(), b"tampered");
+        for ext in ["cbvs", "srvs", "tsrvs", "tuavs"] {
+            assert!(!shader.with_extension(ext).exists());
+        }
+        assert!(bundled_fingerprint(&dir).is_err());
     }
 
     #[test]
@@ -636,7 +682,8 @@ mod shared_tests {
         config.paths.shader_replace = dir.clone();
         let shader = dir.join("2dc364df5d3278b8.compute.dxil");
         let existing = shader.with_extension("cbvs");
-        fs::write(&shader, b"shader").unwrap();
+        let stock = include_bytes!("../../../ci/verified-stock-shaders/2dc364df5d3278b8.compute.dxil");
+        fs::write(&shader, stock).unwrap();
         fs::write(&existing, b"keep").unwrap();
         check_shader_replace(&config, temp.path());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
@@ -645,7 +692,7 @@ mod shared_tests {
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Warn);
         assert_eq!(fs::read(&existing).unwrap(), b"keep");
-        assert_eq!(fs::read(&shader).unwrap(), b"shader");
+        assert_eq!(fs::read(&shader).unwrap().as_slice(), stock);
         for ext in ["srvs", "tsrvs", "tuavs"] {
             assert!(shader.with_extension(ext).is_file());
         }
@@ -665,22 +712,23 @@ mod shared_tests {
         let other = temp.path().join("other");
         fs::create_dir(&other).unwrap();
         let shader = "2dc364df5d3278b8.compute.dxil";
-        fs::write(other.join(shader), b"shader").unwrap();
+        let stock = include_bytes!("../../../ci/verified-stock-shaders/2dc364df5d3278b8.compute.dxil");
+        fs::write(other.join(shader), stock).unwrap();
         symlink_dir(&other, &dir).unwrap();
-        restore_promoted_sidecars(&dir);
+        let _ = restore_promoted_sidecars(&dir);
         assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
 
         let real = temp.path().join("real");
         fs::create_dir(&real).unwrap();
         symlink_file(other.join(shader), real.join(shader)).unwrap();
-        restore_promoted_sidecars(&real);
+        let _ = restore_promoted_sidecars(&real);
         assert_eq!(fs::read_dir(&real).unwrap().count(), 1);
         fs::remove_file(real.join(shader)).unwrap();
-        fs::write(real.join(shader), b"shader").unwrap();
+        fs::write(real.join(shader), stock).unwrap();
         let missing = other.join("missing");
         let sidecar = real.join(shader).with_extension("cbvs");
         symlink_file(&missing, &sidecar).unwrap();
-        restore_promoted_sidecars(&real);
+        let _ = restore_promoted_sidecars(&real);
         assert_eq!(fs::read_link(sidecar).unwrap(), missing);
         assert!(!missing.exists());
         assert!(real.join(shader).with_extension("srvs").is_file());

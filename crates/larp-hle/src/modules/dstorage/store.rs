@@ -63,6 +63,8 @@ const QUEUE_BYTES: u64 = 256 << 20;
 const DEFAULT_CAP_GB: u64 = 256;
 /// Payloads up to this size are merged with their record header into one write.
 const WRITE_MERGE_MAX: usize = 64 << 10;
+/// Contiguous small records share a bounded write, as in VODKA 0.7.7.
+const WRITE_GROUP_BYTES: usize = 256 << 10;
 /// Maximum entries and payload bytes coalesced into one index write + index lock.
 const WRITE_BATCH_MAX: usize = 32;
 const WRITE_BATCH_BYTES: usize = 16 << 20;
@@ -466,6 +468,26 @@ fn append_batch(
     write_buf: &mut Vec<u8>,
     index_buf: &mut Vec<u8>,
 ) -> std::io::Result<()> {
+    append_batch_with(store, files, batch, write_buf, index_buf, write_all_at)
+}
+
+/// Port the upstream grouped-write path without changing the existing
+/// store key, CRC, index, admission policy, or publication order.
+fn append_batch_with(
+    store: &Store,
+    files: &mut Files,
+    batch: &[Entry],
+    write_buf: &mut Vec<u8>,
+    index_buf: &mut Vec<u8>,
+    write_at: impl Fn(&std::fs::File, &[u8], u64) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let flush_data = |buf: &mut Vec<u8>, end: u64| -> std::io::Result<()> {
+        if !buf.is_empty() {
+            write_at(&files.data, buf, end - buf.len() as u64)?;
+            buf.clear();
+        }
+        Ok(())
+    };
     let mut duplicates = 0u64;
     let mut over_cap = 0u64;
     let mut oversized = 0u64;
@@ -489,6 +511,7 @@ fn append_batch(
         return Ok(());
     }
 
+    write_buf.clear();
     index_buf.clear();
     index_buf.reserve(pending.len() * INDEX_RECORD);
     let mut committed: Vec<(Key, Loc)> = Vec::with_capacity(pending.len());
@@ -501,30 +524,37 @@ fn append_batch(
             oversized += 1;
             continue;
         };
+        let head_len = RECORD_HEAD + entry.path.len();
+        let record_len = head_len as u64 + u64::from(len);
+        // Do not hash a payload that cannot fit within the unchanged cap.
+        if next_data_end.saturating_add(record_len) > store.cap {
+            over_cap += 1;
+            continue;
+        }
         let loc = Loc {
             offset: next_data_end,
             path_len,
             len,
             crc: zlib_rs::crc32::crc32(0, bytes),
         };
-        if next_data_end.saturating_add(loc.record_len()) > store.cap {
-            over_cap += 1;
-            continue;
-        }
-        let head_len = RECORD_HEAD + entry.path.len();
         let merge = bytes.len() <= WRITE_MERGE_MAX;
-        write_buf.clear();
-        write_buf.reserve(if merge { head_len + bytes.len() } else { head_len });
+        let buffered = if merge { head_len + bytes.len() } else { head_len };
+        if write_buf.len() + buffered > WRITE_GROUP_BYTES {
+            flush_data(write_buf, loc.offset)?;
+        }
+        write_buf.reserve(buffered);
         write_buf.extend_from_slice(&RECORD_MAGIC.to_le_bytes());
         write_buf.extend_from_slice(&loc.path_len.to_le_bytes());
         write_buf.extend_from_slice(&entry.key.0);
         write_buf.extend_from_slice(entry.path.as_bytes());
         if merge {
             write_buf.extend_from_slice(bytes);
-            write_all_at(&files.data, write_buf, loc.offset)?;
         } else {
-            write_all_at(&files.data, write_buf, loc.offset)?;
-            write_all_at(&files.data, bytes, loc.offset + head_len as u64)?;
+            // Flush small records and this header before the large payload;
+            // never copy a large payload into the group buffer.
+            let payload_at = loc.offset + head_len as u64;
+            flush_data(write_buf, payload_at)?;
+            write_at(&files.data, bytes, payload_at)?;
         }
         let mut record = [0u8; INDEX_RECORD];
         record[..KEY].copy_from_slice(&entry.key.0);
@@ -540,6 +570,7 @@ fn append_batch(
         committed.push((entry.key, loc));
     }
 
+    flush_data(write_buf, next_data_end)?;
     if write_buf.capacity() > RETAIN_CAP {
         *write_buf = Vec::new();
     }
@@ -559,7 +590,7 @@ fn append_batch(
         return Ok(());
     }
 
-    write_all_at(&files.index, index_buf, files.index_end)?;
+    write_at(&files.index, index_buf, files.index_end)?;
     files.data_end = next_data_end;
     files.index_end += index_buf.len() as u64;
     let stored_count = committed.len() as u64;
@@ -1326,6 +1357,65 @@ mod tests {
         assert_eq!(reloaded_files.index_end, HEADER + 2 * INDEX_RECORD as u64);
         assert_eq!(w_a.get_from(&reloaded).expect("reloaded a").bytes(), a.as_slice());
         assert_eq!(w_b.get_from(&reloaded).expect("reloaded b").bytes(), b.as_slice());
+    }
+
+    #[test]
+    fn grouped_write_reduces_writes_and_retains_order_and_crc() {
+        use std::cell::RefCell;
+        let dir = TempDir::new("grouped");
+        let store = Store::new(&dir.0, 64 << 20);
+        let mut files = load(&store, &dir.0).unwrap();
+        let file = fake_file("grouped.rpf");
+        let batch: Vec<_> = (0..8).map(|i| {
+            let len = if i == 4 { WRITE_MERGE_MAX + 4096 } else { 4096 };
+            make_entry(&file, i, &vec![i as u8; len])
+        }).collect();
+        let writes = RefCell::new(Vec::new());
+        let mut wb = Vec::new();
+        let mut ib = Vec::new();
+        append_batch_with(&store, &mut files, &batch, &mut wb, &mut ib, |f, b, at| {
+            writes.borrow_mut().push((at, b.len()));
+            write_all_at(f, b, at)
+        }).unwrap();
+        // Small prefix plus large header, large payload, small suffix, index.
+        let writes = writes.into_inner();
+        assert_eq!(writes.len(), 4);
+        assert_eq!(writes[0].0, HEADER);
+        assert_eq!(writes[1].0, writes[0].0 + writes[0].1 as u64);
+        assert_eq!(writes[2].0, writes[1].0 + writes[1].1 as u64);
+        assert_eq!(writes[3], (HEADER, 8 * INDEX_RECORD));
+        assert!(wb.is_empty());
+        drop(files);
+        READER.with(|c| c.borrow_mut().open = None);
+        let reloaded = Store::new(&dir.0, 64 << 20);
+        let _files = load(&reloaded, &dir.0).unwrap();
+        for (i, entry) in batch.iter().enumerate() {
+            let wanted = Wanted { key: entry.key, file: &file };
+            assert_eq!(wanted.get_from(&reloaded).unwrap().bytes(), &vec![i as u8; entry.bytes.data.len()]);
+        }
+    }
+
+    #[test]
+    fn grouped_write_failure_never_publishes_incomplete_entries() {
+        let dir = TempDir::new("failed-group");
+        let store = Store::new(&dir.0, 64 << 20);
+        let mut files = load(&store, &dir.0).unwrap();
+        let file = fake_file("failed.rpf");
+        let batch = [make_entry(&file, 1, &[1; 32]), make_entry(&file, 2, &[2; 32])];
+        let calls = std::cell::Cell::new(0);
+        let result = append_batch_with(&store, &mut files, &batch, &mut Vec::new(), &mut Vec::new(), |f, b, at| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 { return Err(std::io::Error::other("simulated index write failure")); }
+            write_all_at(f, b, at)
+        });
+        assert!(result.is_err());
+        assert_eq!((files.data_end, files.index_end), (HEADER, HEADER));
+        assert!(store.index.read().unwrap().is_empty());
+        drop(files);
+        let reloaded = Store::new(&dir.0, 64 << 20);
+        let recovered = load(&reloaded, &dir.0).unwrap();
+        assert!(reloaded.index.read().unwrap().is_empty());
+        assert_eq!(recovered.data_end, HEADER);
     }
 
     #[test]

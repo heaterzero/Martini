@@ -190,6 +190,21 @@ fn enabled() -> bool {
     crate::perf_flags::env_bool(&ON, "LARP_COPY_SLAB", "owned-copy slab heaps")
 }
 
+/// Drop only the idle local slab's own reference. GPU resources retain
+/// their existing heap references; never reuse a previously placed range.
+fn take_idle<H>(slabs: &Mutex<Slabs<H>>) -> Option<H> {
+    let mut slabs = slabs.try_lock().ok()?;
+    if slabs.now.as_ref().is_some_and(|n| Arc::strong_count(&n.book) == 1) {
+        return slabs.now.take().map(|n| n.heap);
+    }
+    None
+}
+
+pub(crate) fn trim_idle() {
+    // Driver release can be expensive: do it outside the allocator lock.
+    drop(take_idle(&SLABS));
+}
+
 /// A fresh range for an owned copy, or None to commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
     place_owned(&SLABS, size, enabled(), || make(false))
@@ -282,6 +297,20 @@ mod tests {
 
     fn counts() -> &'static Counts {
         Box::leak(Box::default())
+    }
+
+    #[test]
+    fn idle_trim_preserves_live_placements_and_releases_empty_slab() {
+        let c = counts();
+        let slabs = Mutex::new(Slabs { counts: c, now: None });
+        let (heap, _, placed) = place_owned(&slabs, ALIGN, true, || Some(7u32)).unwrap();
+        assert_eq!(heap, 7);
+        assert_eq!(take_idle(&slabs), None);
+        assert_eq!(c.kept.load(Relaxed), HEAP);
+        drop(placed);
+        assert_eq!(take_idle(&slabs), Some(7));
+        assert_eq!(c.kept.load(Relaxed), 0);
+        assert_eq!(take_idle(&slabs), None);
     }
 
     #[test]

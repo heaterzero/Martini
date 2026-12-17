@@ -23,7 +23,7 @@ pub(crate) fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
 pub(crate) fn run_nvprofile_elevated(_: &Path, _: &Path) -> bool {
     false
 }
-pub(crate) fn ensure_nvprofile(_: &Path, _: &Path, _: &mut crate::process::Output) {}
+pub(crate) fn ensure_nvprofile(_: Option<&str>, _: &Path, _: &Path, _: &mut crate::process::Output) {}
 
 use crate::config::Config;
 pub(crate) fn host_facts(
@@ -63,6 +63,9 @@ pub(crate) fn host_facts(
     }
     f.prefixes = c.linux.prefixes(&env).ok();
     f.import_path = candidate(base).ok().flatten();
+    if f.import_path.is_some() {
+        f.messages.push(("importScope", "Martini imports launcher preferences into separate defaults. Previous saves remain available for import; review custom paths and Wine/Proton prefixes before playing.".into()));
+    }
     if let Err(error) = prior(base) {
         f.messages.push(("repairConfig", format!("{error:#}")));
     }

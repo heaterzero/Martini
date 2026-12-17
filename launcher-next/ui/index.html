@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Martini</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand"><span class="mark" aria-hidden="true">M</span><div>Martini<small>Launcher workspace</small></div></div>
+    <nav aria-label="Launcher"><button class="nav active" data-view="setup" aria-current="page">Installation</button><button class="nav" data-view="graphics">Graphics</button><button class="nav" data-view="system">System</button></nav>
+    <div class="rail-bottom"><span class="dot"></span> Development checkpoint<span id="storage-mode">Local profile</span></div>
+  </aside>
+  <main>
+    <header><div><div class="eyebrow">MARTINI / 0.5.0</div><h1 id="heading">Installation</h1></div><button id="save" class="primary">Save profile</button></header>
+    <p class="notice">Development checkpoint. Verified stock restoration writes only a new launcher-owned folder; game launch is not yet available.</p>
+    <section id="setup">
+      <div class="section-head"><div><h2>Installation paths</h2><p>Keep your existing files, saves, mods and custom directories.</p></div><label class="secondary file-button">Import existing profile<input id="import" type="file" accept=".json,application/json"></label></div>
+      <div id="paths" class="paths"></div>
+      <p class="hint">Import reads a copy of your existing configuration. It does not move or migrate files.</p>
+    </section>
+    <section id="graphics" hidden>
+      <div class="section-head"><div><h2>Graphics profile</h2><p>These choices are saved for the upcoming native runtime integration.</p></div></div>
+      <div class="graphics-panel">
+        <label for="console">Console profile</label><select id="console"><option value="series-s">Series S</option><option value="series-x">Series X</option></select>
+        <label for="resolution">Output resolution</label><select id="resolution"><option value="auto">Display default</option><option value="1920x1080">1080p</option><option value="2560x1440">1440p</option><option value="3840x2160">4K</option></select>
+      </div>
+    </section>
+    <section id="system" hidden>
+      <div class="section-head"><div><h2>Hardware</h2><p>Detected adapters and advisory profile recommendations.</p></div></div>
+      <div class="paths system-card"><p id="hardware-status" role="status" aria-live="polite">Detecting system hardware…</p><ul id="hardware-results" class="detail-list"></ul></div>
+      <div class="section-head system-heading"><div><h2>Stock shader integrity</h2><p>Checks the configured replacement folder against this checkpoint’s manifest. Custom or mismatched files are never overwritten.</p></div><button class="secondary" id="verify-shaders" disabled>Verify shaders</button></div>
+      <div class="paths system-card"><p id="shader-status" role="status" aria-live="polite">Choose a folder under Installation.</p><ul id="shader-results" class="detail-list"></ul><div class="shader-actions"><button class="secondary" id="restore-stock" disabled>Restore clean stock pack</button><button class="secondary" id="use-stock" disabled>Use restored pack</button><p id="restore-status" role="status" aria-live="polite">The existing folder stays intact; custom replacements are not copied.</p></div></div>
+    </section>
+    <section class="review" aria-label="Configuration review"><h2>Profile review</h2><ul id="notices"></ul></section>
+    <footer><button id="export" class="secondary">Export profile</button><button id="previous-profile" class="secondary" disabled>Restore previous profile</button><p id="status" role="status" aria-live="polite"></p></footer>
+  </main>
+</body>
+</html>

@@ -55,7 +55,7 @@ impl Environment {
             .unwrap_or_else(|| home.join(default)))
     }
     pub(super) fn data(&self) -> Result<PathBuf> {
-        Ok(self.xdg("XDG_DATA_HOME", ".local/share")?.join("vodka"))
+        Ok(self.xdg("XDG_DATA_HOME", ".local/share")?.join("martini"))
     }
     pub(super) fn expand(&self, p: &Path) -> Result<PathBuf> {
         let p = if let Ok(rel) = p.strip_prefix("~") {
@@ -147,7 +147,7 @@ impl Environment {
             p.cache_dir = self
                 .path("LARP_LINUX_CACHE")
                 .or_else(|| self.path("LARP_CACHE_DIR"))
-                .unwrap_or(self.xdg("XDG_CACHE_HOME", ".cache")?.join("vodka"));
+                .unwrap_or(self.xdg("XDG_CACHE_HOME", ".cache")?.join("martini"));
         }
         p.data_dir = self.resolved(&p.data_dir)?;
         p.cache_dir = self.resolved(&p.cache_dir)?;
@@ -158,17 +158,23 @@ impl Environment {
 pub(crate) fn base_dir(launcher: &Path, _: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
     let default = Environment::capture()
         .xdg("XDG_CONFIG_HOME", ".config")?
-        .join("vodka");
-    Ok(launcher
+        .join("martini");
+    let base = launcher
         .parent()
         .filter(|dir| crate::portable_directory(dir))
-        .map(Path::to_owned)
-        .unwrap_or(default))
+        .map(|dir| dir.join("martini-state"))
+        .unwrap_or(default);
+    match std::fs::symlink_metadata(&base) {
+        Ok(m) => ensure!(m.is_dir() && !m.file_type().is_symlink(), "Unsafe Martini state directory: {}", base.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(base)
 }
 pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
     let env = Environment::capture();
-    [
-        env.data().map(|d| d.join("data")),
+    let mut candidates: Vec<_> = [
+        env.xdg("XDG_DATA_HOME", ".local/share").map(|d| d.join("vodka/data")),
         env.xdg("XDG_CONFIG_HOME", ".config")
             .map(|d| d.join("app.skuza.vodka/data")),
         env.xdg("XDG_DATA_HOME", ".local/share")
@@ -177,7 +183,25 @@ pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
     .into_iter()
     .flatten()
     .map(|d| (d, "Previous Linux install".into()))
-    .collect()
+    .collect();
+    if let Ok(config_dir) = env.xdg("XDG_CONFIG_HOME", ".config") {
+        for old in [config_dir.join("vodka"), config_dir.join("app.skuza.vodka")] {
+            if let Ok(Some(config)) = Config::read_saved(&old) {
+                if config.paths.data_dir.is_absolute() {
+                    candidates.push((config.paths.data_dir, "Previous custom save folder".into()));
+                }
+            }
+        }
+    }
+    if let Some(beside) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned)) {
+        candidates.push((beside.join("data"), "Previous portable install".into()));
+        if let Ok(Some(config)) = Config::read_saved(&beside) {
+            if config.paths.data_dir.is_absolute() {
+                candidates.push((config.paths.data_dir, "Previous custom save folder".into()));
+            }
+        }
+    }
+    candidates
 }
 // Keep effective paths for shared save, backup and settings consumers, but
 // persist only the paths the player actually chose. A UI edit breaks the

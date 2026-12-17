@@ -82,11 +82,11 @@ echo 'prepared 2/2 shaders (2 cached, 0 newly translated, 3 pipelines, 0 skipped
 #[test]
 fn native_argv_environment_checks_and_fallback() {
     isolated(fake_package, |root| {
-        let base = root.join(".config/vodka");
+        let base = root.join(".config/martini");
         let mut c = Config::initial(&base);
         assert_eq!(c.paths.larp_exe, root.join("install/vodka.exe"));
-        assert_eq!(c.paths.data_dir, root.join(".local/share/vodka/data"));
-        assert_eq!(c.paths.cache_dir, root.join(".cache/vodka"));
+        assert_eq!(c.paths.data_dir, root.join(".local/share/martini/data"));
+        assert_eq!(c.paths.cache_dir, root.join(".cache/martini"));
         c.paths.game_dir = root.join("日本 '$ test");
         c.linux.wine_prefix = root.join("wine");
         c.linux
@@ -219,9 +219,10 @@ fn native_argv_environment_checks_and_fallback() {
 #[test]
 fn migration_is_explicit_once_and_preserves_the_source() {
     isolated(fake_package, |root| {
-        let base = root.join(".config/vodka");
-        fs::create_dir_all(&base).unwrap();
-        let legacy = base.join("launcher.json");
+        let base = root.join(".config/martini");
+        let old_dir = root.join(".config/vodka");
+        fs::create_dir_all(&old_dir).unwrap();
+        let legacy = old_dir.join("launcher.json");
         fs::write(&legacy, "bad").unwrap();
         assert!(platform::prior(&base).is_err());
         assert!(Config::load(&base).is_err());
@@ -234,14 +235,14 @@ fn migration_is_explicit_once_and_preserves_the_source() {
         let c = platform::accept(&base, true).unwrap();
         assert_eq!(c.paths.game_dir, root.join("日本 '$ test/game"));
         assert_eq!(c.launch.prepare_mode, "fast");
-        assert_eq!(c.paths.cache_dir, root.join("cache"));
+        assert_eq!(c.paths.cache_dir, root.join(".cache/martini"));
         assert_eq!(fs::read_to_string(&legacy).unwrap(), old);
         assert!(platform::accept(&base, true).is_err());
         assert_eq!(Config::load(&base).unwrap(), c);
         let raw = Config::read_saved(&base).unwrap().unwrap();
         assert!(raw.paths.data_dir.as_os_str().is_empty());
         assert!(raw.linux.automatic.is_empty());
-        assert_eq!(raw.paths.cache_dir, root.join("cache"));
+        assert!(raw.paths.cache_dir.as_os_str().is_empty());
         let mut chosen = c;
         chosen.paths.data_dir = root.join("custom-data");
         chosen.save(&base).unwrap();

@@ -216,6 +216,8 @@ pub(crate) fn prepare_host() {
 /// Host pipelines made, and created from their blobs, since the start.
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
+// VODKA 0.7.7 distinguishes successfully accepted disk and queued loads.
+static DISK_LOADED: AtomicU64 = AtomicU64::new(0);
 
 /// The pipeline creations running now: thread, what (load, make), the
 /// pipeline, and since when (`crate::host::now_us`).
@@ -267,8 +269,8 @@ impl Drop for Call {
 /// For the report when the host device is removed: the pipeline creations
 /// running at that moment.
 pub(crate) fn removal_note() -> String {
-    let calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
-    describe_calls(&calls, 0)
+    // VODKA 0.7.7: a device-removal report cannot wait for the compiler.
+    stall_snapshot(&CALLS)
 }
 
 /// The progress thread must not wait on a worker or format under its lock.
@@ -534,10 +536,67 @@ pub(crate) fn on_disk(name: &str) -> bool {
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
 }
 
+/// A queued entry shares its writer's Arc. Disk reads own the already
+/// validated file bytes; keep the tiny header rather than copy the payload
+/// into a second allocation solely for the driver's synchronous call.
+enum CachedBlob {
+    Queued(Arc<[u8]>),
+    Disk(Vec<u8>),
+}
+
+impl CachedBlob {
+    fn from_disk(bytes: Vec<u8>) -> Option<Self> {
+        validated_payload(&bytes)?;
+        Some(Self::Disk(bytes))
+    }
+
+    fn accepted(&self, loaded: &AtomicU64, disk_loaded: &AtomicU64) {
+        loaded.fetch_add(1, Relaxed);
+        if matches!(self, Self::Disk(_)) {
+            disk_loaded.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Queued(blob) => blob,
+            Self::Disk(bytes) => &bytes[HEADER..],
+        }
+    }
+}
+
+/// A cache entry needs no larger allocation than the writer's normal total
+/// queue budget. Oversized blobs are simply not cached, never skipped.
+const MAX_CACHE_PAYLOAD: u64 = QUEUE_CAP;
+
+/// Validate the tag, on-disk length and allocation bound before reserving memory.
+/// Keep the existing VICBLOB1 format, content hash and driver validation.
+fn checked_header(source: &mut impl std::io::Read, file_bytes: u64) -> Option<([u8; HEADER], u64)> {
+    let mut bytes = [0; HEADER];
+    source.read_exact(&mut bytes).ok()?;
+    if &bytes[..8] != TAG { return None; }
+    let length = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    (length > 0 && length <= MAX_CACHE_PAYLOAD
+        && file_bytes.checked_sub(HEADER as u64) == Some(length)).then_some((bytes, length))
+}
+
+fn read_disk_blob(mut source: impl std::io::Read, file_bytes: u64) -> Option<CachedBlob> {
+    let (head, length) = checked_header(&mut source, file_bytes)?;
+    let total = HEADER.checked_add(usize::try_from(length).ok()?)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(total).ok()?;
+    bytes.extend_from_slice(&head);
+    bytes.resize(total, 0);
+    source.read_exact(&mut bytes[HEADER..]).ok()?;
+    // A file changed after the metadata sample must not be accepted.
+    if source.read(&mut [0u8; 1]).ok()? != 0 { return None; }
+    CachedBlob::from_disk(bytes)
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(CachedBlob),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -547,17 +606,16 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(CachedBlob::Queued(blob.clone()));
     }
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
-    let bytes = std::fs::read(path_of(dir, name));
-    let found = match bytes {
+    let found = match std::fs::File::open(path_of(dir, name)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
+        Ok(file) => file.metadata().ok().filter(|m| m.is_file())
+            .and_then(|m| read_disk_blob(file, m.len())).map_or(Found::Damaged, Found::Blob),
     };
     COUNTS.read.add(began.elapsed());
     found
@@ -570,16 +628,12 @@ pub(super) fn valid_payload(name: &str) -> bool {
     use std::io::Read;
     let Some(dir) = entries() else { return false };
     let Ok(mut file) = std::fs::File::open(path_of(dir, name)) else { return false };
-    let mut header = [0u8; HEADER];
-    if file.read_exact(&mut header).is_err() || &header[..8] != TAG {
-        return false;
-    }
-    let len = u64::from_le_bytes(header[8..16].try_into().unwrap());
-    if len == 0 || file.metadata().ok().and_then(|m| m.len().checked_sub(HEADER as u64)) != Some(len) {
-        return false;
-    }
+    let Ok(meta) = file.metadata() else { return false };
+    if !meta.is_file() { return false; }
+    let Some((header, len)) = checked_header(&mut file, meta.len()) else { return false };
     let mut hash = blake3::Hasher::new();
-    hash.update_reader(file).is_ok() && hash.count() == len && header[16..] == hash.finalize().as_bytes()[..16]
+    hash.update_reader(file.take(len + 1)).is_ok() && hash.count() == len
+        && header[16..] == hash.finalize().as_bytes()[..16]
 }
 
 /// A time measured many times: how many, the total and the longest, in
@@ -744,13 +798,13 @@ pub(super) fn pipeline(
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
+                create(Attempt { name, cached: Some(blob.bytes()) })
             };
             match made {
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
-                    COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
-                    LOADED.fetch_add(1, Relaxed);
+                    COUNTS.blob_bytes[kind].fetch_add(blob.bytes().len() as u64, Relaxed);
+                    blob.accepted(&LOADED, &DISK_LOADED);
                     crate::host::trail(|| {
                         format!(
                             "pipeline blobs: created {} from its blob in {:.1} ms",
@@ -816,14 +870,18 @@ pub(super) fn pipeline(
     // SAFETY: a live pipeline; the blob is copied out before it is let go.
     let blob = unsafe { pso.GetCachedBlob() }.map(|blob| {
         // SAFETY: the blob's own bytes, alive until it is released.
-        let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
-        Arc::<[u8]>::from(bytes)
+        let size = unsafe { blob.GetBufferSize() };
+        if size == 0 || size as u64 > MAX_CACHE_PAYLOAD {
+            return None;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), size) };
+        Some(Arc::<[u8]>::from(bytes))
     });
     drop(getting);
     COUNTS.get_blob.add(asked.elapsed());
     match blob {
-        Ok(blob) if !blob.is_empty() => queue(name, blob, replace),
-        Ok(_) => {
+        Ok(Some(blob)) => queue(name, blob, replace),
+        Ok(None) => {
             COUNTS.blob_failed.fetch_add(1, Relaxed);
         }
         Err(e) => {
@@ -1303,6 +1361,7 @@ fn say(at: &str) {
     tracing::debug!(
         at,
         loaded_with_blob = loaded,
+        accepted_disk_blobs = DISK_LOADED.load(Relaxed),
         made_without = made,
         no_entry = COUNTS.absent.load(Relaxed),
         damaged = COUNTS.damaged.load(Relaxed),
@@ -1339,6 +1398,56 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_disk_blob_reuses_verified_file_allocation() {
+        let data = b"driver pipeline payload";
+        let mut file = header(data).to_vec();
+        file.extend_from_slice(data);
+        let address = file[HEADER..].as_ptr();
+        let blob = CachedBlob::from_disk(file.clone()).unwrap();
+        assert_eq!(blob.bytes(), data);
+        let original = CachedBlob::from_disk(file).unwrap();
+        assert_eq!(original.bytes().as_ptr(), address);
+        assert_eq!(CachedBlob::Queued(Arc::from(data.as_slice())).bytes(), data);
+        let mut corrupt = header(data).to_vec();
+        corrupt.extend_from_slice(data);
+        corrupt[HEADER] ^= 1;
+        assert!(CachedBlob::from_disk(corrupt).is_none());
+        assert!(CachedBlob::from_disk(header(data).to_vec()).is_none());
+    }
+
+    #[test]
+    fn rejects_malformed_cache_before_large_allocation_and_keeps_valid_format() {
+        let body = b"driver blob";
+        let mut valid = header(body).to_vec();
+        valid.extend_from_slice(body);
+        assert_eq!(read_disk_blob(valid.as_slice(), valid.len() as u64).unwrap().bytes(), body);
+        assert!(read_disk_blob(valid.as_slice(), 1 << 40).is_none());
+        assert!(read_disk_blob(valid.as_slice(), HEADER as u64).is_none());
+
+        let mut oversized = header(body);
+        oversized[8..16].copy_from_slice(&(MAX_CACHE_PAYLOAD + 1).to_le_bytes());
+        assert!(checked_header(&mut oversized.as_slice(), HEADER as u64 + MAX_CACHE_PAYLOAD + 1).is_none());
+        let size = valid.len() as u64;
+        valid.push(0);
+        assert!(read_disk_blob(valid.as_slice(), size).is_none());
+        valid.pop();
+        valid[HEADER] ^= 1;
+        assert!(read_disk_blob(valid.as_slice(), size).is_none());
+        assert!(read_disk_blob(&valid[..HEADER - 1], size).is_none());
+    }
+
+    #[test]
+    fn distinguish_accepted_disk_and_queue_loads_without_copying() {
+        let loaded = AtomicU64::new(0);
+        let disk = AtomicU64::new(0);
+        CachedBlob::Queued(Arc::from(b"queued".as_slice())).accepted(&loaded, &disk);
+        let mut file = header(b"on disk").to_vec();
+        file.extend_from_slice(b"on disk");
+        CachedBlob::from_disk(file).unwrap().accepted(&loaded, &disk);
+        assert_eq!((loaded.load(Relaxed), disk.load(Relaxed)), (2, 1));
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
