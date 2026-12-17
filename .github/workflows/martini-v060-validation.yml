@@ -1,0 +1,61 @@
+name: Martini v0.6.0 development validation
+on:
+  push:
+    branches: [martini-v0.6.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: martini-v060-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launcher-frontend:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.6.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: launcher-next
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/profile.test.mjs
+      - name: Validate benchmarks, reports and profiling tools
+        run: node --test ../scripts/tests/*.test.mjs
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+  launcher-native:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.6.0'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test independent native launcher
+        run: cargo test --locked --manifest-path launcher-next/src-tauri/Cargo.toml
+      - name: Compile independent native launcher
+        run: cargo build --locked --manifest-path launcher-next/src-tauri/Cargo.toml
+
+  runtime:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.6.0'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stock shader replacements
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Validate runtime and cache compatibility (no release package)
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = Join-Path $PWD 'ci\verified-stock-shaders'
+          try { .\scripts\check.ps1 -Scope Runtime }
+          finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
