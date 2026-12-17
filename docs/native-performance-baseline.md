@@ -15,6 +15,20 @@ These preliminary gameplay measurements were collected on the developer's PC. Bo
 
 **Takeaway:** The two sessions demonstrate a preliminary baseline of roughly 32 rendered FPS at native 1440p using the Series S profile and 38 rendered FPS at native 1080p using the Series X profile. No generated frames are included. The sessions were not matched: the profile, resolution, scenes, and some settings differed. Series X values refer to the selected period after Frame Warp initialization and before Neural Rendering activation. Do not use this table to claim one profile is faster at equivalent settings or that Martini has improved over earlier releases. The observed window percentiles are not frame-level 1% lows.
 
+## Additional v0.4.0 native 4K Series X session
+
+| Metric | Native 3840×2160 · Series X |
+|---|---:|
+| Average / median reported FPS | 13.23 / 13.2 |
+| Middle 80% of FPS windows | 12.4–14.02 |
+| Median CPU frame preparation | 8.6 ms |
+| Median draw calls per frame | 6,871 |
+| Peak sampled VRAM | 14.34 GiB |
+| Minimum sampled VRAM headroom | 169 MiB |
+| Selected performance windows | 169 |
+
+Runtime build identifier: `1435f9546909`. Selected windows were recorded after DLSS feature creation with at least 2,000 draws per frame, 100% internal resolution, RR enabled and FG not activated. Of 13,500 memory records, 1,356 exceeded the runtime's internal target (not the reported budget). The 11,728 hitch records had a median GPU wait of 29.8 ms; hitch records are not a representative sample of all frames. Different gameplay and feature settings prevent direct efficiency comparisons. These observations motivate GPU execution and residency profiling, not automatic quality reduction.
+
 ## v0.4.1 development candidate
 
 The existing asynchronous GPU timestamp profiler can be enabled for diagnostic captures by launching from PowerShell in the extracted Martini directory:

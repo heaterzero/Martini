@@ -278,8 +278,8 @@ function paintLogs(reset: boolean): void {
   const rows = el('log-rows')
   const placeholder = el('log-empty')
   if (!output || !rows || !placeholder) return
-  const { lines, counts, nextIndex } = logBuffer
-  const firstIndex = nextIndex - lines.length
+  const { length, counts, nextIndex } = logBuffer
+  const firstIndex = nextIndex - length
   if (reset) {
     rows.replaceChildren()
     nextToRender = firstIndex
@@ -296,8 +296,8 @@ function paintLogs(reset: boolean): void {
   const search = logSearch(state.logSearch)
   const highlights = search && new RegExp(search, 'giu')
   const fragment = document.createDocumentFragment()
-  for (let i = Math.max(0, nextToRender - firstIndex); i < lines.length; i++) {
-    const line = lines[i]
+  for (let i = Math.max(0, nextToRender - firstIndex); i < length; i++) {
+    const line = logBuffer.at(i)!
     if (matchesLog(line, state.logFilter, search)) fragment.append(createLogRowElement(line, highlights))
   }
   nextToRender = nextIndex
@@ -305,13 +305,13 @@ function paintLogs(reset: boolean): void {
   const empty = !rows.childElementCount
   placeholder.hidden = !empty
   if (empty) {
-    const message = lines.length ? t('No lines match.') : t('No logs yet. Start the game or prepare shaders.')
+    const message = length ? t('No lines match.') : t('No logs yet. Start the game or prepare shaders.')
     if (placeholder.textContent !== message) placeholder.textContent = message
   }
   const copy = el<HTMLButtonElement>('copy-logs-btn')
   if (copy) copy.disabled = empty
   const clear = el<HTMLButtonElement>('clear-logs-btn')
-  if (clear) clear.disabled = !lines.length
+  if (clear) clear.disabled = !length
   if (state.autoScroll) output.scrollTop = output.scrollHeight
   updateJumpButton(output)
 }

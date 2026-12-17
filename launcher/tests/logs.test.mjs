@@ -40,6 +40,26 @@ test('log counts and Problems follow backend severity, including rollover and ov
   assert.deepEqual(buffer.counts, { all: MAX_LOG_LINES, game: MAX_LOG_LINES, shaders: 0, launcher: 0, problems: 0 })
 })
 
+test('ring matches reference history across wrap, empty and oversized bursts', () => {
+  const buffer = new LogBuffer()
+  let expected = []
+  let index = 0
+  for (const [step, size] of [0, 1, 256, 7999, 1, 81, 16001, 0, 8000, 17].entries()) {
+    const batch = Array.from({ length: size }, (_, i) => [game, shader, launcher][i % 3])
+    const timestamp = String(step)
+    buffer.append(batch, timestamp)
+    expected = expected.concat(batch.map(line => ({ ...line, timestamp, index: index++ }))).slice(-MAX_LOG_LINES)
+    assert.equal(buffer.length, expected.length)
+    assert.deepEqual(buffer.lines, expected)
+    assert.equal(buffer.nextIndex, index)
+    assert.equal(buffer.at(-1), undefined)
+    assert.equal(buffer.at(buffer.length), undefined)
+    for (const filter of ['all', 'game', 'shaders', 'launcher', 'problems']) {
+      assert.equal(buffer.counts[filter], expected.filter(line => matchesLog(line, filter)).length)
+    }
+  }
+})
+
 test('search is literal, case-insensitive and combines with the source and Problems filters', () => {
   const query = logSearch('[fOo.*]')
   assert.equal(matchesLog(shader, 'problems', query), true)

@@ -22,6 +22,8 @@ Use the Signature checkpoint as the baseline. Keep its rendering changes, stock 
 
 The working audit ledger is [CONSOLIDATED-AUDIT.md](docs/development/CONSOLIDATED-AUDIT.md). Open risks and hardware-only checks remain visible until resolved; passing CI alone does not certify rendering quality.
 
+The current [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) sequences the launcher audit and native GPU work with explicit acceptance gates.
+
 ## Release gates
 
 - Protect saves, settings, controls, mods and compatible caches; retain upstream attribution and license notices.

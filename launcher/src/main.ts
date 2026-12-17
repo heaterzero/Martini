@@ -435,7 +435,8 @@ function wireEvents(): void {
   }, 1000)
 }
 
-async function refreshSetup(): Promise<void> {
+async function refreshSetup(readiness: Promise<void> = Promise.resolve()): Promise<void> {
+  const saveRequest = state.saveSourcesRequest
   const redraw = () => {
     if (!state.firstRunPending || state.tab !== 'Play') return
     if (state.saveSourcesNotice && state.saveSourcesNotice === state.notice) setNotice()
@@ -446,7 +447,15 @@ async function refreshSetup(): Promise<void> {
     if (state.firstRunPending) redraw()
     else if (state.tab === 'Play') updateFactsBar()
   })
-  await Promise.all([checks, refreshSaveSources().then(redraw)])
+  const saves = readiness.then(async () => {
+    // A new browse/path edit or navigation request owns discovery instead.
+    if (saveRequest !== state.saveSourcesRequest) return
+    if (state.firstRunPending || state.tab === 'Saves') {
+      await refreshSaveSources()
+      redraw()
+    }
+  })
+  await Promise.all([checks, saves])
 }
 
 function handleProcessStatus(payload: DiagnosticStatus): void {
@@ -527,7 +536,7 @@ async function main(): Promise<void> {
   if (repair && !state.boot.notice) setNotice(repair[1], true)
   deliverStartupStatus(state.boot.startupStatus)
 
-  void refreshReady()
+  const readiness = refreshReady()
   void refreshSettings()
   void refreshBindings()
   if (state.config.paths.larpExe) {
@@ -539,7 +548,7 @@ async function main(): Promise<void> {
   }, 1200)
 
   // Keep the Play checklist visible while recommendations load in the background.
-  void refreshSetup()
+  void refreshSetup(readiness)
 
   void detectHardware().catch(error => setNotice(error, true))
 }

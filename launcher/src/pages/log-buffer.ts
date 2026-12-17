@@ -15,7 +15,21 @@ function problem(line: DiagnosticLogLine): boolean {
 // Count the retained history independently of the current search. Absolute
 // indices let a filtered view evict rows even when no new lines match.
 export class LogBuffer {
-  readonly lines: StoredLogLine[] = []
+  private readonly slots: (StoredLogLine | undefined)[] = new Array(MAX_LOG_LINES)
+  private head = 0
+  private size = 0
+
+  get length(): number { return this.size }
+
+  at(index: number): StoredLogLine | undefined {
+    if (index < 0 || index >= this.size || !Number.isInteger(index)) return undefined
+    return this.slots[(this.head + index) % MAX_LOG_LINES]
+  }
+
+  // Copy only for explicit snapshot operations (e.g. clipboard), not for painting.
+  get lines(): StoredLogLine[] {
+    return Array.from({ length: this.size }, (_, index) => this.at(index)!)
+  }
   readonly counts: Record<LogFilter, number> = { all: 0, game: 0, shaders: 0, launcher: 0, problems: 0 }
   nextIndex = 0
 
@@ -26,15 +40,19 @@ export class LogBuffer {
   }
 
   append(batch: DiagnosticLogLine[], timestamp: string): void {
-    const excess = Math.max(0, this.lines.length + batch.length - MAX_LOG_LINES)
-    for (const line of this.lines.splice(0, excess)) this.count(line, -1)
-
     // A burst larger than the entire history only needs its final window.
     const skip = Math.max(0, batch.length - MAX_LOG_LINES)
     this.nextIndex += skip
     for (let i = skip; i < batch.length; i++) {
       const line = batch[i]
-      this.lines.push({ ...line, timestamp, index: this.nextIndex++ })
+      const slot = (this.head + this.size) % MAX_LOG_LINES
+      if (this.size === MAX_LOG_LINES) {
+        this.count(this.slots[slot]!, -1)
+        this.head = (this.head + 1) % MAX_LOG_LINES
+      } else {
+        this.size++
+      }
+      this.slots[slot] = { ...line, timestamp, index: this.nextIndex++ }
       this.count(line, 1)
     }
   }

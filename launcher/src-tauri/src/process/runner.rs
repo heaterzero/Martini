@@ -175,7 +175,7 @@ impl Runner {
             if config.launch.auto_plan.as_ref().and_then(|p| p.learning.as_ref()).is_some_and(|l| l.veto) {
                 output.note("Wine Auto: prior failed calibration may be suppressed for the matching context (seven-day expiry).");
             }
-            let result = runner.run(&ctx, first, &config, &root, nvidia, &mut output);
+            let result = runner.run(&ctx, first, &config, &root, nvidia, hardware.gpu.as_deref(), &mut output);
             if kind == Kind::Play
                 && config.launch.auto_minimize
                 && let Some(window) = output.app.get_webview_window("main")
@@ -320,6 +320,7 @@ impl Runner {
         config: &Config,
         root: &Path,
         nvidia: bool,
+        gpu: Option<&str>,
         output: &mut Output,
     ) -> Result<RunReport> {
         let kind = output.status.kind;
@@ -345,7 +346,7 @@ impl Runner {
                 crate::pcsetup::repair_bundled_promoted_sidecars(config, root);
                 warn_foreign_shaders(config, root, output);
                 if nvidia {
-                    ensure_nvprofile(&config.paths.larp_exe, root, output);
+                    ensure_nvprofile(gpu, &config.paths.larp_exe, root, output);
                 }
             }
             Kind::Shaders => {

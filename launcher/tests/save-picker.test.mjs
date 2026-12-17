@@ -26,7 +26,7 @@ function fixture() {
     bindingsRevision: 0, bindingsState: { keys: {} }, bindingsSource: { path: 'A/bindings.ini' },
     bindingsLoading: false, capturingBind: null, bindingsReloads: 0,
     document: {}, getLanguage: () => 'en', settingValue: () => '', t: key => 'translated ' + key, tx: key => key, esc: String, backendText: String,
-    el() {}, renderNotice() {}, updateSetupBadge() {}, updateSystemBadge() {}, flushPendingWrites() {}, saveConfig() {},
+    el() {}, renderNotice() {}, updateSetupBadge() {}, updateSystemBadge() {}, updateFactsBar() {}, flushPendingWrites() {}, saveConfig() {},
     refreshSettings() {}, refreshReady() {}, renderPane() { state.html = state.renderSaves() },
     refreshBindings() { state.bindingsReloads++ },
     open: async () => state.pick,
@@ -65,6 +65,7 @@ async function browse(s, path) {
 test('a pick during startup reports a miss despite automatic saves, then clears only its own warning', async () => {
   const s = fixture()
   const startup = s.refreshSetup()
+  await tick()
   const [checks, old] = s.requests
   const bad = await browse(s, 'invalid')
   bad.scan.resolve([automatic])
@@ -90,6 +91,29 @@ test('a pick during startup reports a miss despite automatic saves, then clears 
   await stale.done
   assert.equal(s.notice.text, 'unrelated')
   assert.match(s.html, /Chosen folder/)
+})
+
+test('startup defers first-run discovery and skips mature Play discovery', async () => {
+  const s = fixture()
+  s.tab = 'Play'
+  const ready = Promise.withResolvers()
+  const mature = s.refreshSetup(ready.promise)
+  assert.equal(s.requests.length, 1)
+  s.requests[0].resolve([])
+  ready.resolve()
+  await mature
+  assert.equal(s.requests.length, 1)
+
+  s.firstRunPending = true
+  const nextReady = Promise.withResolvers()
+  const first = s.refreshSetup(nextReady.promise)
+  assert.equal(s.requests.length, 2)
+  s.requests[1].resolve([])
+  nextReady.resolve()
+  await tick()
+  assert.equal(s.requests[2].command, 'find_saves')
+  s.requests[2].resolve([automatic])
+  await first
 })
 
 test('validation finishing on Saves replaces the destination immediately and rejects old buttons', async () => {
