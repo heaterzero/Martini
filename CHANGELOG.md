@@ -9,6 +9,7 @@
 - Replace external registry, process inventory and disk-space commands during ordinary Windows checks with native API queries; distinguish unavailable evidence from a clean check.
 - Eliminate extra temporary command-list submission vectors and validated disk-PSO payload copies, without changing wait ordering, shader identity checks or driver fallback.
 - Consolidate DirectStorage blocked-lane selection into one traversal, preserving weighted ordering, staging limits and bypass rules.
+- Add an opt-in RR guide shader variant that replaces exact same/half-resolution hit-distance coordinate division with identity/shift; fall back to the original shader if initialization fails.
 - Add an opt-in early idle-SR release at the card-memory target for 4K testing; normal pressure behavior remains unchanged.
 - Coalesce periodic launcher settings reads and avoid repainting equivalent settings snapshots.
 - Report validity and coverage of asynchronous per-pipeline GPU timestamp samples separately for graphics and compute queues.
