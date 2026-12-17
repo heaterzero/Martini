@@ -92,6 +92,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_BG_ECORES",
     "LARP_PIPELINE_BANNER",
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
+    "LARP_SEND_AS_PREPARED",
+    "LARP_SEND_AS_PREPARED_PARTS",
+    "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
+    "LARP_SEND_AS_PREPARED_MAX_INFLIGHT",
     "LARP_PIPELINE_WORKERS",
     "LARP_PIPELINE_RECOVERY",
     "LARP_NV_COMPILER_PRIO",
@@ -331,12 +335,41 @@ fn manifest_path(dir: &Path, identity: &[u8; IDENTITY]) -> PathBuf {
     dir.join(format!("{FILE_PREFIX}{hex}.bin"))
 }
 
+// The manifest is an optional shortcut. Bound the record payload to 64 MiB
+// (over two million mappings) and fall back to normal pipeline descriptions.
+const MAX_RECORDS: usize = (64 << 20) / RECORD;
+
+fn read_manifest(mut file: File, identity: &[u8; IDENTITY]) -> io::Result<Option<Entries>> {
+    let size = file.metadata()?.len();
+    let framing = HEADER + blake3::OUT_LEN;
+    if size < framing as u64 || size > (framing + RECORD * MAX_RECORDS) as u64
+        || !(size as usize - framing).is_multiple_of(RECORD)
+    {
+        return Ok(None);
+    }
+    let mut header = [0; HEADER];
+    file.read_exact(&mut header)?;
+    if !matches_header(&header, identity) {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size as usize).map_err(io::Error::other)?;
+    bytes.extend_from_slice(&header);
+    bytes.resize(size as usize, 0);
+    file.read_exact(&mut bytes[HEADER..])?;
+    if file.read(&mut [0; 1])? != 0 {
+        return Ok(None);
+    }
+    // Preserve the complete digest, strict order and duplicate-key checks.
+    Ok(decode(&bytes, identity))
+}
+
 /// Rebuild missing or invalid manifests from the usual pipeline descriptions.
 /// Leave both forms of unchecked v1 manifest untouched for downgrades.
 fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'static str) {
     let path = manifest_path(dir, &identity);
-    let read = match std::fs::read(&path) {
-        Ok(bytes) => decode(&bytes, &identity).ok_or("invalid manifest"),
+    let read = match File::open(&path).and_then(|file| read_manifest(file, &identity)) {
+        Ok(entries) => entries.ok_or("invalid manifest"),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err("none"),
         Err(e) => {
             tracing::warn!(error = %e, path = %path.display(), "pipeline warm manifest: not read, written anew");
@@ -485,7 +518,8 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     if !matches_header(header, identity) || !tail.is_empty() || blake3::hash(body).as_bytes() != digest {
         return None;
     }
-    let mut entries = Entries::with_capacity(records.len());
+    let mut entries = Entries::new();
+    entries.try_reserve(records.len()).ok()?;
     let mut previous = None;
     for record in records {
         let (key, name) = record.split_first_chunk::<16>()?;
@@ -875,6 +909,8 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
+            "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS",
+            "LARP_SEND_AS_PREPARED_MIN_WEIGHT", "LARP_SEND_AS_PREPARED_MAX_INFLIGHT",
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
@@ -904,6 +940,7 @@ mod tests {
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
+            "LARP_SEND_AS_PREPARED_UNKNOWN",
             "LARP_INPUT_SCRIPT_2", "LARP_DS_UNKNOWN", "LARP_MIP_BIAS", "LARP_SHADER_REPLACE", "LARP_DLSS_INT8",
             "LARP_MODS_DIR", "LARP_NO_MODS", "LARP_MNK",
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
@@ -966,6 +1003,27 @@ mod tests {
             assert!(flush_loaded(&loaded).is_none());
         }
         assert_eq!(std::fs::read_dir(&dir)?.count(), 2);
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn file_preflight_preserves_identity_and_refuses_bad_sizes() -> io::Result<()> {
+        let dir = fixture("size")?;
+        let id = parts().identity();
+        let path = manifest_path(&dir, &id);
+        let bytes = encode(&id, vec![(name(1), name(2))]);
+        std::fs::write(&path, &bytes)?;
+        let read = || read_manifest(File::open(&path)?, &id);
+        assert_eq!(read()?, Some(Entries::from([(name(1), name(2))])));
+        assert!(read_manifest(File::open(&path)?, &[0; IDENTITY])?.is_none());
+        let mut damaged = bytes;
+        damaged[HEADER] ^= 1;
+        std::fs::write(&path, damaged)?;
+        assert!(read()?.is_none());
+        for len in [0, HEADER - 1, HEADER + blake3::OUT_LEN + 1, HEADER + blake3::OUT_LEN + (MAX_RECORDS + 1) * RECORD] {
+            File::options().write(true).open(&path)?.set_len(len as u64)?;
+            assert!(read()?.is_none());
+        }
         std::fs::remove_dir_all(dir)
     }
 
