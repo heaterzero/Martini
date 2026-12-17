@@ -12,6 +12,7 @@
 //! splitting, or `report` to time proposed cuts in a single submission.
 //! `LARP_SEND_AS_PREPARED_PARTS` allows two or three groups. The default three
 //! target a quarter, a quarter and a half of the batch's preparation weight.
+//! `LARP_SEND_AS_PREPARED_MAX_INFLIGHT=0` restores depth-independent splitting.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -41,6 +42,28 @@ fn min_weight() -> u64 {
     })
 }
 
+// Adapted from VODKA v0.7.7. Queue depth is a planning hint, never a
+// completion guarantee. The caller still submits the whole batch normally.
+fn max_inflight() -> u64 {
+    static LIMIT: OnceLock<u64> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("LARP_SEND_AS_PREPARED_MAX_INFLIGHT")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(2)
+    })
+}
+
+fn keep_whole(sent: u64, limit: u64, completed: impl FnOnce() -> u64) -> bool {
+    if limit == 0 || sent < limit {
+        return false;
+    }
+    let done = completed();
+    // D3D12 returns UINT64_MAX on device removal. Do not treat it as
+    // an empty queue. Normal submission retains its device error handling.
+    done == u64::MAX || sent.saturating_sub(done) >= limit
+}
+
 /// Boundaries looked at and found not closed, at most, in one call.
 const MAX_TRIES: usize = 4;
 
@@ -59,6 +82,7 @@ fn mode() -> u8 {
                 mode = name(m),
                 parts = parts(),
                 min_weight = min_weight(),
+                max_inflight = max_inflight(),
                 "send as prepared: {}",
                 if m == REPORT {
                     "groups planned and timed, behaviour unchanged"
@@ -124,7 +148,8 @@ const ORDER_BAD: usize = 19;
 const DEP_UNSENT: usize = 20;
 /// Otherwise splittable calls kept whole for a texture readback.
 const CUT_READBACK: usize = 21;
-const N: usize = 22;
+const BUSY: usize = 22;
+const N: usize = 23;
 
 static TOTAL: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static FIRST_FRAME: AtomicU64 = AtomicU64::new(0);
@@ -584,6 +609,15 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(SMALL, 1);
         return false;
     }
+    // Only query a potentially splittable live submission, before taking
+    // the submission lock or detaching lists. Never wait on the fence.
+    if m == LIVE && keep_whole(host.signalled[queue].load(std::sync::atomic::Ordering::Acquire), max_inflight(), || {
+        // SAFETY: the borrowed host owns the live queue's fence.
+        unsafe { host.fences[queue].GetCompletedValue() }
+    }) {
+        add(BUSY, 1);
+        return false;
+    }
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
     let plan = plan_with(lists, threshold);
@@ -816,7 +850,7 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
          outside_steps_ms_per_submission={outside:.3} submissions={} plan_check_ms_per_frame={:.3} \
          later_groups_waited_for_flights={} unmatched={}; cut-offs: named_twice={} run={} title_write={} read_refresh={} \
          read_fill={} read_host={} read_copy={} targets_missed={} readback={}; must be zero: order_violations={} \
-         sent_with_unsent_dependency={}",
+         sent_with_unsent_dependency={} busy_whole={}",
         name(mode()),
         d[CALLS],
         d[SPLIT],
@@ -844,12 +878,24 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
         d[CUT_READBACK],
         d[ORDER_BAD],
         d[DEP_UNSENT],
+        d[BUSY],
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_hint_neither_waits_nor_assumes_fence_progress() {
+        assert!(!keep_whole(12, 0, || unreachable!()));
+        assert!(!keep_whole(1, 2, || unreachable!()));
+        assert!(keep_whole(10, 2, || 8));
+        assert!(keep_whole(10, 2, || 0));
+        assert!(!keep_whole(10, 2, || 9));
+        assert!(!keep_whole(10, 2, || 11));
+        assert!(keep_whole(10, 2, || u64::MAX));
+    }
 
     #[test]
     fn weight_uses_the_effective_frame_pool() {
