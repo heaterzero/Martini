@@ -15748,6 +15748,7 @@ struct Meter {
     interval_steps: Vec<u32>,
     log_frame_samples: bool,
     interval_drops: u64,
+    interval_health: frame_report::Health,
     interval_fg_or_nr: bool,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
@@ -15771,6 +15772,7 @@ impl Meter {
             interval_steps: Vec::new(),
             log_frame_samples: std::env::var("LARP_LOG_FRAME_SAMPLES").as_deref() == Ok("1"),
             interval_drops: 0,
+            interval_health: frame_report::Health::default(),
             interval_fg_or_nr: false,
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
@@ -15788,6 +15790,7 @@ impl Meter {
     fn intervals_line(&mut self) {
         let times = &mut self.intervals;
         let dropped = std::mem::take(&mut self.interval_drops);
+        let health = std::mem::take(&mut self.interval_health);
         let fg_or_nr = std::mem::take(&mut self.interval_fg_or_nr);
         if times.len() >= 2 {
             // One optional batch per report. Keep order and microsecond precision
@@ -15796,8 +15799,12 @@ impl Meter {
             if self.log_frame_samples {
                 tracing::info!("Wine calibration runtime: fg_or_nr={}", u8::from(fg_or_nr));
                 tracing::info!(
-                    "frame report v1: dropped={} hitch_ms={} samples_us={:?}",
+                    "frame report v2: dropped={} indirect={} budget_samples={} min_headroom_mb={} peak_pressure={} hitch_ms={} samples_us={:?}",
                     dropped,
+                    health.indirect,
+                    health.samples,
+                    health.min_room.map_or_else(|| "unknown".to_owned(), |v| v.to_string()),
+                    health.peak_pressure,
                     hitch_threshold_us() / 1000,
                     times,
                 );
@@ -15848,6 +15855,7 @@ impl Meter {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
             if self.log_frame_samples {
+                self.interval_health.sample(crate::cardmem::sampled_headroom_mb(), crate::cardmem::pressure_level());
                 self.interval_fg_or_nr |= crate::dlssfg::asked() != 0 || crate::dlssfg::generated_each() != 0
                     || crate::xefg::on() || crate::dlss::nr::asked();
             }
@@ -15929,6 +15937,7 @@ impl Meter {
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect_count = crate::list::take_indirect();
+        self.interval_health.indirect = self.interval_health.indirect.saturating_add(indirect_count);
         let indirect = indirect_count as f64 / frames;
         // A single lost draw can round to zero in the per-frame summary.
         // Reuse the same interval and counters without draining them twice.

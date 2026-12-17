@@ -47,7 +47,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <section class="empty" id="empty">
 <svg viewBox="0 0 128 44" width="126" height="44" fill="none" aria-hidden="true"><path d="M1 34h25l6-14 7 16 10-8h13L70 4l8 30 9-6 8 6h32" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>
 <h2>Start with a completed run</h2>
-<p>In VODKA, choose <strong>Console → Open Logs Folder</strong> and select <strong>launcher.log</strong> above.<br>One file can contain several play sessions.</p>
+<p>In Martini, choose <strong>Logs → Open Logs Folder</strong> and select <strong>launcher.log</strong> above.<br>One file can contain several play sessions.</p>
 </section>
 <div id="results" hidden>
 <p id="warning" role="status"></p>
@@ -67,7 +67,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <p>The two texture counts show interventions by the streaming guard. Withheld chains include first uploads refused in Strict mode; they do not necessarily retain an earlier texture. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
 <p>Average FPS uses the total interval count divided by elapsed time. The chart’s p99 comes from each window. A run-wide p99 and 1% low need verified raw samples from every selected window. The 1% low is the reciprocal of the mean duration of the slowest 1% of intervals, rounded up to a whole number of frames, with at least 100 samples.</p>
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
-<p>Memory reports span their own sampling periods and are grouped by when the runtime wrote them. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
+<p>Version 2 includes per-window VRAM headroom, peak pressure and indirect command drops. Missing samples block route validation. Legacy memory summaries cover their own periods. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
 <p>Stock v0.7.1 reports long frames after startup at 65 ms by default. Changing <code>LARP_HITCH_MS</code> changes which events appear. On this fork, set <code>LARP_LOG_FRAME_SAMPLES=1</code> before launch for detailed timing. Unfinished windows at exit are excluded. No log contents leave this page.</p>
 </details></footer>
 </main>
@@ -121,14 +121,28 @@ function makeReader(){
       else run.id=id[1];
       return;
     }
-    if(s.includes('frame report v1:')){
+    if(s.includes('frame report v')){
       if(raw)run.bad++;
-      const m=s.match(/frame report v1: dropped=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
+      const v2=s.match(/frame report v2: dropped=(\d+) indirect=(\d+) budget_samples=(\d+) min_headroom_mb=(-?\d+|unknown) peak_pressure=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
+      const v1=s.match(/frame report v1: dropped=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
       raw=null;
+      const m=v2||v1;
       if(m){
-        const values=m[3].split(',').map(v=>/^\s*\d{1,10}\s*$/.test(v)?Number(v):NaN);
-        if(values.every(v=>v>=0&&v<=4294967295)&&Number.isSafeInteger(+m[1])&&Number.isSafeInteger(+m[2]))
-          raw={values,dropped:+m[1],limit:+m[2]};
+        const values=m.at(-1).split(',').map(v=>/^\s*\d{1,10}\s*$/.test(v)?Number(v):NaN);
+        const dropped=+m[1]+(v2?+m[2]:0), limit=+m.at(-2);
+        if(values.every(v=>v>=0&&v<=4294967295)&&Number.isSafeInteger(dropped)&&Number.isSafeInteger(limit))
+          raw={values,dropped,limit};
+        if(raw&&v2){
+          const count=+m[3], room=m[4]==='unknown'?null:+m[4], peak=+m[5];
+          if(!Number.isSafeInteger(count)||count>values.length||peak>4||
+             (count===0?room!==null:!Number.isSafeInteger(room)))raw=null;
+          else {
+            raw.indirect=+m[2];
+            raw.budgetSamples=count;
+            if(room!==null)pending.memory.push(room);
+            pending.pressure.push(peak);
+          }
+        }
       }
       if(!raw)run.bad++;
     } else if(s.includes('times between presents over')){
@@ -187,7 +201,7 @@ async function loadLog(file){
     for(const line of lines)reader.line(line);
   }
   if(rest)reader.line(rest);
-  if(!reader.sessions.length)throw Error('No complete VODKA timing windows found. Use launcher.log after playing for at least a few seconds.');
+  if(!reader.sessions.length)throw Error('No complete runtime timing windows found. Use launcher.log after playing for at least a few seconds.');
   return reader.sessions;
 }
 function aggregate(run,skip=0,seconds=Infinity){
@@ -231,6 +245,7 @@ function measureRoute(run,skip,seconds){
   const values=[];let start=null,end=null,previous=touching[0].start,limit=null,min=Infinity,pressure=0;
   for(const w of touching){
     if(w.start!==previous||!w.raw||w.raw.dropped!==0||w.fgOrNr!==false||!w.memory.length||!w.pressure.length||
+       (w.raw.budgetSamples!==undefined&&w.raw.budgetSamples!==w.frames)||
        w.memory.some(v=>!Number.isFinite(v)||v<0)||w.pressure.some(v=>!Number.isFinite(v)||v<0))
       throw Error('Unsafe or missing evidence in an overlapping route window (FG/NR, drops, memory or timing).');
     if(!Number.isSafeInteger(w.raw.limit)||w.raw.limit<=0||(limit!==null&&w.raw.limit!==limit))
@@ -358,7 +373,7 @@ function render(){
     ['Longest frame','worst',1,' ms',true],['Logged hitches','hitches',0,''],
     ['Hitches per minute','perMin',2,'',true],['Hitch threshold','limit',0,' ms'],
     ['DLSS pause events','pauses',0,''],['Lowest reported VRAM headroom','min',0,' MiB'],
-    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped draws','drops',0,''],
+    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped commands','drops',0,''],
     ['Partial textures limited to ready levels','clamped',0,''],['Unusable replacements withheld','kept',0,'']
   ]){
     const value=d=>d.limit===0&&['perMin','hitches'].includes(key)?null:d[key];

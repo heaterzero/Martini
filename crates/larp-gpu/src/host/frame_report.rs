@@ -7,9 +7,43 @@ pub(super) fn sort_for_summary(times: &mut [u32], steps: &mut Vec<u32>) {
     steps.sort_unstable();
 }
 
+/// Accumulate on the same present boundaries as the raw interval vector.
+/// A missing reading stays visible in the count. Never carry a prior
+/// window's minimum forward to fill a gap.
+#[derive(Default)]
+pub(super) struct Health {
+    pub(super) samples: usize,
+    pub(super) min_room: Option<i64>,
+    pub(super) peak_pressure: u32,
+    pub(super) indirect: u64,
+}
+
+impl Health {
+    pub(super) fn sample(&mut self, room: Option<i64>, pressure: u32) {
+        self.peak_pressure = self.peak_pressure.max(pressure);
+        if let Some(mb) = room {
+            self.samples += 1;
+            self.min_room = Some(self.min_room.map_or(mb, |v| v.min(mb)));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_window_preserves_gaps_peak_pressure_and_negative_headroom() {
+        let mut health = Health::default();
+        health.sample(Some(900), 0);
+        health.sample(None, 3);
+        health.sample(Some(-1), 1);
+        health.sample(Some(800), 0);
+        health.indirect = 1;
+        let flushed = std::mem::take(&mut health);
+        assert_eq!((flushed.samples, flushed.min_room, flushed.peak_pressure, flushed.indirect), (3, Some(-1), 3, 1));
+        assert_eq!((health.samples, health.min_room, health.peak_pressure, health.indirect), (0, None, 0, 0));
+    }
 
     #[test]
     fn reuse_preserves_original_neighbor_deltas_and_discards_old_steps() {

@@ -2470,6 +2470,7 @@ mod state {
         let _zone = larp_tracy::zone_fine!("list: mesh dispatch");
         super::count_draw();
         if indirect != 0 {
+            super::INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!("mesh dispatches: an indirect one dropped (said once)"));
             return;
@@ -2518,6 +2519,7 @@ extern "system" fn execute_indirect(
     let _zone = larp_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
     let Some((stride, args)) = crate::signature::layout(signature) else {
+        INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return;
     };
     let buffer = |resource, offset| {
@@ -2530,6 +2532,7 @@ extern "system" fn execute_indirect(
     let source = buffer(arguments, offset);
     let counter = buffer(count, count_offset);
     let mut ran = false;
+    let mut reason = "unsupported signature";
     if let [[kind, ..]] = args {
         const DISPATCH: u32 = 2;
         const DISPATCH_SINGLE: u32 = 105;
@@ -2538,6 +2541,7 @@ extern "system" fn execute_indirect(
         let records = source
             .filter(|_| count.is_null() || counter.is_some())
             .and_then(|src| crate::indirect::records(spec, src, counter));
+        reason = if records.is_some() { "execution refused" } else { "invalid buffers" };
         // A valid zero-count command reads no argument records and cannot
         // affect a query. In particular, offset == width needs no shadow.
         if max == 0 && records.is_some() {
@@ -2588,6 +2592,7 @@ extern "system" fn execute_indirect(
             width = ?source.map(|b| b.width),
             offset,
             counted = !count.is_null(),
+            reason,
             "indirect execution: dropped (said once per signature)"
         );
     }

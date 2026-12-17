@@ -122,3 +122,30 @@ test('partial route windows do not conceal drops, missing memory, or paused FG',
   assert.equal(a.edgeBeforeUs,10000);assert.equal(a.edgeAfterUs,15000);
   assert.equal(a.duration,110.025);assert.equal(a.frames,4401);
 });
+
+function logV2({count=120,room=503,peak=2,indirect=0}={}) {
+  const samples=Array(120).fill(25000);
+  return play+'Wine calibration runtime: fg_or_nr=0\n'+
+    'frame report v2: dropped=0 indirect='+indirect+' budget_samples='+count+
+    ' min_headroom_mb='+room+' peak_pressure='+peak+' hitch_ms=65 samples_us=['+
+    samples.join(', ')+']\n'+line(120,3000000,25,25);
+}
+test('v2 measures every sampled interval without a separate 900-frame memory log',async()=>{
+  const [s]=await read(logV2());
+  const report=measureRoute(s,0,3);
+  assert.deepEqual([report.fps,report.min,report.pressure,report.drops],[40,503,2,0]);
+});
+test('v2 retains indirect losses and rejects missing evidence even with a legacy memory line',async()=>{
+  for(const opts of [{indirect:1},{count:119},{count:0,room:'unknown'},{room:-1}]){
+    const [s]=await read(logV2(opts).replace('frame report v2:', 'card memory summary min_headroom_mb=500 level=0\nframe report v2:'));
+    assert.equal(aggregate(s).drops,opts.indirect??0);
+    assert.throws(()=>measureRoute(s,0,3),/Unsafe/);
+  }
+});
+test('invalid v2 counters and torn raw lines never qualify',async()=>{
+  for(const opts of [{count:121},{count:1,room:'unknown'},{count:0},{peak:5},{indirect:'9007199254740992'}]){
+    const [s]=await read(logV2(opts));
+    assert.equal(s.bad,1);
+    assert.throws(()=>measureRoute(s,0,3));
+  }
+});

@@ -223,6 +223,18 @@ pub(crate) fn figures() -> Option<Figures> {
     look().0
 }
 
+/// Capture only a current, already sampled DXGI reading. A profiling
+/// window must never query the driver again or stall behind another reader.
+pub(crate) fn sampled_headroom_mb() -> Option<i64> {
+    let l = LOOK.try_lock().ok()?;
+    // A slow frame may exceed the inter-query hold time. Match its token.
+    if l.at.is_none() || l.frame != crate::frame::current() {
+        return None;
+    }
+    let f = pressure_figures(l.figures)?;
+    Some(((i128::from(f.budget) - i128::from(f.used)) >> 20) as i64)
+}
+
 /// The texture detail the player asked for (`larp_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
 /// streamed texture is asked for, 0 to 2. The title's own band choice is
