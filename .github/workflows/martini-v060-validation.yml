@@ -52,6 +52,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test profile identity and packaging guards
+        shell: powershell
+        run: .\scripts\tests\pgo.ps1
       - name: Verify stock shader replacements
         run: .\scripts\verify-stock-shaders.ps1
       - name: Validate runtime and cache compatibility (no release package)

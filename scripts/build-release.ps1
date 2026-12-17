@@ -30,8 +30,8 @@ With -SkipBuild the staged Windows executables provide the identity.
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .PARAMETER UseVerifiedStockShaders
 Uses the exact verified stock replacement pack instead of newly compiled shader
-outputs. Only allowed for the pinned, unchanged shader tree in a clean normal
-build. The executable is still built and checked normally. A changed shader
+outputs. Requires a clean, pinned shader tree in every build. PGO training
+and optimization must use the same shader source. The executable is still built and checked normally. A changed shader
 source or retired policy requires a new reviewed stock pack.
 .PARAMETER PgoMode
 Normal is the original release. Generate builds a training runtime; Use merges
@@ -199,7 +199,7 @@ if (-not $AllowDirty) {
 # A stock-pack build is an explicit, reproducible packaging mode, not a
 # waiver of the shader compatibility test or a way to hide source changes.
 if ($UseVerifiedStockShaders) {
-    if ($AllowDirty -or $PgoMode -ne 'Normal') { throw 'Verified stock packaging requires a clean normal build.' }
+    if ($AllowDirty) { throw 'Verified stock packaging requires a clean build.' }
     & (Join-Path $repo 'scripts\verify-stock-shaders.ps1') -Root $repo
 }
 
@@ -209,7 +209,8 @@ $runtimeFlags = @('-C', 'target-cpu=x86-64-v3')
 $pgo = $null
 if ($PgoMode -ne 'Normal') {
     . (Join-Path $PSScriptRoot 'pgo.ps1')
-    $pgo = Initialize-Pgo $repo $commit $targetTriple $PgoMode $PgoSession
+    $shaderMode = if ($UseVerifiedStockShaders) { 'verified-stock' } else { 'compiled' }
+    $pgo = Initialize-Pgo $repo $commit $targetTriple $PgoMode $PgoSession $shaderMode
     $runtimeFlags += $pgo.Flags
 }
 

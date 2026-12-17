@@ -4,6 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][ValidateSet('Prepare','Train','Optimize')][string]$Phase,
+    [switch]$UseVerifiedStockShaders,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$Session = 'city'
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,7 @@ Push-Location -LiteralPath $repo
 try {
     if ($Phase -eq 'Prepare') {
         if (Test-Path -LiteralPath $training) { throw "Training directory already exists: $training. Choose a new session." }
-        & $builder -SkipInstaller -PgoMode Generate -PgoSession $Session
+        & $builder -SkipInstaller -PgoMode Generate -PgoSession $Session -UseVerifiedStockShaders:$UseVerifiedStockShaders
         $zip = Join-Path $repo "dist\pgo-generate-$Session\vodka-win64.zip"
         if (!(Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Training archive missing.' }
         New-Item -ItemType Directory -Path $training | Out-Null
@@ -47,19 +48,20 @@ try {
         if (Get-Process -Name 'vodka','vodka-launcher' -ErrorAction SilentlyContinue) { throw 'Close all Wine/VODKA game and launcher processes first.' }
         if ($Phase -eq 'Train') {
             Write-Host 'Play representative city, highway, nighttime and interior scenes; then close the game and launcher normally. No benchmark claims from the instrumented build.'
-            $before=@(Get-ChildItem -LiteralPath $raw -Filter '*.profraw' | ForEach-Object { $_.Name })
+            $runId = [guid]::NewGuid().ToString('N')
             $old=$env:LLVM_PROFILE_FILE
             try {
-                $env:LLVM_PROFILE_FILE=Join-Path $raw (([guid]::NewGuid().ToString('N'))+'-%m-%p.profraw')
-                Start-Process -FilePath $launcher -WorkingDirectory $training -Wait
+                $env:LLVM_PROFILE_FILE=Join-Path $raw ($runId+'-%m-%p.profraw')
+                $process = Start-Process -FilePath $launcher -WorkingDirectory $training -Wait -PassThru
+                if ($process.ExitCode -ne 0) { throw 'Training launcher failed. Inspect the runtime log before retrying.' }
             } finally { if ($null -eq $old) { Remove-Item Env:LLVM_PROFILE_FILE -ErrorAction SilentlyContinue } else { $env:LLVM_PROFILE_FILE=$old } }
-            $new=@(Get-ChildItem -LiteralPath $raw -Filter '*.profraw' | Where-Object { $_.Name -notin $before -and $_.Length -gt 0 })
+            $new=@(Get-ChildItem -LiteralPath $raw -File -Filter "$runId-*.profraw" | Where-Object { $_.Length -gt 0 -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
             if ($new.Count -eq 0) { throw 'No new nonempty profile. Inspect the runtime log; do not optimize this session yet.' }
             Write-Host "$($new.Count) new profile files. Verify a clean game exit and the final profile-write log before Optimize."
         } else {
             Write-Host 'Only use completed profiles from normal exits. Raw files alone do not prove valid training.'
             if ((Read-Host 'Have you verified clean exits and successful final profile writes? Type YES') -cne 'YES') { throw 'Optimization cancelled; no files changed.' }
-            & $builder -SkipInstaller -PgoMode Use -PgoSession $Session
+            & $builder -SkipInstaller -PgoMode Use -PgoSession $Session -UseVerifiedStockShaders:$UseVerifiedStockShaders
             Write-Host "Candidate archive: $repo\dist\pgo-use-$Session\vodka-win64.zip"
             Write-Host 'Extract separately and benchmark against the normal build at matched settings. Do not overwrite the normal executable.'
         }
