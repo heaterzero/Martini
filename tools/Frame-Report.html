@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Frame report · VODKA fork</title>
+<title>Frame report · Martini</title>
 <style>
 :root{color-scheme:dark;--base:#0d1014;--card:#151a20;--line:#2c323c;--gray:#a3aebc;--a:#c4f784;--b:#77cfff;--warn:#ffd2a9}
 *{box-sizing:border-box}body{background:var(--base);color:#ecf0f6;font:15px/1.5 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
@@ -28,7 +28,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 @media(max-width:740px){.grid{grid-template-columns:1fr;gap:10px}.metrics{grid-template-columns:1fr 1fr}.metric{border-bottom:1px solid var(--line);padding:14px}.pane,.box{padding:15px}.plot{height:190px}h1{margin-top:20px}td,th{font-size:12px}.metric em{font-size:24px}}
 </style>
 <main>
-<header><div class="brand"><svg width="35" height="24" viewBox="0 0 35 24" aria-hidden="true"><path d="m1 2 11 20h6L7 2h-6Zm13 0 6 11L26 2H14Zm12 20 8-14h-6l-8 14Z" fill="currentColor"/></svg> VODKA &nbsp;/&nbsp; DEVELOPMENT FORK</div><span class="status">Local only · No uploads</span></header>
+<header><div class="brand"><svg width="35" height="24" viewBox="0 0 35 24" aria-hidden="true"><path d="M1 2h33L19 14v6h6v2H10v-2h6v-6Z" fill="currentColor"/></svg> MARTINI &nbsp;/&nbsp; PERFORMANCE</div><span class="status">Local only · No uploads</span></header>
 <h1>Frame report</h1>
 <p>Find the slowest frames in a run, then compare the same route after a change.</p>
 <div class="grid" id="inputs"></div>
@@ -61,13 +61,15 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <p>Frame rate uses the title’s present intervals. Generated display frames are excluded. Hitch and DLSS pause counts cover logged events only.</p>
 <p id="coverage"></p>
 </section>
+<section id="diagnostics" class="box" hidden></section>
 <section id="hitches" class="box"></section>
 </div>
 <footer><details><summary>How to read the numbers</summary>
 <p>The two texture counts show interventions by the streaming guard. Withheld chains include first uploads refused in Strict mode; they do not necessarily retain an earlier texture. A dash means the counters were unavailable. A count alone cannot tell you whether a flicker was visible.</p>
 <p>Average FPS uses the total interval count divided by elapsed time. The chart’s p99 comes from each window. A run-wide p99 and 1% low need verified raw samples from every selected window. The 1% low is the reciprocal of the mean duration of the slowest 1% of intervals, rounded up to a whole number of frames, with at least 100 samples.</p>
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
-<p>Version 2 includes per-window VRAM headroom, peak pressure and indirect command drops. Missing samples block route validation. Legacy memory summaries cover their own periods. Minimum headroom can be negative when usage exceeds the effective budget. A DLSS pause marks a transition, so its count cannot tell you how long generation was off. Timing counters can overlap.</p>
+<p>Version 2 includes per-window VRAM headroom, peak pressure and indirect command drops. Missing samples block route validation. Legacy memory summaries cover their own periods. The fixed 65 ms and 100 ms rates count raw intervals at or above each threshold, regardless of hitch logging. A 100 ms interval counts toward both rates.</p>
+<p>Command warnings may appear only once per signature. The breakdown uses exact counters when available. Reset time includes the callback. A direct present means the swap chain returned success. A delegated frame only confirms that a frame generation path handled presentation. Neither measures when the image reached the monitor.</p>
 <p>Stock v0.7.1 reports long frames after startup at 65 ms by default. Changing <code>LARP_HITCH_MS</code> changes which events appear. On this fork, set <code>LARP_LOG_FRAME_SAMPLES=1</code> before launch for detailed timing. Unfinished windows at exit are excluded. No log contents leave this page.</p>
 </details></footer>
 </main>
@@ -79,10 +81,44 @@ function fields(line){
   for(const m of line.matchAll(/\b([a-z_]+)=(-?\d+(?:\.\d+)?)(?=\s|$|,)/g)) map[m[1]]=Number(m[2]);
   return map;
 }
+function readLosses(s){
+  const m=s.match(/command drops v1: direct=(\d+) indirect=(\d+) reasons=\[([A-Za-z0-9=,]*)\]\s*$/);
+  if(!m)return null;
+  const direct=Number(m[1]),indirect=Number(m[2]);
+  if(!Number.isSafeInteger(direct+indirect)||direct+indirect===0)return null;
+  const reasons=new Map();
+  let total=0;
+  for(const pair of m[3]?m[3].split(','):[]){
+    const part=pair.match(/^([A-Z][A-Za-z]{0,47})=([1-9]\d*)$/);
+    if(!part||reasons.has(part[1])||!Number.isSafeInteger(+part[2]))return null;
+    reasons.set(part[1],+part[2]);
+    total+=+part[2];
+  }
+  return total===indirect?{direct,indirect,reasons}:null;
+}
+function readTransition(s){
+  const m=s.match(/upscaler transition v1: id=(\d+) present=(direct|delegated) request_to_reset_ms=(\d+|unknown) callback_ms=(\d+) reset_to_present_ms=(\d+)\s*$/);
+  if(!m||![+m[1],+m[4],+m[5]].every(Number.isSafeInteger)||+m[1]===0||+m[4]>+m[5])return null;
+  const request=m[3]==='unknown'?null:+m[3];
+  if(request!==null&&!Number.isSafeInteger(request+Number(m[5])))return null;
+  return {id:+m[1],kind:m[2],request,callback:+m[4],elapsed:+m[5]};
+}
+function fixedRates(values,us){
+  let n65=0,n100=0;
+  for(const dt of values){
+    if(dt>=65000)n65++;
+    if(dt>=100000)n100++;
+  }
+  return {hitches65PerMin:n65*60e6/us,hitches100PerMin:n100*60e6/us};
+}
 function makeReader(){
   const sessions=[];
   let run,pending,raw;
-  function resetWindow(){ pending={events:[],pauses:0,memory:[],pressure:[],tails:null,fgOrNr:null};raw=null }
+  function resetWindow(){
+    pending={events:[],pauses:0,memory:[],pressure:[],tails:null,fgOrNr:null,
+      losses:[],dropWarnings:0,transitions:[],resetSeen:false};
+    raw=null;
+  }
   function begin(id=''){
     run={id,windows:[],elapsed:0,bad:0,date:''};
     resetWindow();
@@ -121,7 +157,23 @@ function makeReader(){
       else run.id=id[1];
       return;
     }
-    if(s.includes('frame report v')){
+    if(s.includes('command drops v')){
+      const counts=readLosses(s);
+      if(counts)pending.losses.push(counts);else run.bad++;
+    } else if(s.includes('indirect execution: dropped (said once per signature)')||
+              s.includes('mesh dispatches: an indirect one dropped (said once)')){
+      pending.dropWarnings++;
+    } else if(s.includes('upscaler transition v')){
+      const transition=readTransition(s);
+      if(transition)pending.transitions.push(transition);else run.bad++;
+      pending.resetSeen=true;
+    } else if(s.includes("upscaler: the settings' choice taken at the title's frame reset")||
+              s.includes('upscaler: reset callback to next counted present')){
+      pending.resetSeen=true;
+    } else if(s.includes('frame timing: Frame Warp enabled in this window')||
+              /frame warp .*telemetry\b.*\bwarped=[1-9]\d*\b/i.test(s)){
+      run.warpConflict=true;
+    } else if(s.includes('frame report v')){
       if(raw)run.bad++;
       const v2=s.match(/frame report v2: dropped=(\d+) indirect=(\d+) budget_samples=(\d+) min_headroom_mb=(-?\d+|unknown) peak_pressure=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
       const v1=s.match(/frame report v1: dropped=(\d+) hitch_ms=(\d+) samples_us=\[([\d, ]+)\]\s*$/);
@@ -130,7 +182,7 @@ function makeReader(){
       if(m){
         const values=m.at(-1).split(',').map(v=>/^\s*\d{1,10}\s*$/.test(v)?Number(v):NaN);
         const dropped=+m[1]+(v2?+m[2]:0), limit=+m.at(-2);
-        if(values.every(v=>v>=0&&v<=4294967295)&&Number.isSafeInteger(dropped)&&Number.isSafeInteger(limit))
+        if(values.every(v=>v>0&&v<=4294967295)&&Number.isSafeInteger(dropped)&&Number.isSafeInteger(limit))
           raw={values,dropped,limit};
         if(raw&&v2){
           const count=+m[3], room=m[4]==='unknown'?null:+m[4], peak=+m[5];
@@ -152,6 +204,11 @@ function makeReader(){
         run.bad++;resetWindow();return;
       }
       const frames=+m[1], us=+m[4];
+      if(raw&&pending.losses.length){
+        const direct=pending.losses.reduce((n,l)=>n+l.direct,0);
+        const indirect=pending.losses.reduce((n,l)=>n+l.indirect,0);
+        if(raw.indirect!==indirect||raw.dropped!==direct+indirect)run.bad++;
+      }
       if(raw&&(raw.values.length!==frames||raw.values.reduce((a,b)=>a+b,0)!==us)){
         run.bad++;raw=null;
       }
@@ -214,9 +271,15 @@ function aggregate(run,skip=0,seconds=Infinity){
   const min=windows.flatMap(w=>w.memory).reduce((a,b)=>a==null?b:Math.min(a,b),null);
   const pressure=windows.flatMap(w=>w.pressure).reduce((a,b)=>a==null?b:Math.max(a,b),null);
   const exact=run.bad===0&&windows.every(w=>w.raw!==null);
-  let low=null,p99=null,drops=null,limit=null;
+  let low=null,p99=null,drops=null,limit=null,rates={hitches65PerMin:null,hitches100PerMin:null};
+  const losses=windows.flatMap(w=>w.losses);
+  const reasons=new Map();
+  for(const loss of losses)for(const [key,n] of loss.reasons)reasons.set(key,(reasons.get(key)??0)+n);
+  const transitions=windows.flatMap(w=>w.transitions);
+  const indirect=exact&&windows.every(w=>w.raw.indirect!==undefined)?total(w=>w.raw.indirect):null;
   if(exact){
     const values=windows.flatMap(w=>w.raw.values).sort((a,b)=>b-a);
+    rates=fixedRates(values,us);
     drops=total(w=>w.raw.dropped);
     if(windows.every(w=>w.raw.limit===windows[0].raw.limit))limit=windows[0].raw.limit;
     if(frames>=100){
@@ -230,7 +293,9 @@ function aggregate(run,skip=0,seconds=Infinity){
     hitches:events.length,perMin:events.length*60e6/us,pauses:total(w=>w.pauses),
     clamped:windows.every(w=>w.tails)?total(w=>w.tails.clamped):null,
     kept:windows.every(w=>w.tails)?total(w=>w.tails.kept):null,
-    min,pressure,low,p99,drops,limit,exact,bad:run.bad};
+    min,pressure,low,p99,drops,indirect,limit,exact,bad:run.bad,...rates,
+    reasons,transitions,dropWarnings:total(w=>w.dropWarnings),
+    loggedDirect:losses.reduce((n,l)=>n+l.direct,0),resetWindows:total(w=>Number(w.resetSeen))};
 }
 // Diagnostic present-interval proxy, not an authenticated game-frame stream.
 // Include every complete observed interval intersecting [from,to); never
@@ -244,10 +309,11 @@ function measureRoute(run,skip,seconds){
     throw Error('Missing route coverage.');
   const values=[];let start=null,end=null,previous=touching[0].start,limit=null,min=Infinity,pressure=0;
   for(const w of touching){
-    if(w.start!==previous||!w.raw||w.raw.dropped!==0||w.fgOrNr!==false||!w.memory.length||!w.pressure.length||
+    if(w.start!==previous||!w.raw||w.raw.dropped!==0||w.dropWarnings||w.losses.length||w.resetSeen||
+       w.fgOrNr!==false||!w.memory.length||!w.pressure.length||
        (w.raw.budgetSamples!==undefined&&w.raw.budgetSamples!==w.frames)||
        w.memory.some(v=>!Number.isFinite(v)||v<0)||w.pressure.some(v=>!Number.isFinite(v)||v<0))
-      throw Error('Unsafe or missing evidence in an overlapping route window (FG/NR, drops, memory or timing).');
+      throw Error('Unsafe or missing evidence in an overlapping route window (FG/NR, drops, resets, memory or timing).');
     if(!Number.isSafeInteger(w.raw.limit)||w.raw.limit<=0||(limit!==null&&w.raw.limit!==limit))
       throw Error('Missing or inconsistent hitch threshold.');
     limit=w.raw.limit;min=Math.min(min,...w.memory);pressure=Math.max(pressure,...w.pressure);
@@ -261,15 +327,15 @@ function measureRoute(run,skip,seconds){
     if(at!==w.end)throw Error('Inconsistent timing window.');
     previous=w.end;
   }
-  if(run.fgConflict||values.length<100||start===null||end===null||start>from||end<to)
-    throw Error('Incomplete route timing or contradictory FG evidence.');
+  if(run.fgConflict||run.warpConflict||values.length<100||start===null||end===null||start>from||end<to)
+    throw Error('Incomplete route timing or contradictory FG or Frame Warp evidence.');
   const us=end-start,sorted=[...values].sort((a,b)=>a-b),k=Math.ceil(values.length/100);
   const hitches=values.filter(dt=>dt>=limit*1000).length;
   return {start,end,requestedStart:from,requestedEnd:to,edgeBeforeUs:from-start,edgeAfterUs:end-to,
     frames:values.length,duration:us/1e6,fps:values.length*1e6/us,
     low:k*1e6/sorted.slice(-k).reduce((a,b)=>a+b,0),p99:sorted[Math.round((sorted.length-1)*.99)]/1000,
     p95:sorted[Math.round((sorted.length-1)*.95)]/1000,worst:sorted.at(-1)/1000,
-    hitches,perMin:hitches*60e6/us,min,pressure,drops:0,limit,exact:true,bad:0,
+    hitches,perMin:hitches*60e6/us,...fixedRates(values,us),min,pressure,drops:0,limit,exact:true,bad:0,
     measurementKind:'title-present-interval-proxy',values};
 }
 
@@ -354,6 +420,9 @@ function render(){
   if(b&&Math.abs(a.duration-b.duration)>Math.max(6,.1*Math.min(a.duration,b.duration)))notes.push('The selected runs differ in length. Match the same route before comparing.');
   if(b&&a.limit!==null&&b.limit!==null&&a.limit!==b.limit)notes.push('The two hitch thresholds differ. Avoid comparing event counts.');
   if(current.some(d=>d.bad))notes.push('A malformed report was found. Check the original log for gaps.');
+  if(current.some(d=>d.dropWarnings||d.drops>0||d.reasons.size||d.loggedDirect))notes.push('Commands were dropped. Review the affected run before comparing performance.');
+  if(current.some(d=>d.resetWindows))notes.push('The selection includes an upscaler reset. Measure gameplay separately.');
+  if(current.some(d=>d.run.warpConflict))notes.push('Frame Warp was enabled in this session.');
   if(current.some(d=>d.limit===0))notes.push('Hitch logging was disabled for a selected run.');
   $('#warning').textContent=notes.join(' ');
   const metrics=$('#metrics');metrics.replaceChildren();
@@ -372,8 +441,11 @@ function render(){
     ['Average FPS','fps',2,'',true],['1% low FPS','low',2,'',true],['Run p99','p99',2,' ms',true],
     ['Longest frame','worst',1,' ms',true],['Logged hitches','hitches',0,''],
     ['Hitches per minute','perMin',2,'',true],['Hitch threshold','limit',0,' ms'],
+    ['Intervals ≥ 65 ms per minute','hitches65PerMin',2,'',true],
+    ['Intervals ≥ 100 ms per minute','hitches100PerMin',2,'',true],
     ['DLSS pause events','pauses',0,''],['Lowest reported VRAM headroom','min',0,' MiB'],
-    ['Highest reported texture pressure','pressure',0,' / 4'],['Dropped commands','drops',0,''],
+    ['Highest reported texture pressure','pressure',0,' / 4'],['Reported drops','drops',0,''],
+    ['Indirect drops in raw samples','indirect',0,''],
     ['Partial textures limited to ready levels','clamped',0,''],['Unusable replacements withheld','kept',0,'']
   ]){
     const value=d=>d.limit===0&&['perMin','hitches'].includes(key)?null:d[key];
@@ -384,6 +456,25 @@ function render(){
   $('#coverage').textContent=current.some(d=>!d.exact)?
     'A dash means data is unavailable. Stock logs lack individual intervals and exact dropped-draw totals. Use the same hitch threshold for both runs.':
     'Sample counts and elapsed microseconds match the runtime summaries. Run p99 and 1% low need at least 100 intervals.';
+  const details=$('#diagnostics');
+  details.replaceChildren();
+  for(const d of current){
+    if(d.dropWarnings||d.loggedDirect||d.reasons.size||d.indirect>0){
+      details.append(el('h2','Run '+d.key+' · Command losses'));
+      if(d.dropWarnings)details.append(el('p',d.dropWarnings+' warning(s) appeared. Repeated warnings can be suppressed.'));
+      if(d.loggedDirect)details.append(el('p','Direct draws or dispatches dropped · '+d.loggedDirect));
+      for(const [reason,count] of d.reasons)details.append(el('p',reason.replace(/([a-z])([A-Z])/g,'$1 $2')+' · '+count));
+      if(d.indirect>0&&!d.reasons.size)details.append(el('p','The runtime recorded no breakdown for these indirect drops.'));
+    }
+    if(!d.transitions.length)continue;
+    const scroll=el('div','','scroll'),t=el('table','');
+    details.append(el('h2','Run '+d.key+' · Upscaler transitions'));
+    row(t,['Reset','Present path','Request to reset','Callback','Reset to present'],true);
+    for(const e of d.transitions)row(t,[String(e.id),e.kind,...[e.request,e.callback,e.elapsed].map(x=>fmt(x,0,' ms'))]);
+    scroll.append(t);details.append(scroll);
+    details.append(el('p','The callback is part of the reset interval. Delegated frames have no confirmed direct present.'));
+  }
+  details.hidden=!details.childElementCount;
   const box=$('#hitches');box.replaceChildren(el('h2','Longest logged hitches'));
   const labels={gpu_wait_ms:'GPU wait',pso_wait_ms:'Pipeline wait',prep_ms:'Preparation',pre_prep_ms:'Before prep',thin_wait_ms:'Translation wait',present_ms:'Present',dlssfg_ms:'DLSS FG',reflex_ms:'Reflex',frame_wait_ms:'Frame wait',heapfeed_ms:'Heap feed',copies_ms:'Copies',copyback_ms:'Copy back'};
   for(const d of current){

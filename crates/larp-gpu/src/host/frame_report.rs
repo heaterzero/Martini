@@ -16,6 +16,7 @@ pub(super) struct Health {
     pub(super) min_room: Option<i64>,
     pub(super) peak_pressure: u32,
     pub(super) indirect: u64,
+    pub(super) warp_enabled: bool,
 }
 
 impl Health {
@@ -40,7 +41,10 @@ mod tests {
         health.sample(Some(-1), 1);
         health.sample(Some(800), 0);
         health.indirect = 1;
+        health.warp_enabled = true;
         let flushed = std::mem::take(&mut health);
+        assert!(flushed.warp_enabled);
+        assert!(!health.warp_enabled);
         assert_eq!((flushed.samples, flushed.min_room, flushed.peak_pressure, flushed.indirect), (3, Some(-1), 3, 1));
         assert_eq!((health.samples, health.min_room, health.peak_pressure, health.indirect), (0, None, 0, 0));
     }

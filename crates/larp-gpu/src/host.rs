@@ -15809,6 +15809,9 @@ impl Meter {
         // standard report that follows. No per-present I/O or extra timer.
         if self.log_frame_samples {
             tracing::info!("Wine calibration runtime: fg_or_nr={}", u8::from(fg_or_nr));
+            if health.warp_enabled {
+                tracing::info!("frame timing: Frame Warp enabled in this window");
+            }
             tracing::info!(
                 "frame report v2: dropped={} indirect={} budget_samples={} min_headroom_mb={} peak_pressure={} hitch_ms={} samples_us={:?}",
                 dropped,
@@ -15866,6 +15869,7 @@ impl Meter {
             self.intervals.push(dt_us);
             if self.log_frame_samples {
                 self.interval_health.sample(crate::cardmem::sampled_headroom_mb(), crate::cardmem::pressure_level());
+                self.interval_health.warp_enabled |= crate::framewarp::active();
                 self.interval_fg_or_nr |= crate::dlssfg::asked() != 0 || crate::dlssfg::generated_each() != 0
                     || crate::xefg::on() || crate::dlss::nr::asked();
             }

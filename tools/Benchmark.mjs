@@ -16,7 +16,8 @@ export function summarize(runs) {
     const middle = Math.floor(xs.length/2);
     return { median: xs.length%2 ? xs[middle] : (xs[middle-1]+xs[middle])/2, min: xs[0], max: xs.at(-1) };
   };
-  return Object.fromEntries(['fps','low','p99','perMin','min','pressure','drops','clamped','kept'].map(k=>[k,metric(k)]));
+  return Object.fromEntries(['fps','low','p99','worst','perMin','hitches65PerMin','hitches100PerMin',
+    'min','pressure','drops','clamped','kept'].map(k=>[k,metric(k)]));
 }
 // Independent counters can overlap. Summaries are clues, not exclusive wall-clock attribution.
 const hitchFields=['present_ms','dlssfg_ms','prep_ms','pre_prep_ms','gpu_wait_ms','thin_wait_ms','reflex_ms','frame_wait_ms','heapfeed_ms','pso_wait_ms','copies_ms','copyback_ms'];

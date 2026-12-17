@@ -153,3 +153,14 @@ test('three-build release comparison requires native case and distinct verified 
   assert.equal(releaseComparison(a,u,b.map(r=>({...r,timingVerified:false})),m).recommendation.verdict,'hold');
   assert.equal(releaseComparison(a,u,group('martini-050',[24,25,26]),m).recommendation.verdict,'retain-baseline');
 });
+
+test('reports worst interval and fixed threshold rates across runs without estimating missing samples',()=>{
+  const a=runs([30,31,32]).map((r,i)=>({...r,worst:120+i,hitches65PerMin:4+i,hitches100PerMin:2}));
+  const b=runs([32,33,34],100).map(r=>({...r,worst:80,hitches65PerMin:2,hitches100PerMin:0}));
+  const result=compare(a,b);
+  assert.equal(result.difference.worst,-41);
+  assert.equal(result.difference.perMin,null);
+  assert.equal(result.difference.hitches65PerMin,-3);
+  assert.equal(result.difference.hitches100PerMin,-2);
+  assert.equal(compare(runs([30,31,32]),b).baseline.hitches100PerMin,null);
+});

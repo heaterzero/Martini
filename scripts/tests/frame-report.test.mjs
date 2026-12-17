@@ -149,3 +149,71 @@ test('invalid v2 counters and torn raw lines never qualify',async()=>{
     assert.throws(()=>measureRoute(s,0,3));
   }
 });
+
+const losses=(direct,indirect,reasons)=>`[stderr] WARN larp_gpu::host: command drops v1: direct=${direct} indirect=${indirect} reasons=[${reasons}]\n`;
+const reset=(id,kind,request,callback,elapsed)=>
+  `[stderr] INFO larp_gpu::dlss: upscaler transition v1: id=${id} present=${kind} request_to_reset_ms=${request} callback_ms=${callback} reset_to_present_ms=${elapsed}\n`;
+const beforeReport=(prefix,options)=>logV2(options).replace('frame report v2:',prefix+'frame report v2:');
+
+test('loss batches reconcile exactly once with the raw frame report, including multiple drains',async()=>{
+  const prefix=losses(1,2,'MissingPipeline=1,PrepareFailed=1')+losses(0,1,'PrepareFailed=1');
+  const [run]=await read(beforeReport(prefix,{indirect:3}).replace('dropped=0','dropped=1'));
+  const a=aggregate(run);
+  assert.deepEqual([a.bad,a.drops,a.indirect,a.loggedDirect],[0,4,3,1]);
+  assert.deepEqual(Array.from(a.reasons,([key,n])=>[key,n]),[['MissingPipeline',1],['PrepareFailed',2]]);
+  assert.throws(()=>measureRoute(run,0,3),/Unsafe/);
+  const [summary]=await read(play+losses(2,0,'')+line(100,3000000));
+  assert.equal(aggregate(summary).loggedDirect,2);
+  assert.equal(aggregate(summary).drops,null);
+});
+test('torn reason batches, duplicate reasons and inconsistent counts never qualify',async()=>{
+  for(const bad of [losses(0,2,'MissingList=1'),losses(0,2,'MissingList=1,MissingList=1'),
+      losses(1,0,'A=0'),losses(0,1,'MissingList=1'),losses(1,0,''),losses(0,0,''),
+      losses('9007199254740992',0,''),'command drops v1: direct=1\n']){
+    const [run]=await read(beforeReport(bad));
+    assert.ok(run.bad);
+    assert.throws(()=>measureRoute(run,0,3));
+  }
+});
+test('suppressed legacy warnings veto the affected window even with a reported zero',async()=>{
+  const warning='[stderr] WARN larp_gpu::list: indirect execution: dropped (said once per signature) stride=12 args=[[10, 0, 0, 0]] max=1\n';
+  const [run]=await read(beforeReport(warning)+logV2().slice(play.length));
+  assert.equal(aggregate(run).dropWarnings,1);
+  assert.throws(()=>measureRoute(run,0,3),/Unsafe/);
+  assert.equal(measureRoute(run,3,3).frames,120);
+});
+test('reset timing is scoped to the correct selection and delegated presents stay separate',async()=>{
+  const [run]=await read(beforeReport(reset(1,'direct',0,5,1100)+reset(2,'delegated','unknown',0,9))+logV2().slice(play.length));
+  const a=aggregate(run,0,3);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.transitions)),[
+    {id:1,kind:'direct',request:0,callback:5,elapsed:1100},
+    {id:2,kind:'delegated',request:null,callback:0,elapsed:9}]);
+  assert.throws(()=>measureRoute(run,0,3),/Unsafe/);
+  assert.equal(aggregate(run,3,3).transitions.length,0);
+  assert.equal(measureRoute(run,3,3).fps,40);
+  for(const broken of [reset(0,'direct',1,0,0),reset(9,'direct',3,30,20),reset(2,'bad',0,1,1)]){
+    const [bad]=await read(beforeReport(broken));
+    assert.equal(bad.bad,1);
+  }
+});
+test('observed warp activity blocks a clean comparison only in that session',async()=>{
+  const [enabled]=await read(beforeReport('frame timing: Frame Warp enabled in this window\n'));
+  assert.throws(()=>measureRoute(enabled,0,3),/Warp/);
+  const [warped,clean]=await read(beforeReport('frame warp (Reflex 2): telemetry gpu_us=2 warped=3 first_person=false\n')+
+    beforeReport('frame warp (Reflex 2): telemetry gpu_us=0 warped=0 first_person=false\n'));
+  assert.throws(()=>measureRoute(warped,0,3),/Warp/);
+  assert.equal(measureRoute(clean,0,3).frames,120);
+});
+test('fixed thresholds include exact boundaries and ignore disabled hitch logging',async()=>{
+  const samples=[...Array(96).fill(20000),64999,65000,99999,100000];
+  const us=samples.reduce((a,b)=>a+b,0);
+  const record=limit=>play+'Wine calibration runtime: fg_or_nr=0\ncard memory summary min_headroom_mb=500 level=0\n'+
+    raw(samples,limit).replace('dropped=7','dropped=0')+line(100,us,100,100);
+  const [disabled,enabled]=await read(record(0)+record(75));
+  for(const data of [aggregate(disabled),measureRoute(enabled,0,us/1e6)]){
+    assert.equal(data.hitches65PerMin,3*60e6/us);
+    assert.equal(data.hitches100PerMin,60e6/us);
+  }
+  const [stock]=await read(play+line(100,us,100,100));
+  assert.equal(aggregate(stock).hitches65PerMin,null);
+});
