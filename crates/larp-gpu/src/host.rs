@@ -11439,10 +11439,17 @@ impl Host {
             // both queues once per reset, under the submission lock, before
             // touching descriptors or starting this submission. No pool,
             // view or slot lock is held while waiting for the relay.
+            let began = std::time::Instant::now();
             self.settle(&mut submitted, WHY_SYNC);
+            let settled = std::time::Instant::now();
             if let Some(keys) = crate::poolheap::reset_views() {
                 let slots = crate::descriptor::unmake_reset_views(&keys);
-                tracing::debug!(slots, "alias pool: cleared stale object views after a frame reset");
+                tracing::info!(
+                    slots,
+                    settle_us = settled.duration_since(began).as_micros() as u64,
+                    scan_us = settled.elapsed().as_micros() as u64,
+                    "alias pool: cleared stale object views after a frame reset"
+                );
             }
         }
         let behind = late && flying();
@@ -15836,6 +15843,7 @@ impl Meter {
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
+        crate::dlss::note_present_after_reset();
         let thresh = hitch_threshold_us();
         // The threshold is process-constant. With logging disabled no worker
         // records hitch time, so skip the exchanges and sharded draw scan too.

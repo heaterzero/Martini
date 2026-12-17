@@ -464,9 +464,26 @@ fn dlss_mip_scale(selected: u64, measured: Option<f32>) -> Option<f32> {
         .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
 }
 
+// Milliseconds plus one, so an event at the clock epoch is representable.
+// Coalesce only the diagnostic timestamp. Never suppress a title request.
+static LAST_RESET: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn note_present_after_reset() {
+    if LAST_RESET.load(Relaxed) != 0 {
+        let began = LAST_RESET.swap(0, Relaxed);
+        if began != 0 {
+            tracing::info!(
+                elapsed_ms = crate::host::now_ms().saturating_sub(began - 1),
+                "upscaler: reset callback to next counted present"
+            );
+        }
+    }
+}
+
 /// The title's frame reset is about to set its output and render size, the
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
+    let started = crate::host::now_ms();
     SIZES.store(0, Relaxed);
     crate::slotfree::frame_reset();
     crate::rr::reset_guides(None);
@@ -474,6 +491,9 @@ pub fn resetting() {
     let active = wanted() && NOT_USED.get().is_none() && upscaler_of(asked) != OWN;
     crate::mip_bias::set_scale(active.then(|| f32::from_bits(asked as u32)));
     let was = TAKEN.swap(asked, Relaxed);
+    if was != NOT_TAKEN {
+        LAST_RESET.store(started.saturating_add(1), Relaxed);
+    }
     if was != asked {
         tracing::info!(
             upscaler = name(upscaler_of(asked)),
@@ -1106,6 +1126,7 @@ impl Drop for Feature {
 
 /// A context the title made.
 struct Context {
+    created_at: std::time::Instant,
     flags: u32,
     max_render: [u32; 2],
     max_upscale: [u32; 2],
@@ -1259,6 +1280,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         _ => (None, None, FFX_OK),
     };
     let ctx = Context {
+        created_at: std::time::Instant::now(),
         flags: read(desc, 0x10),
         max_render: [read(desc, 0x14), read(desc, 0x18)],
         max_upscale: [read(desc, 0x1C), read(desc, 0x20)],
@@ -1295,10 +1317,11 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
         return FFX_PARAMETER;
     }
     // SAFETY: made by `create_context`; the title destroys it once.
+    let began = std::time::Instant::now();
     drop(unsafe { Box::from_raw(ctx.cast::<Context>()) });
     // SAFETY: the title's slot.
     unsafe { context.write(std::ptr::null_mut()) };
-    tracing::debug!("upscaler: the title destroyed its FidelityFX context");
+    tracing::info!(release_us = began.elapsed().as_micros() as u64, "upscaler: the title destroyed its FidelityFX context");
     FFX_OK
 }
 
@@ -1434,6 +1457,7 @@ fn make_feature(
 ) -> Option<Feature> {
     let FeatureRequest { render, output, quality, auto_exposure, packed } = request;
     let _zone = larp_tracy::zone!("upscaler: make the feature");
+    let began = std::time::Instant::now();
     let mut params = std::ptr::null_mut();
     // SAFETY: the export; it writes the map's pointer.
     let result = unsafe { (ngx.allocate)(&mut params) };
@@ -1536,6 +1560,7 @@ fn make_feature(
         flags = format_args!("{flags:#x}"),
         ray_reconstruction = packed.is_some(),
         packed_roughness = packed,
+        create_us = began.elapsed().as_micros() as u64,
         "DLSS: feature made"
     );
     Some(Feature {
@@ -2245,6 +2270,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     input = format_args!("{}x{}", render[0], render[1]),
                     output = format_args!("{}x{}", upscale[0], upscale[1]),
                     perf_quality = request.quality,
+                    context_age_us = ctx.created_at.elapsed().as_micros() as u64,
                     "DLSS: first frame evaluated"
                 );
             }

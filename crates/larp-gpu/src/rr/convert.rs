@@ -441,8 +441,8 @@ fn fill<T: Clone, E>(
         albedo,
         specular,
         normals,
-        hit: t.hit.clone().filter(|_| want[0]),
-        reactive: t.reactive.clone().filter(|_| want[1]),
+        hit: t.hit.as_ref().filter(|_| want[0]).cloned(),
+        reactive: t.reactive.as_ref().filter(|_| want[1]).cloned(),
     })
 }
 
@@ -499,9 +499,10 @@ fn create_texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) ->
 fn targets(device: &ID3D12Device, size: [u32; 2], want: [bool; 2]) -> Result<Outputs, String> {
     let mut held = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
     fill(&mut held.0, size, want, |guide| {
+        let began = std::time::Instant::now();
         let made = create_texture(device, size, guide.format());
         if made.is_ok() {
-            tracing::info!(?size, ?guide, "Ray Reconstruction: guide texture made");
+            tracing::info!(?size, ?guide, create_us = began.elapsed().as_micros() as u64, "Ray Reconstruction: guide texture made");
         }
         made
     })
@@ -842,6 +843,25 @@ mod tests {
         assert_eq!(made.len(), 5, "nothing made again for a hit distance that comes back");
         assert_eq!(again.hit, asked.hit);
         assert!(again.reactive.is_none());
+    }
+
+    #[test]
+    fn unused_optional_guides_keep_their_resources_without_cloning() {
+        struct Probe(bool);
+        impl Clone for Probe {
+            fn clone(&self) -> Self {
+                assert!(!self.0, "unused guide was cloned");
+                Probe(self.0)
+            }
+        }
+        let mut held = Some(Targets {
+            size: [960, 540],
+            guides: std::array::from_fn(|_| Probe(false)),
+            hit: Some(Probe(true)),
+            reactive: Some(Probe(true)),
+        });
+        let _ = fill(&mut held, [960, 540], [false, false], |_| -> Result<Probe, ()> { unreachable!() }).unwrap();
+        assert!(held.is_some_and(|t| t.hit.is_some() && t.reactive.is_some()));
     }
 
     #[test]
