@@ -70,7 +70,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
 <p>Version 2 includes per-window VRAM headroom, peak pressure and indirect command drops. Missing samples block route validation. Legacy memory summaries cover their own periods. The fixed 65 ms and 100 ms rates count raw intervals at or above each threshold, regardless of hitch logging. A 100 ms interval counts toward both rates.</p>
 <p>Command warnings may appear only once per signature. The breakdown uses exact counters when available. Reset time includes the callback. A direct present means the swap chain returned success. A delegated frame only confirms that a frame generation path handled presentation. Neither measures when the image reached the monitor.</p>
-<p>The GPU row describes the adapter that passed Martini’s startup checks. Mesh support and DXR tier describe capabilities. Ray tracing setup is reported separately for the session. A matching GPU model alone cannot establish the same physical card or driver.</p>
+<p>The GPU row identifies the adapter selected by the runtime. Mesh support and DXR tier describe capabilities. Ray tracing setup is reported separately for the session. Older logs can report the adapter without recording the startup checks. A matching GPU model alone cannot establish the same physical card or driver.</p>
 <p>Stock v0.7.1 reports long frames after startup at 65 ms by default. Changing <code>LARP_HITCH_MS</code> changes which events appear. On this fork, set <code>LARP_LOG_FRAME_SAMPLES=1</code> before launch for detailed timing. Unfinished windows at exit are excluded. No log contents leave this page.</p>
 </details></footer>
 </main>
@@ -112,8 +112,17 @@ function fixedRates(values,us){
   }
   return {hitches65PerMin:n65*60e6/us,hitches100PerMin:n100*60e6/us};
 }
+// Older runtimes emitted individual facts. Keep those distinct from the
+// startup checks, and allow a successful on-demand query to fill an unknown.
+function mergeGpu(run,facts){
+  const gpu=run.gpu??={};
+  for(const [key,value] of Object.entries(facts)){
+    if(gpu[key]===undefined||gpu[key]==='unknown')gpu[key]=value;
+    else if(value!=='unknown'&&value!==gpu[key])run.gpuError=true;
+  }
+}
 function graphicsIssue(run){
-  if(run.gpuError)return 'The GPU report was malformed or repeated.';
+  if(run.gpuError)return 'The GPU reports were malformed, repeated or inconsistent.';
   if(run.meshRejected)return 'A required mesh pipeline was refused.';
   if(run.rt==='failed')return 'Host ray tracing setup failed.';
   if(run.rt==='disabled')return 'Ray tracing was disabled with an empty scene.';
@@ -168,8 +177,21 @@ function makeReader(){
     }
     if(s.includes('Martini GPU v')){
       const m=s.match(/Martini GPU v1: vendor=([0-9a-f]{4,8}) device=([0-9a-f]{4,8}) memory=(uma|discrete|unknown) sm66=yes barriers=yes mesh=(yes|no|unknown) dxr=(unknown|\d{1,9}\.\d)\s*$/);
-      if(!m||run.gpu)run.gpuError=true;
-      else run.gpu={model:m[1]+':'+m[2],memory:m[3],mesh:m[4],dxr:m[5]};
+      if(!m||run.gpu?.checked)run.gpuError=true;
+      else mergeGpu(run,{model:m[1]+':'+m[2],memory:m[3],mesh:m[4],dxr:m[5],checked:true});
+    } else if(s.includes('host device: selected hardware adapter')){
+      const m=s.match(/host device: selected hardware adapter name="([^"\\\r\n]{1,128})" vendor=0x([0-9a-f]{4,8}) device=0x([0-9a-f]{4,8})\b/i);
+      if(m)mergeGpu(run,{name:m[1],model:(m[2]+':'+m[3]).toLowerCase()});
+    } else if(s.includes('Martini intelligence: actual adapter memory capabilities')){
+      const m=s.match(/memory_arch=Some\(\((true|false), (?:true|false)\)\)/);
+      if(m)mergeGpu(run,{memory:m[1]==='true'?'uma':'discrete'});
+    } else if(s.includes('host device: mesh shaders supported=')){
+      // Older runtimes reported false on a failed feature query.
+      const m=s.match(/host device: mesh shaders supported=(true|false)\s*$/);
+      if(m)mergeGpu(run,{mesh:m[1]==='true'?'yes':'unknown'});
+    } else if(s.includes("host ray tracing: the device's ray-tracing tier")){
+      const m=s.match(/\btier=(\d{1,9}\.\d)\s*$/);
+      if(m)mergeGpu(run,{dxr:m[1]==='0.0'?'unknown':m[1]});
     } else if(s.includes('host ray tracing: off, the title')){
       run.rt='failed';
     } else if(s.includes('host ray tracing: LARP_RT=off,')){
@@ -467,9 +489,10 @@ function render(){
   row(table,['Metric',...current.map(d=>'Run '+d.key),...(b?['B − A']:[])],true);
   if(current.some(d=>d.run.gpu||d.run.rt||d.run.meshRejected)){
     const textRow=(label,fn)=>row(table,[label,...current.map(d=>fn(d.run)??'—'),...(b?['—']:[])]);
+    if(current.some(d=>d.run.gpu?.name))textRow('Selected GPU',r=>r.gpu?.name);
     textRow('GPU vendor and device ID',r=>r.gpu?.model);
     textRow('Memory architecture',r=>({uma:'Unified',discrete:'Discrete',unknown:'Unknown'})[r.gpu?.memory]);
-    textRow('SM 6.6 and enhanced barriers',r=>r.gpu?'Passed':null);
+    textRow('SM 6.6 and enhanced barriers',r=>r.gpu?.checked?'Passed':null);
     textRow('Mesh shader support',r=>r.gpu?.mesh);
     textRow('DXR tier',r=>r.gpu?.dxr==='0.0'?'Unsupported':r.gpu?.dxr);
     textRow('Ray tracing setup',r=>({ready:'Ready',failed:'Failed',disabled:'Disabled'})[r.rt]??'Unconfirmed');

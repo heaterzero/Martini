@@ -159,6 +159,29 @@ const gpu='[stderr] INFO larp_gpu::host: Martini GPU v1: vendor=10de device=0012
 const ready="host ray tracing: on, the triangles' positions are copied into a pool mb=64\n";
 const failed="host ray tracing: off, the title's build, rehydrate and copy calls make no structures\n";
 const rayDrop='host ray tracing: a program translated with ray queries is dispatched before the host side is ready\n';
+const adapter='host device: selected hardware adapter name="Fixture GPU" vendor=0x10de device=0x0012 vram_mib=16050 rdna2=false\n';
+const legacyFacts=adapter+
+ 'Martini intelligence: actual adapter memory capabilities (capacity, not budget) memory_arch=Some((false, false)) shared_memory_mib=16212\n'+
+ 'host device: mesh shaders supported=true\n'+
+ "host ray tracing: the device's ray-tracing tier tier=1.2\n";
+test('existing host diagnostics confirm individual facts without inventing startup checks',async()=>{
+  const [legacy,newer,failedQuery]=await read(beforeReport(legacyFacts+ready)+
+    beforeReport(adapter+gpu.replace('mesh=yes dxr=1.1','mesh=unknown dxr=unknown')+legacyFacts)+
+    beforeReport(legacyFacts.replace('supported=true','supported=false').replace('tier=1.2','tier=0.0')));
+  for(const r of [legacy,newer]){
+    assert.deepEqual([r.gpu.name,r.gpu.memory,r.gpu.mesh,r.gpu.dxr],['Fixture GPU','discrete','yes','1.2']);
+    assert.equal(measureRoute(r,0,3).gpuModel,'10de:0012');
+  }
+  assert.equal(legacy.gpu.checked,undefined);
+  assert.equal(newer.gpu.checked,true);
+  assert.deepEqual([failedQuery.gpu.mesh,failedQuery.gpu.dxr],['unknown','unknown']);
+});
+test('contradictory adapter identities, tiers and memory architectures cannot be combined',async()=>{
+  for(const conflicting of [adapter.replace('0x0012','0x0013'),legacyFacts,legacyFacts.replace('false, false','true, false').replace('tier=1.2','tier=1.1')]){
+    const [s]=await read(beforeReport(conflicting+gpu));
+    assert.throws(()=>measureRoute(s,0,3),/inconsistent/);
+  }
+});
 test('selected device capabilities and setup are independent and isolated by session',async()=>{
   const [s,t,u,v]=await read(beforeReport(gpu+ready)+beforeReport(gpu.replace('mesh=yes dxr=1.1','mesh=unknown dxr=unknown'))+
     beforeReport(gpu.replace('mesh=yes dxr=1.1','mesh=no dxr=0.0'))+logV2());

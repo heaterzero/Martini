@@ -18,7 +18,7 @@ The [buffer synchronization code](../../crates/larp-gpu/src/shadow.rs) tracks ch
 
 Enable `LARP_LOG_FRAME_SAMPLES=1` for a timing session and open its launcher log in [Frame Report](../../tools/Frame-Report.html). GPU vendor and device IDs describe a model. Record driver and hardware separately. A failed capability query stays unknown. The session's ray tracing setup status is independent of the DXR tier and does not prove that every frame used ray tracing.
 
-The [benchmark](../../tools/Benchmark.mjs) holds comparisons on conflicting GPU models, broken device records, explicit mesh pipeline refusals or disabled or failed host ray tracing. A startup query dropped before successful setup affects its own timing window. Older logs can lack capability records and still require manual verification.
+The [benchmark](../../tools/Benchmark.mjs) holds comparisons on conflicting GPU models, broken device records, explicit mesh pipeline refusals or disabled or failed host ray tracing. A startup query dropped before successful setup affects its own timing window. Older logs can identify a GPU and report mesh or DXR support separately. They leave the combined startup check blank. A legacy zero tier or negative mesh result can also mean the driver query failed, so the report marks it unknown.
 
 ## Validating the DXR changes
 

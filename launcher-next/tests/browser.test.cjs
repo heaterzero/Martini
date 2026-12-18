@@ -118,7 +118,9 @@ test('offline frame report separates adapter support, ray setup, drops and reset
   await page.goto(pathToFileURL(join(__dirname,'..','..','tools','Frame-Report.html')).href);
   const session = bad => [
     '[launcher] Play • martini.exe',
-    'Martini GPU v1: vendor=10de device=0012 memory=discrete sm66=yes barriers=yes mesh=yes dxr=1.1',
+    'host device: selected hardware adapter name="Fixture GPU" vendor=0x10de device=0x0012 vram_mib=16050 rdna2=false',
+    bad ? "host ray tracing: the device's ray-tracing tier tier=1.2" :
+      'Martini GPU v1: vendor=10de device=0012 memory=discrete sm66=yes barriers=yes mesh=yes dxr=1.2',
     bad ? "host ray tracing: off, the title's build, rehydrate and copy calls make no structures" :
       "host ray tracing: on, the triangles' positions are copied into a pool",
     bad ? 'command drops v1: direct=0 indirect=1 reasons=[MissingPipeline=1]' : '',
@@ -135,6 +137,10 @@ test('offline frame report separates adapter support, ray setup, drops and reset
   assert.match(await page.locator('#summary').innerText(),/Ready/);
   assert.equal(await page.locator('#warning').textContent(),'');
   await page.locator('#b .reuse').click();
+  assert.deepEqual(await page.locator('#summary tr').filter({hasText:'Selected GPU'}).locator('td').allTextContents(),
+    ['Selected GPU','Fixture GPU','Fixture GPU','—']);
+  assert.deepEqual(await page.locator('#summary tr').filter({hasText:'SM 6.6'}).locator('td').allTextContents(),
+    ['SM 6.6 and enhanced barriers','Passed','—','—']);
   assert.match(await page.locator('#warning').textContent(),/Run B .*setup failed/);
   assert.match(await page.locator('#diagnostics').innerText(),/Missing Pipeline/);
   assert.match(await page.locator('#diagnostics').innerText(),/26 ms/);
