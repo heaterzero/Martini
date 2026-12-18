@@ -3,6 +3,11 @@ on:
   push:
     branches: [martini-v0.6.0]
   workflow_dispatch:
+    inputs:
+      windows_zip:
+        description: Build the Windows x64 alpha ZIP after validation
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -57,8 +62,91 @@ jobs:
         run: .\scripts\tests\pgo.ps1
       - name: Verify stock shader replacements
         run: .\scripts\verify-stock-shaders.ps1
-      - name: Validate runtime and cache compatibility (no release package)
+      - name: Validate runtime and cache compatibility
         run: |
           $env:VODKA_SHADER_REPLACE_DIR = Join-Path $PWD 'ci\verified-stock-shaders'
           try { .\scripts\check.ps1 -Scope Runtime }
           finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+
+  # Opt in on the development branch only. The ZIP stays in Actions.
+  package-windows:
+    needs: [launcher-frontend, launcher-native, runtime]
+    if: >-
+      github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-v0.6.0' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.windows_zip) ||
+       (github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-zip]')))
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare Windows packaging tools and run export checks
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm setup failed.' }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain unavailable.' }
+          .\scripts\tests\build-release.ps1
+          python -B -m unittest discover -s scripts/tests -p test_rename_portable.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Export tests failed.' }
+      - name: Compile the runtime and playable launcher with verified stock shaders
+        run: |
+          .\scripts\build-release.ps1 -SkipInstaller -UseVerifiedStockShaders
+          .\scripts\export-martini-alpha.ps1
+      - name: Verify the exported binaries, shader pack and cache compatibility
+        run: |
+          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.6.0-Alpha-Windows-x64.zip'
+          $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'ZIP checksum mismatch.' }
+          $stage = Join-Path $PWD 'dist\windows-x64'
+          if (Test-Path -LiteralPath $stage) { throw 'Expected a fresh staging directory.' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
+          # The staging verifier requires a marker. Keep the normal launcher
+          # profile and save locations by excluding it from the download.
+          $marker = Join-Path $stage 'vodka-portable.txt'
+          New-Item -Path $marker -ItemType File | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
+          if ($LASTEXITCODE -ne 0) { throw 'Portable executable identity failed.' }
+          Remove-Item -LiteralPath $marker
+          $env:VODKA_SHADER_REPLACE_DIR = Join-Path $stage 'shader-replace'
+          try {
+            cargo test --locked -p larp-gpu --test v072_cache_compat
+            if ($LASTEXITCODE -ne 0) { throw 'Staged shader compatibility failed.' }
+          } finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+      - name: Add offline report, startup instructions and file checksums
+        run: |
+          $stage = Join-Path $PWD 'dist\windows-x64'
+          Copy-Item -LiteralPath 'tools\Frame-Report.html' -Destination $stage
+          @(
+            'Martini v0.6.0 Alpha for Windows x64'
+            ''
+            '1. Back up your saves, settings and mods. Extract the entire ZIP into a new writable folder.'
+            '2. Open martini-launcher.exe. Select your game files and install any required runtimes when prompted.'
+            '3. In Folders, verify the core points to martini.exe in this folder. Use the included shader-replace folder for stock testing.'
+            ''
+            'For performance testing, set LARP_LOG_FRAME_SAMPLES=1 before launch. Open Frame-Report.html and select launcher.log.'
+            'No game files are included. This development build still needs in-game testing.'
+            "Source commit $env:GITHUB_SHA"
+            "https://github.com/heaterzero/Martini/tree/$env:GITHUB_SHA"
+          ) | Set-Content -LiteralPath (Join-Path $stage 'START-HERE.txt') -Encoding UTF8
+          $files = Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName
+          $files | ForEach-Object {
+            $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $rel"
+          } | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding ascii
+      # Actions creates the ZIP. Upload the verified files so users extract once.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Martini-0.6.0-Alpha-Windows-x64
+          path: dist/windows-x64/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,5 +1,12 @@
 # Martini changelog
 
+## 0.6.0 - Windows x64 alpha
+
+- Reduce temporary allocations during multi-plane presentation and DXR builds. Reuse barrier descriptions within a recording while keeping the GPU synchronization points.
+- Report selected GPU capabilities separately from ray tracing setup. Record indirect command failures by reason and separate direct presents from delegated frames during upscaler resets.
+- Include the offline Frame Report with 65 ms and 100 ms hitch rates. Enable `LARP_LOG_FRAME_SAMPLES=1` before launching to collect detailed intervals.
+- Extract the ZIP to a new folder and open `martini-launcher.exe`. Check that the selected core and shader folder belong to this build. Native FPS and visual parity still need matched gameplay tests.
+
 ## 0.5.0 - Development testing candidate
 
 - Selective upstream VODKA 0.7.7 integration, pipeline stall diagnostics, DirectStorage buffer reuse and contiguous cache writes, and conservative shader translator cleanup.
