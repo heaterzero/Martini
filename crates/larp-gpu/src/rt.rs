@@ -1356,7 +1356,7 @@ mod generation_tests {
             access.recheck_scratch(dest, gpu, range, 1024)?;
             Some(v.record_on(1024, true, 3))
         };
-        assert!(prepare(super::title_scratch(0, &[], 256)).is_none());
+        assert!(prepare(super::title_scratch(0, &[], 0, 256)).is_none());
         assert!(prepare(super::checked_title_scratch(0x1001, 1024, 256)).is_none());
         assert!(prepare(super::checked_title_scratch(0x1000, 512, 256)).is_none());
         assert!(!COPY_ACCESS.lock().unwrap().contains_key(&dest));
@@ -3091,7 +3091,8 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
     // Every description's scratch address (+0x28): each build's range ends where the next of
     // the call begins.
-    let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
+    let scratches: smallvec::SmallVec<[u64; 16]> =
+        (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
     let ordered_scratches = ordered_scratch_addresses(&scratches);
     let amd = larp_shader::emit::host_is_amd();
     let mut jobs = Vec::new();
@@ -3125,7 +3126,8 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                 None => (job.info.ResultDataMaxSizeInBytes, "a build"),
             };
             let scratch_need = job.scratch_size(standing.is_some());
-            let Some(scratch) = title_scratch(scratches[i as usize], &ordered_scratches, scratch_need) else { continue };
+            let index = i as usize;
+            let Some(scratch) = title_scratch(scratches[index], &ordered_scratches, index, scratch_need) else { continue };
             let Some(placement) = placed(dest, need, job.top, what) else { continue };
             job.placement = placement;
             job.scratch = Some(scratch);
@@ -3167,7 +3169,7 @@ fn checked_title_scratch(gpu: u64, range: u64, need: u64) -> Option<(u64, u64)> 
 /// (`crate::shadow`, `owned_copy`), kept by the list it is used on; between batches that
 /// reuse the buffer the title puts an unordered access barrier, as on the console. Refused,
 /// counted, when missing, unowned, misaligned or too short.
-fn title_scratch(at: u64, all: &[u64], need: u64) -> Option<(u64, u64)> {
+fn title_scratch(at: u64, all: &[u64], index: usize, need: u64) -> Option<(u64, u64)> {
     if at == 0 {
         C[C_SCRATCH_NONE].fetch_add(1, Ordering::Relaxed);
         return None;
@@ -3184,7 +3186,7 @@ fn title_scratch(at: u64, all: &[u64], need: u64) -> Option<(u64, u64)> {
         return None;
     };
     let left = copy.left(at);
-    let range = scratch_range(all, at, left);
+    let range = scratch_range(all, index, at, left);
     let scratch = checked_title_scratch(copy.gpu(at), range, need)?;
     COPIES.with(|c| c.borrow_mut().push((copy, at, range)));
     Some(scratch)
@@ -3199,7 +3201,17 @@ fn ordered_scratch_addresses(addresses: &[u64]) -> std::borrow::Cow<'_, [u64]> {
     std::borrow::Cow::Owned(sorted)
 }
 
-fn scratch_range(sorted: &[u64], at: u64, left: u64) -> u64 {
+fn scratch_range(sorted: &[u64], index: usize, at: u64, left: u64) -> u64 {
+    // The title usually assigns scratch in description order. Use the original
+    // index even when earlier descriptions were skipped. A repeated start must
+    // still end at the next strictly greater address, including after sorting.
+    if sorted.get(index) == Some(&at) {
+        match sorted.get(index + 1) {
+            Some(&next) if next > at => return (next - at).min(left),
+            None => return left,
+            _ => {}
+        }
+    }
     let after = sorted.partition_point(|&address| address <= at);
     sorted.get(after).map_or(left, |&next| (next - at).min(left))
 }
@@ -4676,7 +4688,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         })
         .sum();
     let mut passes = false;
-    let mut written: Vec<ID3D12Resource> = Vec::new();
+    let mut written = smallvec::SmallVec::<[ID3D12Resource; 4]>::new();
     if decoded > 0
         && let Some(out) = buffer(decoded, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing decoded inputs")
     {
@@ -4755,7 +4767,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         addresses: [u64; 2],
         live: Arc<Live>,
     }
-    let mut tables = Vec::new();
+    let mut tables = smallvec::SmallVec::<[(usize, InstanceTable); 2]>::new();
     let mut table_upload = None;
     for (k, job) in jobs.iter().enumerate() {
         if job.instances.is_none() {
@@ -4777,14 +4789,14 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let mut descs = Vec::new();
     // The distinct destination resources of `descs`, for scoped UAV barriers
     // around the builds (several builds may share one block resource).
-    let mut build_resources: Vec<ID3D12Resource> = Vec::new();
+    let mut build_resources = smallvec::SmallVec::<[ID3D12Resource; 4]>::new();
     let mut build_seen = UniqueResources::default();
     // Each build's scratch: the title's (a host address) or a range of the layer's buffer (an
     // offset in it, for a rehydrate).
-    let mut build_memory = Vec::new();
+    let mut build_memory = smallvec::SmallVec::<[_; 4]>::new();
     let mut scratch_len = 0u64;
     // The bottom levels' copies to write (job, range).
-    let mut writes: Vec<(usize, Arc<Range>)> = Vec::new();
+    let mut writes = smallvec::SmallVec::<[(usize, Arc<Range>); 4]>::new();
     // An incompatible refit can revert to a full build, so count the original
     // flags for capacity but allocate only after resolving the effective flags.
     let max_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
@@ -5100,7 +5112,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         written.push(table.out.clone());
     }
     if !written.is_empty() {
-        let barriers: Vec<_> = written
+        let barriers: BarrierList = written
             .iter()
             .map(|w| transition(w, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
             .collect();
@@ -5114,7 +5126,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let base = scratch.as_ref().map_or(0, |s| unsafe { s.GetGPUVirtualAddress() });
     // If a preparation pass started this batch, it already ordered prior
     // title work. The output transitions above order the decoded build inputs.
-    let mut before = Vec::new();
+    let mut before = BarrierList::new();
     if !passes {
         // Unknown title inputs, prior traversals, scratch and position-pool reads.
         before.push(uav_barrier());
@@ -5149,6 +5161,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         // known here, so an inter-build barrier then stays global).
         let title_scratch = build_memory.iter().any(|(at, ..)| at.is_ok());
         let mut batch = (descs.len() > 1).then(BuildBatch::default);
+        // Every dependency break in this recording orders the same live
+        // resources. Reuse the CPU descriptions, issuing each barrier as before.
+        let inter_build = std::cell::OnceCell::new();
         for ((desc, k, slot), (at, scratch_size, result_size)) in descs.iter_mut().zip(build_memory) {
             desc.ScratchAccelerationStructureData = match at {
                 Ok(title) => title,
@@ -5163,7 +5178,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     scratch_size,
                 )
             }) {
-                l4.ResourceBarrier(&build_barriers(&build_resources, scratch.as_ref(), title_scratch));
+                let barriers = inter_build.get_or_init(|| build_barriers(&build_resources, scratch.as_ref(), title_scratch));
+                l4.ResourceBarrier(barriers);
             }
             let info = slot.filter(|s| s.query).map(|s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                 DestBuffer: post_gpu + 8 * u64::from(s.index),
@@ -5173,7 +5189,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         }
         // Also order the shared position/instance pool, counters, title scratch
         // and later title writes to inputs read here, including on rehydrate.
-        let mut after = vec![uav_barrier()];
+        let mut after = BarrierList::new();
+        after.push(uav_barrier());
         if let Some(p) = &post {
             after.push(transition(&p.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE));
         }
@@ -5281,6 +5298,7 @@ mod uav_barrier_tests {
         // A build on the title's scratch (resource unknown) stays global too.
         let titled = build_barriers(&[], None, true);
         assert_eq!(titled.len(), 1);
+        assert!(!titled.spilled());
         assert!(is_global(&titled[0]));
         let no_scratch = build_barriers(&[], None, false);
         assert_eq!(no_scratch.len(), 1);
@@ -5337,11 +5355,32 @@ mod build_batch_tests {
     fn scratch_ranges_follow_address_order_and_ignore_duplicate_starts() {
         let inputs = [0x5000, 0x1000, 0, 0x1100, 0x1000];
         let sorted = ordered_scratch_addresses(&inputs);
-        assert_eq!(scratch_range(&sorted, 0x1000, 0x1000), 0x100);
-        assert_eq!(scratch_range(&sorted, 0x1100, 0x200), 0x200);
-        assert_eq!(scratch_range(&sorted, 0x5000, 0x800), 0x800);
+        assert_eq!(scratch_range(&sorted, 1, 0x1000, 0x1000), 0x100);
+        assert_eq!(scratch_range(&sorted, 3, 0x1100, 0x200), 0x200);
+        assert_eq!(scratch_range(&sorted, 0, 0x5000, 0x800), 0x800);
         assert_eq!(inputs[0], 0x5000);
         assert!(matches!(ordered_scratch_addresses(&sorted), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn scratch_ranges_match_independent_search_for_all_small_batches() {
+        let starts = [0, 0x1000, 0x1100, u64::MAX - 255, u64::MAX];
+        // All orders and duplicate patterns, including invalid/unused entries.
+        for mut pattern in 0..starts.len().pow(5) {
+            let inputs: [u64; 5] = std::array::from_fn(|_| {
+                let value = starts[pattern % starts.len()];
+                pattern /= starts.len();
+                value
+            });
+            let sorted = ordered_scratch_addresses(&inputs);
+            for (index, &at) in inputs.iter().enumerate() {
+                let next = inputs.iter().copied().filter(|&x| x > at).min();
+                for left in [0, 128, 4096, u64::MAX] {
+                    let expected = next.map_or(left, |n| left.min(n - at));
+                    assert_eq!(scratch_range(&sorted, index, at, left), expected, "{inputs:?} at {index}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -5706,11 +5745,15 @@ fn resource_uav_barrier(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
     }
 }
 
+// Global waits and transitions around the builds use at most two entries.
+// Larger scoped barrier lists can still grow to cover every distinct resource.
+type BarrierList = smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 2]>;
+
 /// One scoped UAV barrier per distinct resource in `resources` (several
 /// builds may write ranges of one block resource), in first-seen order.
-fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> Vec<D3D12_RESOURCE_BARRIER> {
+fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> BarrierList {
     let mut seen = UniqueResources::default();
-    let mut barriers = Vec::new();
+    let mut barriers = BarrierList::new();
     for resource in resources {
         if seen.insert(resource.as_raw() as usize) {
             barriers.push(resource_uav_barrier(resource));
@@ -5721,9 +5764,12 @@ fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resourc
 
 /// [`scoped_uav_barriers`], or the single global UAV barrier when no
 /// specific resource is known.
-fn uav_barriers_or_global<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> Vec<D3D12_RESOURCE_BARRIER> {
-    let barriers = scoped_uav_barriers(resources);
-    if barriers.is_empty() { vec![uav_barrier()] } else { barriers }
+fn uav_barriers_or_global<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> BarrierList {
+    let mut barriers = scoped_uav_barriers(resources);
+    if barriers.is_empty() {
+        barriers.push(uav_barrier());
+    }
+    barriers
 }
 
 /// The UAV barriers that must precede a build whose batch cannot overlap
@@ -5734,9 +5780,9 @@ fn build_barriers(
     resources: &[ID3D12Resource],
     scratch: Option<&ID3D12Resource>,
     title_scratch: bool,
-) -> Vec<D3D12_RESOURCE_BARRIER> {
+) -> BarrierList {
     if title_scratch {
-        return vec![uav_barrier()];
+        return smallvec::smallvec![uav_barrier()];
     }
     uav_barriers_or_global(resources.iter().chain(scratch))
 }
