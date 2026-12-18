@@ -32,6 +32,23 @@ test('recommendations require visual verification and non-overlapping FPS ranges
  assert.equal(recommendation(compare(runs([30,31,32]),bad),true).verdict,'retain-baseline');
 });
 
+test('explicit graphics failures or mixed GPUs block two and three build recommendations',()=>{
+ const a=runs([30,31,32]).map(r=>({...r,gpuModel:'10de:0012'}));
+ const b=runs([36,37,38]).map(r=>({...r,gpuModel:'1002:1234'}));
+ const mismatch=compare(a,b);
+ assert.equal(mismatch.evidenceComplete,false);
+ assert.equal(recommendation(mismatch,true).verdict,'hold');
+ assert.match(recommendation(mismatch,true).reason,/different GPU/);
+ const legacy=runs([40,41,42]);
+ assert.match(releaseComparison(a,b,legacy,{}).recommendation.reason,/different GPU/);
+ assert.equal(recommendation(compare(a,legacy),true).verdict,'candidate-for-confirmation');
+ legacy[1].graphicsIssue='Host ray tracing setup failed.';
+ const failed=compare(a,legacy);
+ assert.equal(failed.evidenceComplete,false);
+ assert.equal(recommendation(failed,true).verdict,'hold');
+ assert.equal(recommendation(failed,true).reason,legacy[1].graphicsIssue);
+});
+
 test('measured tuning exports only a single varied policy from matching builds and verified comparisons',()=>{
  const profile={textureStability:'streaming',historyGuard:'on',pressureRecovery:'on',pipelineWorkers:'auto',translatorWorkers:'auto',submissionStrategy:'auto',prepareMode:'full',anisotropyFloor:'auto',rrGuideAge:'auto',frameTiming:true,gpuTiming:false,adaptiveQuality:false,tlasCache:false};
  const result={...compare(runs([30,31,32]),runs([35,36,37])),baselineBuilds:['a'],candidateBuilds:['a']};

@@ -70,6 +70,7 @@ footer{margin-top:20px}code{color:#e6ecf6}.scroll{overflow:auto}.subtle{padding-
 <p>Use the same save, route, graphics settings, frame cap and shader cache state. Compare three warmed runs per build with frame generation off, then repeat with it on. The log includes loading screens and menus. Adjust the start and length to isolate gameplay. The report includes only whole windows in your range.</p>
 <p>Version 2 includes per-window VRAM headroom, peak pressure and indirect command drops. Missing samples block route validation. Legacy memory summaries cover their own periods. The fixed 65 ms and 100 ms rates count raw intervals at or above each threshold, regardless of hitch logging. A 100 ms interval counts toward both rates.</p>
 <p>Command warnings may appear only once per signature. The breakdown uses exact counters when available. Reset time includes the callback. A direct present means the swap chain returned success. A delegated frame only confirms that a frame generation path handled presentation. Neither measures when the image reached the monitor.</p>
+<p>The GPU row describes the adapter that passed Martini’s startup checks. Mesh support and DXR tier describe capabilities. Ray tracing setup is reported separately for the session. A matching GPU model alone cannot establish the same physical card or driver.</p>
 <p>Stock v0.7.1 reports long frames after startup at 65 ms by default. Changing <code>LARP_HITCH_MS</code> changes which events appear. On this fork, set <code>LARP_LOG_FRAME_SAMPLES=1</code> before launch for detailed timing. Unfinished windows at exit are excluded. No log contents leave this page.</p>
 </details></footer>
 </main>
@@ -110,6 +111,14 @@ function fixedRates(values,us){
     if(dt>=100000)n100++;
   }
   return {hitches65PerMin:n65*60e6/us,hitches100PerMin:n100*60e6/us};
+}
+function graphicsIssue(run){
+  if(run.gpuError)return 'The GPU report was malformed or repeated.';
+  if(run.meshRejected)return 'A required mesh pipeline was refused.';
+  if(run.rt==='failed')return 'Host ray tracing setup failed.';
+  if(run.rt==='disabled')return 'Ray tracing was disabled with an empty scene.';
+  if(run.earlyRayDrop&&run.rt!=='ready')return 'A ray query was dropped and setup remains unconfirmed.';
+  return null;
 }
 function makeReader(){
   const sessions=[];
@@ -157,7 +166,22 @@ function makeReader(){
       else run.id=id[1];
       return;
     }
-    if(s.includes('command drops v')){
+    if(s.includes('Martini GPU v')){
+      const m=s.match(/Martini GPU v1: vendor=([0-9a-f]{4,8}) device=([0-9a-f]{4,8}) memory=(uma|discrete|unknown) sm66=yes barriers=yes mesh=(yes|no|unknown) dxr=(unknown|\d{1,9}\.\d)\s*$/);
+      if(!m||run.gpu)run.gpuError=true;
+      else run.gpu={model:m[1]+':'+m[2],memory:m[3],mesh:m[4],dxr:m[5]};
+    } else if(s.includes('host ray tracing: off, the title')){
+      run.rt='failed';
+    } else if(s.includes('host ray tracing: LARP_RT=off,')){
+      if(run.rt!=='failed')run.rt='disabled';
+    } else if(s.includes('host ray tracing: on, the triangles')){
+      if(!run.rt)run.rt='ready';
+    } else if(s.includes('host ray tracing: a program translated with ray queries is dispatched before')){
+      run.earlyRayDrop=true;
+      pending.dropWarnings++;
+    } else if(/host pipeline: none for this pipeline, (?:mesh shader support unavailable|the host GPU has no mesh shaders)/.test(s)){
+      run.meshRejected=true;
+    } else if(s.includes('command drops v')){
       const counts=readLosses(s);
       if(counts)pending.losses.push(counts);else run.bad++;
     } else if(s.includes('indirect execution: dropped (said once per signature)')||
@@ -289,6 +313,7 @@ function aggregate(run,skip=0,seconds=Infinity){
     }
   }
   return {windows,start,frames,duration:us/1e6,fps:frames*1e6/us,
+    gpuModel:run.gpu?.model,graphicsIssue:graphicsIssue(run),
     worst:windows.reduce((n,w)=>Math.max(n,w.worst),0),events,
     hitches:events.length,perMin:events.length*60e6/us,pauses:total(w=>w.pauses),
     clamped:windows.every(w=>w.tails)?total(w=>w.tails.clamped):null,
@@ -301,6 +326,8 @@ function aggregate(run,skip=0,seconds=Infinity){
 // Include every complete observed interval intersecting [from,to); never
 // proportionally divide an interval or an aggregate dropped-command count.
 function measureRoute(run,skip,seconds){
+  const issue=graphicsIssue(run);
+  if(issue)throw Error(issue);
   const from=Math.round(skip*1e6),to=Math.round((skip+seconds)*1e6);
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||run.bad||run.elapsed<to)
     throw Error('Incomplete route timing.');
@@ -336,7 +363,7 @@ function measureRoute(run,skip,seconds){
     low:k*1e6/sorted.slice(-k).reduce((a,b)=>a+b,0),p99:sorted[Math.round((sorted.length-1)*.99)]/1000,
     p95:sorted[Math.round((sorted.length-1)*.95)]/1000,worst:sorted.at(-1)/1000,
     hitches,perMin:hitches*60e6/us,...fixedRates(values,us),min,pressure,drops:0,limit,exact:true,bad:0,
-    measurementKind:'title-present-interval-proxy',values};
+    gpuModel:run.gpu?.model,measurementKind:'title-present-interval-proxy',values};
 }
 
 </script>
@@ -419,6 +446,8 @@ function render(){
   if(b&&a.run===b.run)notes.push('Both selections use the same session.');
   if(b&&Math.abs(a.duration-b.duration)>Math.max(6,.1*Math.min(a.duration,b.duration)))notes.push('The selected runs differ in length. Match the same route before comparing.');
   if(b&&a.limit!==null&&b.limit!==null&&a.limit!==b.limit)notes.push('The two hitch thresholds differ. Avoid comparing event counts.');
+  if(b&&a.gpuModel&&b.gpuModel&&a.gpuModel!==b.gpuModel)notes.push('The sessions used different GPU models.');
+  for(const d of current)if(d.graphicsIssue)notes.push('Run '+d.key+' · '+d.graphicsIssue);
   if(current.some(d=>d.bad))notes.push('A malformed report was found. Check the original log for gaps.');
   if(current.some(d=>d.dropWarnings||d.drops>0||d.reasons.size||d.loggedDirect))notes.push('Commands were dropped. Review the affected run before comparing performance.');
   if(current.some(d=>d.resetWindows))notes.push('The selection includes an upscaler reset. Measure gameplay separately.');
@@ -436,6 +465,15 @@ function render(){
   }
   const table=$('#summary');table.replaceChildren();
   row(table,['Metric',...current.map(d=>'Run '+d.key),...(b?['B − A']:[])],true);
+  if(current.some(d=>d.run.gpu||d.run.rt||d.run.meshRejected)){
+    const textRow=(label,fn)=>row(table,[label,...current.map(d=>fn(d.run)??'—'),...(b?['—']:[])]);
+    textRow('GPU vendor and device ID',r=>r.gpu?.model);
+    textRow('Memory architecture',r=>({uma:'Unified',discrete:'Discrete',unknown:'Unknown'})[r.gpu?.memory]);
+    textRow('SM 6.6 and enhanced barriers',r=>r.gpu?'Passed':null);
+    textRow('Mesh shader support',r=>r.gpu?.mesh);
+    textRow('DXR tier',r=>r.gpu?.dxr==='0.0'?'Unsupported':r.gpu?.dxr);
+    textRow('Ray tracing setup',r=>({ready:'Ready',failed:'Failed',disabled:'Disabled'})[r.rt]??'Unconfirmed');
+  }
   for(const [label,key,places,unit,delta] of [
     ['Measured time','duration',1,' s'],['Frame intervals','frames',0,''],
     ['Average FPS','fps',2,'',true],['1% low FPS','low',2,'',true],['Run p99','p99',2,' ms',true],

@@ -4,6 +4,7 @@ const test = require('node:test');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 test('original launcher setup flow and isolated local profile', {timeout: 60_000}, async t => {
   const types = { '/':'text/html','/app.mjs':'text/javascript','/profile.mjs':'text/javascript','/style.css':'text/css' };
@@ -105,4 +106,41 @@ test('original launcher setup flow and isolated local profile', {timeout: 60_000
   await native.getByText('Previous profile loaded as an unsaved draft.',{exact:false}).waitFor();
   assert.equal(await native.locator('#path-data').inputValue(),'E:/PreviousSaves');
   await native.close();
+});
+
+test('offline frame report separates adapter support, ray setup, drops and resets by session', {timeout: 60_000}, async t => {
+  const browser = await chromium.launch();
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:1120,height:800}});
+  const errors = [], network = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',req=>{if(/^https?:/.test(req.url()))network.push(req.url())});
+  await page.goto(pathToFileURL(join(__dirname,'..','..','tools','Frame-Report.html')).href);
+  const session = bad => [
+    '[launcher] Play • martini.exe',
+    'Martini GPU v1: vendor=10de device=0012 memory=discrete sm66=yes barriers=yes mesh=yes dxr=1.1',
+    bad ? "host ray tracing: off, the title's build, rehydrate and copy calls make no structures" :
+      "host ray tracing: on, the triangles' positions are copied into a pool",
+    bad ? 'command drops v1: direct=0 indirect=1 reasons=[MissingPipeline=1]' : '',
+    bad ? 'upscaler transition v1: id=4 present=direct request_to_reset_ms=7 callback_ms=11 reset_to_present_ms=26' : '',
+    'frame report v2: dropped=0 indirect='+Number(bad)+' budget_samples=120 min_headroom_mb=700 peak_pressure=1 hitch_ms=65 samples_us=['+
+      Array(120).fill(25000).join(',')+']',
+    'times between presents over 120 frames: shortest 25 ms, median 25, 95th percentile 25, 99th 25, longest 25; total interval 3000000 us',
+  ].join('\n')+'\n';
+  await page.locator('#a input[type=file]').setInputFiles({
+    name:'launcher.log',mimeType:'text/plain',buffer:Buffer.from(session(true)+session(false))
+  });
+  await page.locator('#results').waitFor();
+  assert.match(await page.locator('#summary').innerText(),/10de:0012/);
+  assert.match(await page.locator('#summary').innerText(),/Ready/);
+  assert.equal(await page.locator('#warning').textContent(),'');
+  await page.locator('#b .reuse').click();
+  assert.match(await page.locator('#warning').textContent(),/Run B .*setup failed/);
+  assert.match(await page.locator('#diagnostics').innerText(),/Missing Pipeline/);
+  assert.match(await page.locator('#diagnostics').innerText(),/26 ms/);
+  await page.locator('#b .clear').click();
+  assert.equal(await page.locator('#diagnostics').isVisible(),false);
+  assert.equal(await page.locator('#warning').textContent(),'');
+  assert.deepEqual(network,[]);
+  assert.deepEqual(errors,[]);
 });

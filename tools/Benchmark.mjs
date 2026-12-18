@@ -36,11 +36,15 @@ export function compare(a,b) {
   if(!comparable) { A.perMin=null; B.perMin=null; }
   const delta=Object.fromEntries(Object.keys(A).map(k=>[k,A[k] && B[k] ? B[k].median-A[k].median:null]));
   const all = [...a,...b];
+  const gpuModels = [...new Set(all.map(r=>r.gpuModel).filter(Boolean))];
+  const graphicsIssue = gpuModels.length>1 ? 'The sessions used different GPU models.' :
+    all.find(r=>r.graphicsIssue)?.graphicsIssue ?? null;
   const longest = Math.max(...all.map(r=>r.duration));
-  const evidenceComplete = comparable && all.every(r=>r.exact === true && r.bad === 0 &&
+  const evidenceComplete = !graphicsIssue && comparable && all.every(r=>r.exact === true && r.bad === 0 &&
     r.timingVerified === true && Number.isSafeInteger(r.frames) && r.frames >= 100 &&
     r.duration >= longest * 0.85);
-  return { baseline:A, candidate:B, difference:delta, evidenceComplete, hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
+  return { baseline:A, candidate:B, difference:delta, evidenceComplete, gpuModels, graphicsIssue,
+    hitchThresholdMs:comparable?a[0].limit:null, hitchBreakdown:comparable?{baseline:hitchBreakdown(a),candidate:hitchBreakdown(b)}:null };
 }
 // Both promotion paths and direct profile export must have measured safety data.
 function safeEvidence(result) {
@@ -55,6 +59,7 @@ function safeEvidence(result) {
 // A conservative suggestion only. Reject an obvious regression; do not
 // call overlapping repeat ranges a win or silently change game settings.
 export function recommendation(result, qualityVerified = false) {
+  if (result.graphicsIssue) return { verdict: 'hold', reason: result.graphicsIssue };
   if (qualityVerified !== true) return { verdict: 'hold', reason: 'Visual quality and matched-route verification required.' };
   const { baseline: a, candidate: b } = result;
   const fields = ['fps','low','p99','perMin'];
@@ -111,6 +116,11 @@ export function releaseComparison(baseline, upstream, candidate, manifest) {
   const ids = group => [...new Set(group.map(r=>r.build))];
   const local = {...compare(baseline,candidate),baselineBuilds:ids(baseline),candidateBuilds:ids(candidate)};
   const stock = {...compare(upstream,candidate),baselineBuilds:ids(upstream),candidateBuilds:ids(candidate)};
+  const mixedGpu = new Set([...local.gpuModels,...stock.gpuModels]).size>1;
+  if (mixedGpu || local.graphicsIssue || stock.graphicsIssue) {
+    const hold = {verdict:'hold',reason:mixedGpu?'The sessions used different GPU models.':local.graphicsIssue||stock.graphicsIssue};
+    return {baseline:{...local,recommendation:hold},upstream:{...stock,recommendation:hold},recommendation:hold};
+  }
   const expected = manifest.releaseCase;
   const groups = [ids(baseline),ids(upstream),ids(candidate)];
   const identities = groups.map(g=>g[0]);

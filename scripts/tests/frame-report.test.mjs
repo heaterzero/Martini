@@ -155,6 +155,38 @@ const reset=(id,kind,request,callback,elapsed)=>
   `[stderr] INFO larp_gpu::dlss: upscaler transition v1: id=${id} present=${kind} request_to_reset_ms=${request} callback_ms=${callback} reset_to_present_ms=${elapsed}\n`;
 const beforeReport=(prefix,options)=>logV2(options).replace('frame report v2:',prefix+'frame report v2:');
 
+const gpu='[stderr] INFO larp_gpu::host: Martini GPU v1: vendor=10de device=0012 memory=discrete sm66=yes barriers=yes mesh=yes dxr=1.1\n';
+const ready="host ray tracing: on, the triangles' positions are copied into a pool mb=64\n";
+const failed="host ray tracing: off, the title's build, rehydrate and copy calls make no structures\n";
+const rayDrop='host ray tracing: a program translated with ray queries is dispatched before the host side is ready\n';
+test('selected device capabilities and setup are independent and isolated by session',async()=>{
+  const [s,t,u,v]=await read(beforeReport(gpu+ready)+beforeReport(gpu.replace('mesh=yes dxr=1.1','mesh=unknown dxr=unknown'))+
+    beforeReport(gpu.replace('mesh=yes dxr=1.1','mesh=no dxr=0.0'))+logV2());
+  assert.deepEqual([s.gpu.memory,s.gpu.mesh,s.gpu.dxr,s.rt],['discrete','yes','1.1','ready']);
+  assert.equal(measureRoute(s,0,3).gpuModel,'10de:0012');
+  assert.deepEqual([t.gpu.mesh,t.gpu.dxr,t.rt],['unknown','unknown',undefined]);
+  assert.deepEqual([u.gpu.mesh,u.gpu.dxr,u.rt],['no','0.0',undefined]);
+  assert.equal(v.gpu,undefined);
+  for(const r of [t,u,v])assert.equal(measureRoute(r,0,3).fps,40);
+});
+test('failed or disabled rendering stays visible without promoting incomplete work',async()=>{
+  for(const evidence of [ready+failed,failed+ready,'host ray tracing: LARP_RT=off, rays trace against an empty TLAS\n',
+    'host pipeline: none for this pipeline, mesh shader support unavailable on the selected device\n',
+    'host pipeline: none for this pipeline, the host GPU has no mesh shaders (or no shader model 6.6)\n',
+    rayDrop,gpu,gpu.replace('dxr=1.1','dxr=invalid')]){
+    const [s]=await read(beforeReport(gpu+evidence));
+    assert.ok(aggregate(s).graphicsIssue);
+    assert.equal(aggregate(s).fps,40);
+    assert.throws(()=>measureRoute(s,0,3));
+  }
+});
+test('a ray query dropped during startup remains attached to the affected window after setup',async()=>{
+  const [s]=await read(beforeReport(gpu+rayDrop+ready)+logV2().slice(play.length));
+  assert.equal(aggregate(s).dropWarnings,1);
+  assert.throws(()=>measureRoute(s,0,3),/Unsafe/);
+  assert.equal(measureRoute(s,3,3).fps,40);
+});
+
 test('loss batches reconcile exactly once with the raw frame report, including multiple drains',async()=>{
   const prefix=losses(1,2,'MissingPipeline=1,PrepareFailed=1')+losses(0,1,'PrepareFailed=1');
   const [run]=await read(beforeReport(prefix,{indirect:3}).replace('dropped=0','dropped=1'));
