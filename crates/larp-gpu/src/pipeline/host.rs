@@ -1002,7 +1002,7 @@ impl HostPipeline {
             stages
         };
         if mesh.is_some() && !host()?.mesh_shaders() {
-            return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
+            return refuse("mesh shader support unavailable on the selected device", shaders);
         }
         fn translation(s: &Shader, quad: bool, fallback: bool, lean: bool) -> Option<&Translated> {
             if lean {

@@ -253,16 +253,10 @@ fn made() -> Option<&'static Ready> {
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;
-    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
-    // SAFETY: a plain query into a struct of its size.
-    let asked = unsafe {
-        host.device.CheckFeatureSupport(
-            D3D12_FEATURE_D3D12_OPTIONS5,
-            (&raw mut options).cast(),
-            size_of_val(&options) as u32,
-        )
+    let Some(tier) = host.raytracing_tier() else {
+        tracing::warn!("host ray tracing: DXR tier query failed");
+        return None;
     };
-    let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
     TIER.store(tier as u64, Ordering::Relaxed);
     tracing::info!(tier = format_args!("{}.{}", tier / 10, tier % 10), "host ray tracing: the device's ray-tracing tier");
     if tier < D3D12_RAYTRACING_TIER_1_1.0 {
@@ -280,9 +274,6 @@ fn make_ready() -> Option<Ready> {
         );
         return None;
     };
-    if !off() {
-        tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
-    }
     let dwords = COUNTS_DWORDS;
     let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
     crate::host::name(&counts, || "host ray tracing counts".into());
@@ -292,6 +283,10 @@ fn make_ready() -> Option<Ready> {
     // SAFETY: live buffers owned by `Ready` for the process lifetime.
     let empty_gpu = unsafe { empty.GetGPUVirtualAddress() };
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
+    // Only announce readiness once every fallible setup step has succeeded.
+    if !off() {
+        tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
+    }
     Some(Ready {
         device,
         tlas_sizes: Mutex::new(TlasSizes::default()),
@@ -654,7 +649,7 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
 
 // ---- counts ----
 
-static TIER: AtomicU64 = AtomicU64::new(0);
+static TIER: AtomicU64 = AtomicU64::new(u64::MAX);
 
 const C_BUILDS: usize = 0;
 const C_UPDATES: usize = 1;
@@ -6956,14 +6951,15 @@ pub(crate) fn report(frames: f64) {
     let pc: Vec<Vec<u64>> = P.iter().map(|p| p.iter().map(|v| v.swap(0, Ordering::Relaxed)).collect()).collect();
     let declared = std::mem::take(&mut *DECLARED.lock().unwrap_or_else(|e| e.into_inner()));
     let per = |i: usize| c[i] as f64 / frames;
+    // Observe readiness before reading the tier published during setup.
+    let ready = made();
     let tier = TIER.load(Ordering::Relaxed);
-    let Some(ready) = made() else {
+    let Some(ready) = ready else {
         tracing::debug!(
-            "  host ray tracing: not running (builder hooked {}, tier {}.{}); prebuilds answered by the console \
+            "  host ray tracing: not running (builder hooked {}, tier {}); prebuilds answered by the console \
              library per frame {:.2}",
             crate::bvh::hooked(),
-            tier / 10,
-            tier % 10,
+            if tier == u64::MAX { "unknown".to_owned() } else { format!("{}.{}", tier / 10, tier % 10) },
             per(C_PREBUILD_CONSOLE),
         );
         return;

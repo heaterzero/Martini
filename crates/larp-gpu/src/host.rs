@@ -217,6 +217,10 @@ thread_local! {
 
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
+    // Results from the selected device only. Unknown probes may be retried
+    // when the corresponding pipeline is first used.
+    dxr_tier: Option<i32>,
+    mesh_tier: Option<i32>,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
     queues: [ID3D12CommandQueue; 2],
     /// Each queue's fence, signalled behind what goes to it.
@@ -1937,14 +1941,20 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     host_for(HostUse::Gameplay).map(|_| ())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum MissingFeature {
+    ShaderModel66,
+    EnhancedBarriers,
+}
+
 struct DeviceFailure {
     error: windows::core::Error,
-    missing_barriers: bool,
+    missing: Option<MissingFeature>,
 }
 
 impl From<windows::core::Error> for DeviceFailure {
     fn from(error: windows::core::Error) -> Self {
-        Self { error, missing_barriers: false }
+        Self { error, missing: None }
     }
 }
 
@@ -1961,9 +1971,11 @@ impl DeviceFailure {
     fn startup_message(&self) -> String {
         match self.error.code().0 as u32 {
             0x887e_0003 => "The D3D12 SDK version configuration of the host exe is invalid. (0x887E0003)".into(),
-            0x887a_0004 if self.missing_barriers =>
-                "VODKA requires Direct3D 12 enhanced barriers (0x887A0004).".into(),
-            code => format!("VODKA could not initialize Direct3D 12 (0x{code:08X})."),
+            0x887a_0004 if self.missing == Some(MissingFeature::EnhancedBarriers) =>
+                "Martini requires Direct3D 12 enhanced barriers (0x887A0004).".into(),
+            0x887a_0004 if self.missing == Some(MissingFeature::ShaderModel66) =>
+                "Martini requires Shader Model 6.6 or later (0x887A0004).".into(),
+            code => format!("Martini could not initialize Direct3D 12 (0x{code:08X})."),
         }
     }
 }
@@ -2005,15 +2017,18 @@ mod device_startup_tests {
         let slot = OnceLock::<Result<(), String>>::new();
         assert!(initialize_once(&slot, || Err(failure(0x8000_4005))).ok().is_none());
         let required = initialize_once(&slot, || panic!("retried failed device creation"));
-        assert_eq!(required, Err("VODKA could not initialize Direct3D 12 (0x80004005)."));
+        assert_eq!(required, Err("Martini could not initialize Direct3D 12 (0x80004005)."));
     }
 
     #[test]
     fn only_the_feature_check_diagnoses_missing_barriers() {
-        let mut unsupported = failure(0x887a_0004);
-        assert_eq!(unsupported.startup_message(), "VODKA could not initialize Direct3D 12 (0x887A0004).");
-        unsupported.missing_barriers = true;
-        assert_eq!(unsupported.startup_message(), "VODKA requires Direct3D 12 enhanced barriers (0x887A0004).");
+        let unsupported = failure(0x887a_0004);
+        assert_eq!(unsupported.startup_message(), "Martini could not initialize Direct3D 12 (0x887A0004).");
+        let barriers = check_barrier_support(Ok(false)).err().unwrap();
+        assert_eq!(barriers.startup_message(), "Martini requires Direct3D 12 enhanced barriers (0x887A0004).");
+        let shader = check_shader_model(D3D_SHADER_MODEL_6_5).err().unwrap();
+        assert_eq!(shader.startup_message(), "Martini requires Shader Model 6.6 or later (0x887A0004).");
+        assert!(check_shader_model(D3D_SHADER_MODEL_6_6).is_ok());
         assert_eq!(
             failure(0x887e_0003).startup_message(),
             "The D3D12 SDK version configuration of the host exe is invalid. (0x887E0003)"
@@ -2023,9 +2038,9 @@ mod device_startup_tests {
     #[test]
     fn a_failed_feature_query_is_not_an_unsupported_feature() {
         let failed = check_barrier_support(Err(failure(0x8000_4005).error)).err().unwrap();
-        assert!(!failed.missing_barriers);
+        assert!(failed.missing.is_none());
         assert_eq!(failed.error.code().0 as u32, 0x8000_4005);
-        assert!(check_barrier_support(Ok(false)).err().unwrap().missing_barriers);
+        assert_eq!(check_barrier_support(Ok(false)).err().unwrap().missing, Some(MissingFeature::EnhancedBarriers));
         assert!(check_barrier_support(Ok(true)).is_ok());
     }
 
@@ -2053,7 +2068,10 @@ fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
         && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
 }
 
-type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+// UMA and cache-coherent UMA. An inconclusive query is distinct from a
+// discrete adapter, even though both retain the original selection priority.
+type MemoryArchitecture = Option<(bool, bool)>;
+type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1, MemoryArchitecture);
 
 /// Use the launcher's high-performance ordering. Older DXGI and some
 /// Wine versions only provide EnumAdapters1, in display order. Prefer
@@ -2087,7 +2105,7 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
     let mut last_error = None;
     let usable = adapters.into_iter().filter_map(|(adapter, desc)| {
         match checked_device(&adapter, desc.VendorId, usage) {
-            Ok((device, integrated)) => Some(((device, adapter, desc), integrated)),
+            Ok((device, arch)) => Some(((device, adapter, desc, arch), arch.is_some_and(|(uma, _)| uma))),
             Err(error) => {
                 tracing::warn!(vendor = desc.VendorId, device = desc.DeviceId, error = %error.error, "host device: skipping unsupported adapter");
                 error.remember(&mut last_error);
@@ -2125,11 +2143,29 @@ fn hybrid_adapter_selection_prefers_discrete_and_preserves_dxgi_order() {
     assert_eq!(prefer_discrete::<u32>([]), None);
 }
 
+fn check_shader_model(model: D3D_SHADER_MODEL) -> Result<(), DeviceFailure> {
+    if model.0 >= D3D_SHADER_MODEL_6_6.0 {
+        return Ok(());
+    }
+    Err(DeviceFailure {
+        error: windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "host device requires Shader Model 6.6"),
+        missing: Some(MissingFeature::ShaderModel66),
+    })
+}
+
+fn memory_architecture(device: &ID3D12Device) -> MemoryArchitecture {
+    let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+    // SAFETY: the feature buffer matches the requested structure and size.
+    unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32)
+    }.ok().map(|_| (arch.UMA.as_bool(), arch.CacheCoherentUMA.as_bool()))
+}
+
 fn checked_device(
     adapter: &IDXGIAdapter1,
     vendor: u32,
     usage: HostUse,
-) -> Result<(ID3D12Device, bool), DeviceFailure> {
+) -> Result<(ID3D12Device, MemoryArchitecture), DeviceFailure> {
     if vendor == 0x10de {
         // NVIDIA's interposers and profile must be ready before its device.
         static PREPARE: std::sync::Once = std::sync::Once::new();
@@ -2152,15 +2188,9 @@ fn checked_device(
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
         device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut sm).cast(), size_of_val(&sm) as u32)
             .inspect_err(|error| tracing::warn!(%error, "host device: shader model query failed"))?;
-        if sm.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0 {
-            return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "host device requires Shader Model 6.6").into());
-        }
+        check_shader_model(sm.HighestShaderModel)?;
         enhanced_barriers(&device)?;
-        let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
-        let integrated = device
-            .CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch).cast(), size_of_val(&arch) as u32)
-            .is_ok() && arch.UMA.as_bool();
-        Ok((device, integrated))
+        Ok((device, memory_architecture(&device)))
     }
 }
 
@@ -2194,7 +2224,7 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
                 desc.SharedSystemMemory >> 20,
                 desc.AdapterLuid
             );
-            let (device, integrated) =
+            let (device, memory_arch) =
                 checked_device(&adapter, desc.VendorId, HostUse::ShaderPreparation).map_err(|e| e.error)?;
             assert_eq!(device.GetAdapterLuid(), desc.AdapterLuid);
             let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
@@ -2215,7 +2245,8 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
                 (&raw mut mesh).cast(),
                 size_of_val(&mesh) as u32,
             )?;
-            assert_eq!(integrated, arch.UMA.as_bool());
+            let integrated = arch.UMA.as_bool();
+            assert_eq!(memory_arch, Some((integrated, arch.CacheCoherentUMA.as_bool())));
             eprintln!(
                 "Passed FL 12.0, SM 6.6, enhanced barriers, Device10 and CommandList7 checks; \
                  UMA={integrated}, cache-coherent UMA={}, DXR tier={}.{}, mesh shaders={}",
@@ -2343,9 +2374,10 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 ),
             }
         }
-        let (device, selected, desc) = select_device(usage)?;
+        let (device, selected, desc, memory_arch) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
-        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+        let hardware_auto = std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1");
+        if hardware_auto {
             let identity = selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|driver| format!("{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:08x}:{:016x}",
                 desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision,
                 desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart, driver as u64));
@@ -2356,28 +2388,26 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x8000_4005u32 as i32)).into());
             }
         }
-        // Query memory architecture once on the actual device, even with
-        // fixed graphics settings. Cache the result for passive detection.
-        let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
-        let memory_arch = device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1,
-            (&raw mut arch).cast(), size_of_val(&arch) as u32).ok()
-            .map(|_| (arch.UMA.as_bool(), arch.CacheCoherentUMA.as_bool()));
+        // Reuse adapter selection's answer, retrying only a failed query.
+        let memory_arch = memory_arch.or_else(|| memory_architecture(&device));
         crate::adaptive_fps::set_memory_architecture(memory_arch);
         tracing::info!(?memory_arch, shared_memory_mib = desc.SharedSystemMemory >> 20,
             dedicated_memory_mib = desc.DedicatedVideoMemory >> 20,
             "Martini intelligence: actual adapter memory capabilities (capacity, not budget)");
-        // Other capabilities are queried only for the existing hardware-auto mode.
-        // Unknown queries stay unknown; these facts do not enable new shader code.
-        if std::env::var("VODKA_HARDWARE_AUTO").as_deref() == Ok("1") {
+        // Preserve lazy probing for normal fixed settings. Timing sessions
+        // record the actual Agility device's capabilities, separate from use.
+        let inspect = hardware_auto || std::env::var("LARP_LOG_FRAME_SAMPLES").as_deref() == Ok("1");
+        let (dxr, mesh) = if inspect {
+            (query_dxr(&device), query_mesh(&device))
+        } else {
+            (None, None)
+        };
+        if hardware_auto {
             let mut base = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
-            let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
             let mut vrs = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
-            let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
             let uma = memory_arch.map(|(uma, _)| uma);
             let binding = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut base).cast(), size_of_val(&base) as u32).ok().map(|_| base.ResourceBindingTier.0);
-            let dxr = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut rt).cast(), size_of_val(&rt) as u32).ok().map(|_| rt.RaytracingTier.0);
             let vrs = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, (&raw mut vrs).cast(), size_of_val(&vrs) as u32).ok().map(|_| vrs.VariableShadingRateTier.0);
-            let mesh = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut mesh).cast(), size_of_val(&mesh) as u32).ok().map(|_| (mesh.MeshShaderTier.0, mesh.SamplerFeedbackTier.0));
             // OPTIONS22 layout matches the existing byte-offset-view probe.
             let mut options22 = [0i32; 4];
             let ser = device.CheckFeatureSupport(D3D12_FEATURE(65), options22.as_mut_ptr().cast(), size_of_val(&options22) as u32).ok().map(|_| options22[0] != 0);
@@ -2488,10 +2518,16 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             );
         }
         tracing::info!("host device: D3D12 device made");
+        let mesh_tier = mesh.map(|(tier, _)| tier);
+        if inspect {
+            tracing::info!("{}", device_report(desc.VendorId, desc.DeviceId, memory_arch, mesh_tier, dxr));
+        }
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
         crate::pipeline::samplers::prime(&device);
         Ok(Host {
             device,
+            dxr_tier: dxr,
+            mesh_tier,
             queues: [queue, compute],
             fences: [fence, compute_fence],
             submitted: Mutex::new([0; 2]),
@@ -2562,7 +2598,7 @@ fn check_barrier_support(query: windows::core::Result<bool>) -> Result<(), Devic
             "the host device has no D3D12 enhanced barriers (D3D12_OPTIONS12.EnhancedBarriersSupported), which \
              the layer requires",
         ),
-        missing_barriers: true,
+        missing: Some(MissingFeature::EnhancedBarriers),
     })
 }
 
@@ -7975,26 +8011,59 @@ impl Drop for CutExecuted {
     }
 }
 
+fn query_dxr(device: &ID3D12Device) -> Option<i32> {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: the feature buffer matches the requested structure and size.
+    unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut options).cast(), size_of_val(&options) as u32)
+    }.ok().map(|_| options.RaytracingTier.0)
+}
+
+fn query_mesh(device: &ID3D12Device) -> Option<(i32, i32)> {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    // SAFETY: the feature buffer matches the requested structure and size.
+    unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut options).cast(), size_of_val(&options) as u32)
+    }.ok().map(|_| (options.MeshShaderTier.0, options.SamplerFeedbackTier.0))
+}
+
+fn device_report(vendor: u32, device: u32, arch: MemoryArchitecture, mesh: Option<i32>, dxr: Option<i32>) -> String {
+    let memory = match arch {
+        Some((true, _)) => "uma",
+        Some((false, _)) => "discrete",
+        None => "unknown",
+    };
+    let mesh = match mesh {
+        Some(tier) if tier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 => "no",
+        Some(_) => "yes",
+        None => "unknown",
+    };
+    let dxr = dxr.map_or_else(|| "unknown".to_owned(), |tier| format!("{}.{}", tier / 10, tier % 10));
+    format!("Martini GPU v1: vendor={vendor:04x} device={device:04x} memory={memory} sm66=yes barriers=yes mesh={mesh} dxr={dxr}")
+}
+
+#[test]
+fn selected_device_report_distinguishes_query_failure_from_missing_support() {
+    let failed = device_report(0x10de, 0x12, None, None, None);
+    assert_eq!(failed, "Martini GPU v1: vendor=10de device=0012 memory=unknown sm66=yes barriers=yes mesh=unknown dxr=unknown");
+    let unsupported = device_report(0x1002, 0x1234, Some((true, false)), Some(0), Some(0));
+    assert!(unsupported.ends_with("memory=uma sm66=yes barriers=yes mesh=no dxr=0.0"));
+    let capable = device_report(0x10de, 0x1234, Some((false, false)), Some(10), Some(D3D12_RAYTRACING_TIER_1_1.0));
+    assert!(capable.ends_with("memory=discrete sm66=yes barriers=yes mesh=yes dxr=1.1"));
+}
+
 /// Query the supplied device, including WARP for offline preparation.
 /// An inconclusive query leaves offline pipeline checks to the driver.
 /// Adapted from hodenbaer (6d68f383, #1430).
 pub fn mesh_shader_support(device: &ID3D12Device) -> Option<bool> {
-    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    if query_mesh(device)?.0 == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 {
+        return Some(false);
+    }
     let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
         HighestShaderModel: D3D_SHADER_MODEL_6_6,
     };
     // SAFETY: each query writes its own structure of the given size.
     unsafe {
-        device
-            .CheckFeatureSupport(
-                D3D12_FEATURE_D3D12_OPTIONS7,
-                (&raw mut options).cast(),
-                size_of_val(&options) as u32,
-            )
-            .ok()?;
-        if options.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED {
-            return Some(false);
-        }
         device
             .CheckFeatureSupport(
                 D3D12_FEATURE_SHADER_MODEL,
@@ -8007,14 +8076,28 @@ pub fn mesh_shader_support(device: &ID3D12Device) -> Option<bool> {
 }
 
 impl Host {
+    pub(crate) fn raytracing_tier(&self) -> Option<i32> {
+        self.dxr_tier.or_else(|| query_dxr(&self.device))
+    }
+
     /// Whether the host runs mesh shaders at shader model 6.6 (translated
     /// mesh shaders need both); logged once.
     pub(crate) fn mesh_shaders(&self) -> bool {
         static MESH: OnceLock<bool> = OnceLock::new();
         *MESH.get_or_init(|| {
-            let mesh = mesh_shader_support(&self.device).unwrap_or(false);
-            tracing::info!(supported = mesh, "host device: mesh shaders");
-            mesh
+            // checked_device already required SM 6.6 on this device.
+            let tier = self.mesh_tier.or_else(|| query_mesh(&self.device).map(|(tier, _)| tier));
+            match tier {
+                Some(tier) => {
+                    let mesh = tier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0;
+                    tracing::info!(supported = mesh, "host device: mesh shaders");
+                    mesh
+                }
+                None => {
+                    tracing::warn!("host device: mesh shader query failed");
+                    false
+                }
+            }
         })
     }
 
