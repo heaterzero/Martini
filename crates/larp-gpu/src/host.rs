@@ -2190,7 +2190,8 @@ fn checked_device(
             .inspect_err(|error| tracing::warn!(%error, "host device: shader model query failed"))?;
         check_shader_model(sm.HighestShaderModel)?;
         enhanced_barriers(&device)?;
-        Ok((device, memory_architecture(&device)))
+        let arch = memory_architecture(&device);
+        Ok((device, arch))
     }
 }
 
