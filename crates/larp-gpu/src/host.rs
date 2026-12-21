@@ -1801,6 +1801,84 @@ pub(crate) fn note_hitch_us(slot: usize, us: u64) {
     }
 }
 
+/// Optional host-side wall-clock breakdown; disabled unless a positive threshold is set.
+fn host_submit_trace_threshold() -> u128 {
+    static THRESHOLD: OnceLock<u128> = OnceLock::new();
+    *THRESHOLD.get_or_init(|| {
+        std::env::var("LARP_HOST_SUBMIT_TRACE_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .map_or(0, |ms| u128::from(ms) * 1_000)
+    })
+}
+
+struct HostSubmitTrace {
+    threshold_us: u128,
+    began: std::time::Instant,
+    request_frame: u64,
+    inherited_lock: bool,
+    refresh_scan_started: Option<std::time::Instant>,
+    refresh_scan_us: u128,
+}
+
+impl HostSubmitTrace {
+    fn begin(inherited_lock: bool) -> Option<Self> {
+        let threshold_us = host_submit_trace_threshold();
+        (threshold_us != 0).then(|| Self {
+            threshold_us,
+            began: std::time::Instant::now(),
+            request_frame: crate::frame::current(),
+            inherited_lock,
+            refresh_scan_started: None,
+            refresh_scan_us: 0,
+        })
+    }
+
+    fn end_refresh_scan(&mut self) {
+        if let Some(start) = self.refresh_scan_started.take() {
+            self.refresh_scan_us = start.elapsed().as_micros();
+        }
+    }
+
+    // These are wall-clock intervals, not summed worker times. Known settles
+    // and refresh_scan are subsets of prep_wall_us, not additive phases.
+    fn report(
+        &self,
+        submission: u64,
+        queue: usize,
+        lists: usize,
+        locked: std::time::Instant,
+        started: std::time::Instant,
+        prepared: std::time::Instant,
+        known_settle: std::time::Duration,
+        sync_path_us: Option<u128>,
+    ) {
+        let lock_wait_us = if self.inherited_lock { 0 } else { (locked - self.began).as_micros() };
+        let pre_prep_us = (started - locked).as_micros();
+        let prep_wall_us = (prepared - started).as_micros();
+        let through_prep_us = (prepared - self.began).as_micros();
+        if through_prep_us + sync_path_us.unwrap_or(0) < self.threshold_us {
+            return;
+        }
+        tracing::info!(
+            submission,
+            queue,
+            lists,
+            request_frame = self.request_frame,
+            report_frame = crate::frame::current(),
+            inherited_lock = self.inherited_lock,
+            lock_wait_us = lock_wait_us as u64,
+            pre_prep_us = pre_prep_us as u64,
+            prep_wall_us = prep_wall_us as u64,
+            refresh_scan_us = self.refresh_scan_us as u64,
+            known_settle_us = known_settle.as_micros() as u64,
+            sync_path_us = sync_path_us.unwrap_or(0) as u64,
+            synchronous = sync_path_us.is_some(),
+            "host submission trace"
+        );
+    }
+}
+
 fn hitch_threshold_us() -> u64 {
     static THRESH: OnceLock<u64> = OnceLock::new();
     *THRESH.get_or_init(|| {
@@ -11485,6 +11563,7 @@ impl Host {
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::Begin);
         // One submission at a time from preparation to copy-back: snapshots
         // and the ranges shaders write are per host copy, not per submission.
+        let mut submit_trace = HostSubmitTrace::begin(submitted.is_some());
         let mut submitted = submitted.unwrap_or_else(|| self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
         let locked = std::time::Instant::now();
         crate::cardmem::placeline::mover();
@@ -11658,6 +11737,9 @@ impl Host {
         }
         crate::submitzones::to(crate::submitzones::Place::AskOnce);
         crate::vmcalls::set(crate::vmcalls::Phase::AskOnce);
+        if let Some(trace) = &mut submit_trace {
+            trace.refresh_scan_started = Some(std::time::Instant::now());
+        }
         // One write-watch asking for everything the submission refreshes
         // (`crate::watch::ask_once`): per copy, the span of its refreshed
         // ranges.
@@ -11698,6 +11780,9 @@ impl Host {
             ranges.clear();
             ranges.extend(spans.values().copied());
             SUBMIT_SPANS.set(spans);
+            if let Some(trace) = &mut submit_trace {
+                trace.end_refresh_scan();
+            }
             crate::watch::ask_once(&ranges);
             // Steps planned for the card whose source the title wrote under
             // the flights' writes: off the plan, and if that blocks the
@@ -12123,6 +12208,9 @@ impl Host {
                 sent_at: crate::cardzones::sent_at(),
             };
             sendprep::sent(&sent, runs.len());
+            if let Some(trace) = &submit_trace {
+                trace.report(this_submission, queue, runs.len(), locked, started, prepared, settled, None);
+            }
             working(was_working);
             return Some((submitted, sent));
         }
@@ -12235,6 +12323,9 @@ impl Host {
         crate::cardzones::layers_unread();
         FINISHED.store(this_submission, Ordering::Release);
         let gpu = prepared.elapsed();
+        if let Some(trace) = &submit_trace {
+            trace.report(this_submission, queue, runs.len(), locked, started, prepared, settled, Some(gpu.as_micros()));
+        }
         let prep_us = (prepared - started).as_micros() as u64;
         let gpu_us = gpu.as_micros() as u64;
         SUBMISSION_US[0].fetch_add(prep_us, Ordering::Relaxed);
