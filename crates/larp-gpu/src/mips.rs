@@ -244,6 +244,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use crate::descriptor::View;
 use crate::texevents::{Hosted, Shape};
 
+mod row_band_upload;
 mod top_mip;
 use top_mip::PreparedTopMip;
 
@@ -745,6 +746,9 @@ fn record_in(slots: &mut [Slot], handle: u64) -> Result<&mut Record, usize> {
 /// texture of its own.
 fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
     let shape = crate::texevents::handle_shape(&r.key, first);
+    if r.range.cpu_read && first == 0 && new.0 < new.1 && let Some(shape) = &shape {
+        row_band_upload::warm_if_eligible(shape.layout());
+    }
     let name = r.range.content.filter(|_| !r.range.cpu_read).map(|c| Name { path: c.path, index: c.index, first });
     let found = match (&shape, name) {
         (Some(_), Some(name)) => store.find(name, &r.key, r.range.texinfo),
@@ -1329,7 +1333,7 @@ pub fn landed(into: Destination, ok: bool) {
     };
     // SAFETY: every byte of it has landed.
     let bytes = unsafe { b.memory.bytes() };
-    let (id, d, shape, new, origin) = match work {
+    let (id, d, shape, hosted, new, origin) = match work {
         Work::Check(check, image) => {
             let image = shifted_image(image);
             let d = detile(&check.shape, &check.hosted, check.new, b.offset, bytes, false, image.as_ref(), DETILED_BYTES, true, false);
@@ -1343,7 +1347,7 @@ pub fn landed(into: Destination, ok: bool) {
             if d.upload.is_some() || !d.gpu.is_empty() {
                 made_ahead(&hosted);
             }
-            (id, d, shape, new, origin)
+            (id, d, shape, hosted, new, origin)
         }
     };
     if d.misplaced {
@@ -1371,6 +1375,11 @@ pub fn landed(into: Destination, ok: bool) {
     let mut pending = None;
     with_mips(|m| {
         let Ok(r) = record_in(&mut m.slots, handle) else { return };
+        // The title may have released the handle or abandoned the change
+        // while a worker was staging bytes. Revalidate before publishing
+        // any upload or CPU image rather than only before recording pieces.
+        let Some(pos) = r.changes.iter().position(|c| c.id == id
+            && c.hosted.as_ref().is_some_and(|current| Arc::ptr_eq(current, &hosted))) else { return };
         // Queued under the handles' lock, before a completion it allows.
         if let Some(upload) = d.upload {
             queue([upload]);
@@ -1380,9 +1389,9 @@ pub fn landed(into: Destination, ok: bool) {
             r.cpu_slices.insert(slice, image);
         }
         if r.range.cpu_read && r.cpu_image.is_none() {
-            r.cpu_image = cpu_image_of(r, &shape);
+            r.cpu_image = d.row_cpu.or_else(|| cpu_image_of(r, &shape));
         }
-        let Some(c) = r.changes.iter_mut().find(|c| c.id == id) else { return };
+        let c = &mut r.changes[pos];
         record_pieces(c, new, shape.layout().slices, d.done);
         c.hashes.extend(d.hashes.into_iter().map(|(piece, hash)| (piece, (hash, origin.0, origin.1))));
         c.open -= 1;
@@ -1590,6 +1599,8 @@ struct Detiled {
     misplaced: bool,
     /// Level 0's slices as plain images, for [`cpu_image`].
     cpu: Vec<(u32, Vec<u8>)>,
+    /// The single-slice row-band path can publish the pooled Arc directly.
+    row_cpu: Option<CpuImage>,
     /// Asked for ([`kept_check`]): a hash of each piece detiled, (level,
     /// slice).
     hashes: Vec<((u32, u32), u64)>,
@@ -1734,6 +1745,7 @@ fn detile(
         done: Vec::new(),
         misplaced: false,
         cpu: Vec::new(),
+        row_cpu: None,
         hashes: Vec::new(),
     };
     let (layout, shift) = match image {
@@ -1845,7 +1857,19 @@ fn detile(
         // Only substitute the exact CPU-readable top-mip case. Other
         // placements, diagnostic hashing and failed preparation stay on
         // the original path, including its error and publication behavior.
-        let single = if cpu && shift == 0 && !hashes && single_cpu_top_mip()
+        let band = if cpu && whole && image.is_none() && shift == 0 && !hashes
+            && hosted.desc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        {
+            these.iter().enumerate().find(|(_, p)| p.0 == 0).and_then(|(index, p)| {
+                // SAFETY: this read owns the upload cut; no operation has
+                // been queued. The helper validates bounds before writing.
+                unsafe { row_band_upload::stage(&r, bytes, data, total, p.3, p.4, p.5, p.6) }
+                    .map(|image| (index, image))
+            })
+        } else {
+            None
+        };
+        let single = if band.is_none() && cpu && shift == 0 && !hashes && single_cpu_top_mip()
             && hosted.desc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
         {
             these.iter().enumerate().find(|(_, p)| p.0 == 0).and_then(|(index, p)| {
@@ -1855,8 +1879,8 @@ fn detile(
         } else {
             None
         };
-        if let Some((index, _)) = single.as_ref() {
-            detile_parts.remove(*index);
+        if let Some(index) = band.as_ref().map(|(i, _)| *i).or_else(|| single.as_ref().map(|(i, _)| *i)) {
+            detile_parts.remove(index);
         }
         if !crate::texture::detile_into(&r, bytes, data, &detile_parts) {
             add(NOT_DETILED, 1);
@@ -1880,7 +1904,9 @@ fn detile(
             copies.push((sub, f));
         }
         // The title's CPU reads level 0: a plain image of it, tight rows.
-        if let Some(image) = single {
+        if let Some((_, image)) = band {
+            d.row_cpu = Some(image);
+        } else if let Some(image) = single {
             d.cpu.push((slice, image));
         } else if cpu && these.iter().any(|p| p.0 == 0) {
             let m = &layout.mips[0];

@@ -1,7 +1,7 @@
 name: Martini top-mip offline validation
 on:
   push:
-    branches: [martini-top-mip-offline, martini-single-top-mip]
+    branches: [martini-top-mip-offline, martini-single-top-mip, martini-row-band-upload]
 permissions:
   contents: read
 concurrency:
