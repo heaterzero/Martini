@@ -2,7 +2,7 @@ name: Martini Windows validation and portable development build
 
 on:
   push:
-    branches: [martini, martini-v0.4.1, martini-validation-fixes]
+    branches: [martini, martini-v0.4.1, martini-validation-fixes, martini-row-band-portable]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     # Build only in the owner's canonical repository. Do not publish releases automatically.
-    if: github.repository == 'heaterzero/Martini' && (github.ref == 'refs/heads/martini' || github.ref == 'refs/heads/martini-v0.4.1' || github.ref == 'refs/heads/martini-validation-fixes')
+    if: github.repository == 'heaterzero/Martini' && (github.ref == 'refs/heads/martini' || github.ref == 'refs/heads/martini-v0.4.1' || github.ref == 'refs/heads/martini-validation-fixes' || github.ref == 'refs/heads/martini-row-band-portable')
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -117,11 +117,37 @@ jobs:
           $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
           $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
+          if ($env:GITHUB_REF -eq 'refs/heads/martini-row-band-portable') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $edit = [IO.Compression.ZipFile]::Open($zip.FullName, [IO.Compression.ZipArchiveMode]::Update)
+            try {
+              if (-not $edit.GetEntry('martini-portable.txt')) { [void]$edit.CreateEntry('martini-portable.txt') }
+              $helper = $edit.CreateEntry('Start-Row-Bands.cmd')
+              $stream = $helper.Open()
+              try {
+                $lines = @('@echo off','setlocal','cd /d "%~dp0"','set "LARP_ROW_BAND_TOP_MIP=1"','start "" "%~dp0martini-launcher.exe"','endlocal')
+                $data = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
+                $stream.Write($data,0,$data.Length)
+              } finally { $stream.Dispose() }
+            } finally { $edit.Dispose() }
+            $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$actual  $($zip.Name)" | Set-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt' -Encoding ascii
+          }
           $stage = Join-Path $env:RUNNER_TEMP ('martini-names-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $stage
           New-Item -Path (Join-Path $stage 'vodka-portable.txt') -ItemType File -Force | Out-Null
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
           if ($LASTEXITCODE -ne 0) { throw 'Final Martini executable identity check failed.' }
+          if ($env:GITHUB_REF -eq 'refs/heads/martini-row-band-portable') {
+            $exe = Join-Path $stage 'martini.exe'
+            $launcher = Join-Path $stage 'martini-launcher.exe'
+            if (-not (Test-Path (Join-Path $stage 'Start-Row-Bands.cmd') -PathType Leaf)) { throw 'Opt-in launcher script missing.' }
+            if (-not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('LARP_ROW_BAND_TOP_MIP')) { throw 'Row-band runtime switch not present in binary.' }
+            Copy-Item -LiteralPath $exe -Destination 'dist\martini-release\martini.exe'
+            @($zip.FullName,$exe,$launcher) | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
+              Select-Object Algorithm,Hash,@{n='File';e={[IO.Path]::GetFileName($_.Path)}} |
+              ConvertTo-Json | Set-Content -LiteralPath 'dist\martini-release\PORTABLE-HASHES.json' -Encoding UTF8
+          }
           "archive=$relativeZip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Record development build identity
         env:
