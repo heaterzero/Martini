@@ -1,0 +1,65 @@
+name: Martini top-mip offline validation
+on:
+  push:
+    branches: [martini-top-mip-offline]
+permissions:
+  contents: read
+concurrency:
+  group: martini-top-mip-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: powershell
+jobs:
+  top-mip:
+    if: github.repository == 'heaterzero/Martini'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Top-mip parity and all format-library tests
+        run: |
+          cargo test --locked -p larp-formats --lib --example top_mip_timing
+          if ($LASTEXITCODE -ne 0) { throw 'Format or top-mip tests failed.' }
+      - name: Existing detile throughput benchmark
+        run: |
+          cargo test --locked --release -p larp-formats --lib texture_detile_tile_throughput -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Existing texture throughput benchmark failed.' }
+      - name: Optimized CPU-only detile timing
+        run: |
+          cargo run --locked --release -p larp-formats --example top_mip_timing
+          if ($LASTEXITCODE -ne 0) { throw 'Top-mip benchmark failed.' }
+  full:
+    if: github.repository == 'heaterzero/Martini'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare pinned launcher tools and verify stock shaders
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm install failed.' }
+          .\scripts\verify-stock-shaders.ps1
+      - name: Runtime, cache compatibility and launcher regression suite
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Join-Path $PWD 'ci\verified-stock-shaders')
+          try { .\scripts\check.ps1 -Scope Full }
+          finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue }
+      - name: Packaging and archive helper regressions (no packaged build)
+        run: |
+          .\scripts\tests\build-release.ps1
+          python -B -m unittest discover -s scripts/tests -p test_rename_portable.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Martini export tests failed.' }
+          python -B -m unittest discover -s linux/tests -p test_package.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Linux archive helper tests failed.' }
+      - name: Issue handling and benchmark evidence regressions
+        run: |
+          node --test scripts/tests/issue-logs.test.mjs scripts/tests/benchmark.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Issue handling or benchmark tests failed.' }
