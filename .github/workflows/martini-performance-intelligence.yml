@@ -118,6 +118,7 @@ jobs:
           $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
           if ($env:GITHUB_REF -eq 'refs/heads/martini-row-band-portable') {
+            Add-Type -AssemblyName System.IO.Compression
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $edit = [IO.Compression.ZipFile]::Open($zip.FullName, [IO.Compression.ZipArchiveMode]::Update)
             try {
