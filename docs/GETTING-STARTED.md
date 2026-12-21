@@ -1,19 +1,25 @@
 # Getting started with Martini
 
-Check the [release page](https://github.com/heaterzero/Martini/releases) for the archive and checksum corresponding to your chosen version. These instructions distinguish the published Signature alpha from later development archives.
+[Project README](../README.md) · [Documentation index](README.md) · [Published v0.6.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/0.6.0)
 
-## Getting started
+## Install the Windows alpha
 
-1. Obtain a validated portable ZIP and its matching checksum. Verify the downloaded archive with PowerShell `Get-FileHash -Algorithm SHA256 -LiteralPath <archive-path>` and compare the result to its matching `SHA256SUMS.txt`.
-2. Extract the archive to its own writable directory, separate from your game installation. Keep the bundled replacement shaders beside the runtime.
-3. For the original published v0.3.0 ZIP on the release page, open `vodka-launcher.exe`. For the updated development archive, open `martini-launcher.exe` and ensure Settings → Folders selects the adjacent `martini.exe`. Extract updates separately instead of mixing the old and new executables.
-4. Select your legally obtained game files and install the required runtime components from the launcher's runtime manager. Start with conservative graphics settings and test before enabling experimental features.
+1. Download `Martini-0.6.0-Alpha-Windows-x64.zip` from the published release. To check it, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'Martini-0.6.0-Alpha-Windows-x64.zip'` from the download folder. Compare with the digest for that exact asset if shown, or with a matching `SHA256SUMS.txt` if supplied. Do not compare a CI ZIP to the public release hash.
+2. Extract into its own writable folder, not into the game directory or on top of another build.
+3. Open `martini-launcher.exe`. Verify the selected core is the bundled `martini.exe` and the replacement shader directory belongs to this package. The runtime EXE by itself is not a complete portable install.
+4. Select your legally obtained game files. Install required components using the launcher's runtime manager. Start with your normal graphics settings and leave review-only switches off.
 
-Keep backups of existing saves, mods and settings before changing versions. Martini does not provide game downloads or game assets.
+For an older release, use its own release notes. The original [v0.3.0 Signature alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha) shipped as `vodka-launcher.exe`; that is not the launcher name for v0.6.0.
 
-### Building from source
+## Upgrade or test a candidate safely
 
-For the branch you intend to build, install the pinned Rust toolchain, Visual Studio C++ x64 build tools and Windows SDK, Node.js 24, pnpm 11 and WebView2. Use the documented stock shader verification and build scripts:
+Back up saves, mods, and settings; keep the prior install until the new build works. A managed portable launcher can keep state under `martini-state/`, but explicit overrides and user-selected paths can still point to shared locations. Check both builds' paths before launching. Review any import prompt and reselect custom mod paths deliberately. Launch through the Martini launcher for its managed defaults; the standalone runtime can use upstream fallback paths.
+
+An Actions artifact is an expiring CI output tied to the run's source revision, not a public Release. If it includes an outer Actions ZIP, extract that first, then extract its inner portable ZIP to a **new** folder. Keep the shader pack and launcher next to the runtime. The row-band review bundle is opt-in via `Start-Row-Bands.cmd` if that file is included; use the normal launcher for the default path. See [what the review build actually measured](benchmarks/README.md#d3d12-hardware-lab).
+
+## Build from source on Windows
+
+Use a clean checkout of the exact branch or tag you want to build. Have the pinned [Rust toolchain](../rust-toolchain.toml), Visual Studio C++ x64 build tools and Windows SDK, Node.js 24, pnpm 11.21.0, Python 3, and WebView2 available. From the repository root:
 
 ```powershell
 .\scripts\verify-stock-shaders.ps1
@@ -24,9 +30,4 @@ finally { Remove-Item Env:VODKA_SHADER_REPLACE_DIR -ErrorAction SilentlyContinue
 .\scripts\export-martini-alpha.ps1
 ```
 
-These commands build the checked-out source; the published Signature release is tied to its exact candidate commit. See [stock shader verification](../ci/README.md) and the [development status](development/DEV20.md) for limitations. The runtime retains upstream compatibility version metadata and paths; public Martini versions are independent of that metadata. The Windows workflow builds only in the canonical owner repository, validates the portable package and exports a CI artifact without automatically publishing releases.
-
-
-## Upgrading to v0.4.1 (development)
-
-Extract a candidate into a separate folder. The launcher now keeps managed portable Windows configuration, data and cache in `martini-state/` (installed state uses the Martini application ID). If an older launcher configuration is found, review the import prompt. Import copies selected preferences, not the old shader directory or executable. Existing saves remain in the original location; use **Saves** to import them, and explicitly reselect any custom mod locations. Keep the previous install/backups until saves and controls are confirmed. Explicit environment variables or user-selected shared paths can still point at another installation. Standalone runtime fallback paths have not been migrated; launch through the Martini launcher for the isolated defaults.
+The branded portable output and its checksum go in `dist\martini-release\`. The scripts can also produce unbranded intermediate outputs; do not substitute them for the exported Martini archive. See [stock shader verification](../ci/README.md) and the [v0.6.0 validation workflow](../.github/workflows/martini-v060-validation.yml) for exact CI requirements. The commands build the checked-out source, which may differ from the published tag. Packaging checks do not establish hardware compatibility or gameplay performance.

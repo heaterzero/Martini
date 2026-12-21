@@ -1,6 +1,12 @@
 # Martini changelog
 
+[Published releases](https://github.com/heaterzero/Martini/releases) · [Benchmark evidence](docs/benchmarks/README.md)
+
+Release assets are tied to their published tag; the default branch and CI review builds can be at different commits.
+
 ## 0.6.0 - Windows x64 alpha
+
+[Release and Windows ZIP](https://github.com/heaterzero/Martini/releases/tag/0.6.0) · [Compare published 0.5.0 to 0.6.0 tags](https://github.com/heaterzero/Martini/compare/0.5.0...0.6.0)
 
 - Reduce temporary allocations during multi-plane presentation and DXR builds. Reuse barrier descriptions within a recording while keeping the GPU synchronization points.
 - Report selected GPU capabilities separately from ray tracing setup. Record indirect command failures by reason and separate direct presents from delegated frames during upscaler resets.
@@ -63,8 +69,8 @@ Development candidate; no new native FPS uplift is claimed. [Windows CI and port
 
 First published Windows alpha, based on the Dev19 checkpoint. Includes Wine launcher branding, experimental hardware and graphics profiles, performance diagnostics, and the inherited graphics compatibility layer. Existing compatibility identifiers remain unchanged.
 
-- [Release and downloads](https://github.com/heaterzero/Wine/releases/tag/v0.1.0-alpha)
-- [Exact released source](https://github.com/heaterzero/Wine/tree/v0.1.0-alpha)
+- [Release and downloads](https://github.com/heaterzero/Martini/releases/tag/v0.1.0-alpha)
+- [Exact released source](https://github.com/heaterzero/Martini/tree/v0.1.0-alpha)
 - [Historical Dev19 reports](docs/history/README.md)
 
 No controlled performance uplift is claimed for this release. Hardware and game-specific issues may remain.

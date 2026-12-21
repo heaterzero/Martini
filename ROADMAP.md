@@ -2,27 +2,20 @@
 
 Martini ships substantial, consolidated updates rather than a numbered release for every individual change. A development milestone may contain multiple reviewable commits and test-only CI runs. There is one integrated portable release candidate after the milestone is complete; fixes to that candidate retain its version until publication. Urgent security, data-loss or launch-blocking fixes may warrant a narrowly scoped patch.
 
-## Release status
+## Release and review status
 
-- [v0.3.0 Signature testing alpha](https://github.com/heaterzero/Martini/releases/tag/v0.3.0-alpha): published original package, unchanged; known launcher and shader-check issues remain documented. The merged source does not replace its downloadable assets.
-- [v0.2.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/v0.2.0-alpha): previous public release.
-- [Consolidated audit checkpoint](https://github.com/heaterzero/Martini/actions/runs/49559325220): 542 enabled tests passed, seven ignored, all stock shaders and fixture checks passed; merged for full portable validation. Hands-on acceptance and the remaining milestone gates are open.
+- [v0.6.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/0.6.0) is the current published Windows alpha. The default source branch and separate CI candidates are not replacement release ZIPs.
+- The [benchmark evidence](docs/benchmarks/README.md) records completed isolated tests and open gameplay questions. The opt-in row-band experiment is a review candidate, not a released default.
+- Earlier investigations remain in the [consolidated audit](docs/development/CONSOLIDATED-AUDIT.md) and [v0.4.1 plan](docs/development/V041-PERFORMANCE-PLAN.md); those are historical checkpoints, not current release promises.
 
-## Current milestone — consolidated stability and quality audit
-
-Use the Signature checkpoint as the baseline. Keep its rendering changes, stock shader pack, launcher design and low-level compatibility identifiers intact; isolate launcher-managed application identity and state. Review the entire first-party source tree by subsystem, inventory findings with evidence, and repair confirmed defects with regression tests. Do not modify vendored code or stock shaders speculatively.
+## Next validation priorities
 
 | Workstream | Completion gate |
 | --- | --- |
-| Runtime correctness | Audit resource lifetimes, barriers, descriptors, residency, synchronization and recovery; test supported paths. |
-| Graphics and performance | Investigate Series X GPU cost, texture instability, shader/pipeline stalls, frame pacing, FG/RR/NR/Frame Warp interactions; measure before claiming improvement. |
-| Launcher and data integrity | Validate settings transactions, shader preparation, save imports/backups, mods, runtime installation, keyboard/controller inputs, accessibility and all pages. |
-| Packaging and branding | Verify version consistency, archive and shader hashes, exact build identity, update links, executable-name migration and backward compatibility. |
-| Diagnostics and tooling | Reject stale/malformed measurements, duplicate evidence and unsafe tuning; export actionable first-fault reports. |
-
-The working audit ledger is [CONSOLIDATED-AUDIT.md](docs/development/CONSOLIDATED-AUDIT.md). Open risks and hardware-only checks remain visible until resolved; passing CI alone does not certify rendering quality.
-
-The current [v0.4.1 implementation plan](docs/development/V041-PERFORMANCE-PLAN.md) sequences the launcher audit and native GPU work with explicit acceptance gates.
+| Native performance | Matched gameplay runs against the published alpha. Check native timing, hitches and visual parity before enabling an optimization by default. |
+| Streaming and memory | Measure where the upload path actually runs; test dense traversal, heavier memory load, and smaller VRAM budgets without reducing quality. |
+| Rendering correctness | Verify geometry, shaders, reflections and texture residency. Test FG and RR separately from native FPS. |
+| Launcher and packaging | Verify clean installs, exact binary and shader identity, safe path handling, and save/mod/config preservation. |
 
 ## Release gates
 

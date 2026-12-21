@@ -2,58 +2,30 @@
 
 **Performance. Stability. Fidelity.**
 
-[![Download Martini](https://img.shields.io/badge/Download-Martini-879650?style=for-the-badge)](https://github.com/heaterzero/Martini/releases)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
+Martini is a Windows x64 Xbox Series graphics compatibility layer and desktop launcher based on VODKA. It aims to improve native rendering speed, frame pacing, and stability without silently lowering image quality. Martini is in alpha and does not include game files or assets.
 
-Martini is an independently maintained Windows x64 Xbox Series graphics compatibility layer and desktop launcher, built on the VODKA project. Its focus is improving native rendering performance, frame pacing, stability and graphical fidelity.
+[Download v0.6.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/0.6.0) · [Get started](docs/GETTING-STARTED.md) · [Benchmarks](docs/benchmarks/README.md) · [Report an issue](https://github.com/heaterzero/Martini/issues/new/choose)
 
-## Project goals
+## Start here
 
-- **Native performance:** reduce CPU command preparation, GPU execution and resource-management overhead.
-- **Consistent frame delivery:** reduce traversal hitches, shader-compilation stalls and presentation interruptions.
-- **Rendering fidelity:** preserve graphical settings and improve texture streaming, resource correctness and temporal stability.
-- **Hardware-aware optimization:** develop evidence-based tuning for CPU scheduling, GPU capabilities, memory and storage without silently lowering image quality.
-- **Usability:** a dedicated desktop launcher, graphics configuration, runtime management, diagnostics, keyboard/mouse and controller support, and inherited mod-loading support.
+1. Download the Windows x64 ZIP from the release page and extract it to a new folder.
+2. Open `martini-launcher.exe`. Check that the core is the bundled `martini.exe` and the replacement shaders are from that same package.
+3. Select your own legally obtained game files, then follow the [setup guide](docs/GETTING-STARTED.md) for runtimes and upgrades.
 
-Martini is in active alpha development. Hardware-dependent features such as upscaling, Frame Generation and Ray Reconstruction require compatible devices and runtimes. Feature availability and stability vary by build.
+**Requirements:** Windows 10/11 x64, an AVX2-capable x86-64-v3 CPU, and compatible Direct3D 12 hardware and drivers. NVIDIA RTX is the primary development platform; results on other hardware are not established by these tests. Upscaling, Frame Generation, and Ray Reconstruction depend on the hardware, driver, and build. See the [graphics capability checks](docs/development/V060-GRAPHICS.md). Native Linux launcher support is not established.
 
-## Benchmarks
+## What has been measured
 
-### Preliminary developer measurements
+The public alpha, CI packages, and review branches are different builds. [Benchmark evidence](docs/benchmarks/README.md) separates gameplay observations, offline CPU timing, and D3D12 hardware tests. A faster texture-upload batch is not a faster game frame. **There is no verified matched whole-game performance advantage over VODKA.**
 
-**GPU:** NVIDIA GeForce RTX 5060 Ti · **Output:** 1920 × 1080 · **Internal render:** 1472 × 832
+## Project resources
 
-| Metric | Observed result |
-| --- | ---: |
-| Indoor native FPS (developer-confirmed) | 60 FPS |
-| Outdoor gameplay FPS (approximate; FG status unverified) | 42–49 FPS |
-| Indoor displayed frame time | 16.7 ms |
-| Displayed 1% low | 29 FPS |
-| Displayed 0.1% low | 18 FPS |
-| Longest displayed frame | 87.7 ms |
-| Reported VRAM usage | 8.5 GB |
-| Reported RAM usage | 11.8 GB |
-
-These observations come from the December 2026 Dev19-era development line. They are individual captures, not controlled averages or measurements of the current release. Exact binary identity, complete settings, route, cache state and sampling window were not established.
-
-### Comparative performance
-
-A controlled Martini-versus-VODKA performance advantage has not yet been established. Comparative results will be reported with matched hardware, drivers, render resolutions, graphical settings, routes and cache conditions, with native and generated frames measured separately. Performance comparisons must also account for visual regressions, frame-time tails and memory pressure.
-
-[Benchmark methodology and source observations](docs/benchmarks/README.md)
-
-## Compatibility
-
-Windows 10/11 x64, an AVX2-capable x86-64-v3 CPU and compatible Direct3D 12 graphics hardware and drivers are required. NVIDIA RTX is the primary development platform; other hardware requires further validation. Native Linux launcher support is not established.
-
-## Downloads and documentation
-
-[Public releases](https://github.com/heaterzero/Martini/releases) · [Getting started](docs/GETTING-STARTED.md) · [Report an issue](https://github.com/heaterzero/Martini/issues) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
-
-Martini does not distribute game files or game assets.
+- [Documentation index](docs/README.md): setup, builds, profiling, and archived work.
+- [Changelog](CHANGELOG.md) and [release policy](ROADMAP.md): version history and what a candidate needs before release.
+- [Other published releases](https://github.com/heaterzero/Martini/releases) and [GitHub Actions](https://github.com/heaterzero/Martini/actions): release assets and separate CI artifacts.
 
 ## License and credits
 
-Martini is maintained by [heaterzero](https://github.com/heaterzero) and distributed under [GPL-3.0-or-later](LICENSE). It is a fork of [VODKA](https://github.com/skuza-oss/vodka), originally developed by skuza, with credit to larp, VIctory and all upstream contributors. See [complete upstream credits](docs/upstream/README.md#license-and-credits) and [third-party notices](third-party/).
+Martini is maintained by [heaterzero](https://github.com/heaterzero) and distributed under [GPL-3.0-or-later](LICENSE). It is a fork of [VODKA](https://github.com/skuza-oss/vodka), originally developed by skuza, with credit to larp, VIctory, and all upstream contributors. See [upstream credits](docs/upstream/README.md#license-and-credits) and [third-party notices](third-party/).
 
-Martini is independent of WineHQ, the game publisher, the game's developers and hardware vendors.
+Martini is independent of WineHQ, the game publisher, the game's developers, and hardware vendors.

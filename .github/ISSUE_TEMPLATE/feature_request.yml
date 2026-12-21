@@ -1,5 +1,5 @@
 name: Feature request
-description: An idea or improvement for VODKA.
+description: An idea or improvement for Martini.
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -13,6 +13,6 @@ body:
     id: links
     attributes:
       label: Links
-      description: Another build, mod or LarpCity PR that already does it, if any.
+      description: Link a relevant build, upstream change, or design reference, if available.
     validations:
       required: false

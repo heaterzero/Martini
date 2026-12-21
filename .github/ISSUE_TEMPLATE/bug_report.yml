@@ -5,16 +5,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please include sanitized logs and specs from the same run. Do not attach game files, saves, credentials, personal paths or private data.
+        Include sanitized logs and hardware details from the same run. Do not attach game files, saves, credentials, personal paths, or other private data. For a performance report, say whether the result is gameplay or a lab test, and include the route, settings, and exact builds.
 
-        On Windows, check **PC Setup** for recommendations. For experimental Radeon or Linux builds, include the build ID. On Linux, include your distribution, Wine or Proton version, and vkd3d-proton version.
+        On Windows, check **PC Setup** for recommendations. For a development or compatibility build, include the exact commit or build ID. If reporting an experimental Linux/Proton setup, include the distribution and Wine/Proton and vkd3d-proton versions.
 
   - type: input
     id: version
     attributes:
-      label: Wine version
+      label: Martini version or build ID
       description: Include the release tag or build ID. On Windows, check the bottom of the launcher sidebar.
-      placeholder: 0.7.3 Dev20.2
+      placeholder: 0.6.0 Alpha or CI build ID
     validations:
       required: true
 
@@ -105,13 +105,10 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs (required)
+      label: Sanitized logs or why they are unavailable
       description: |
-        **Drag and drop the files into this box** (zip them if GitHub refuses a file):
-        - Windows: `launcher.log` from **Console → Open Logs Folder**
-        - Linux: choose **Log → Save log** in the Linux launcher. For the full terminal output, append `> vodka.log 2>&1` to the `linux/run.sh` command.
-        - For crashes, attach `7952987A/crashes.log` from your data folder. See Game & Paths on Windows. On Linux the default is `~/.local/share/vodka/data`.
-      placeholder: Drop launcher.log and crashes.log here
+        Attach the relevant portion of the launcher or runtime log from the session, with personal paths and usernames removed. For crashes, include the error or exit code and any sanitized crash report. If the build did not start or the log is unavailable, say so here. Do not attach saves or game files.
+      placeholder: Add a sanitized log or describe why it is unavailable
     validations:
       required: true
 
@@ -120,7 +117,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I'm on the latest Wine version.
+        - label: I've included the exact Martini version or build ID.
           required: true
         - label: On Windows, I reviewed PC Setup.
           required: false

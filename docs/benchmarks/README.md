@@ -1,76 +1,46 @@
-# Wine performance observations
+# Martini benchmark evidence
 
-## Developer capture — December 2026
+[Project README](../../README.md) · [Documentation index](../README.md) · [Visual checks](../visual-regression.md)
 
-These are preliminary observations from the developer's RTX 5060 Ti testing of the Dev19-era development line. They are not controlled averages, not a comparison against VODKA, and not proof of performance on other hardware or on the v0.1.1/Dev20 candidates.
+| Evidence type | What it can show | What it cannot show |
+| --- | --- | --- |
+| Gameplay capture | Frame delivery for one build, machine, route and settings combination | A speedup without matched baseline runs |
+| D3D12 hardware lab | Timing and byte correctness for a specific GPU upload workload | FPS or how often the path runs in a game |
+| Offline CPU timing | Relative cost for a modeled workload with controlled inputs | GPU, frame pacing, or scheduling impact |
+| Windows CI | Whether the named tests and checks passed for that commit | GPU coverage, rendering fidelity, or FPS |
 
-| Metric | Observed value |
-| --- | ---: |
-| Indoor native frame rate (developer confirmed) | 60 FPS |
-| Outdoor gameplay (approximate observed range) | 42–49 FPS |
-| Indoor displayed frame time | 16.7 ms |
-| Displayed 1% low | 29 FPS |
-| Displayed 0.1% low | 18 FPS |
-| Longest displayed frame | 87.7 ms |
-| Internal render resolution | 1472 × 832 |
-| Output resolution | 1920 × 1080 |
-| Indoor GPU utilization | 75% |
-| Indoor CPU utilization | 55% |
-| RAM usage shown | 11.8 GB |
-| VRAM usage shown | 8.5 GB |
-| DXGI budget shown | 14.9 GB |
+## Gameplay observations
 
-Source: developer-supplied indoor performance overlay photograph, outdoor gameplay observations, and the December 15 development brief. The indoor metrics were independently transcribed from the supplied photograph; the outdoor FPS range is approximate. Exact binary hash, route, complete settings, cache state and sampling window were not established for this observation. Outdoor Frame Generation status was not independently verified. No raw gameplay images, game files or private logs are included.
+- The [v0.4.0 native rendering baseline](../native-performance-baseline.md) records separate 1440p Series S, 1080p Series X, and 4K Series X sessions. These were not matched across profiles or resolutions.
+- The [historical Dev19 and v0.5.0 benchmark notes](../history/BENCHMARK-NOTES.md) preserve earlier overlay observations and the v0.5.0 comparison protocol. Do not use the older indoor 60 FPS observation as a release average.
+- The [published v0.6.0 Alpha](https://github.com/heaterzero/Martini/releases/tag/0.6.0) has diagnostic and runtime changes. There is no verified matched gameplay win here for v0.6.0 or the row-band candidate against VODKA. Do not infer it from different scenes or settings.
 
-## Reproducible benchmarking
+## D3D12 hardware lab
 
-Compare the same save/route, driver, game version, resolution, graphics settings and cache state. Record three or more warm runs per build, separately measure cold starts, and measure native FPS with frame generation disabled before testing generated output. Report each run, median and range, frame-time percentiles, 1%/0.1% lows, severe hitches, memory usage, crashes and visual regressions. Do not claim a speedup without matched measurements.
+The [row-band review](https://github.com/heaterzero/Martini/blob/7d9adb22a3f9c52637d5d5ff9eff4fa48828e43d/docs/martini-row-band-upload.md) targets a narrow 2048 × 2048 top-mip layout. This is opt-in development code, not a feature in the published v0.6.0 ZIP. The [integrated Windows CI run](https://github.com/heaterzero/Martini/actions/runs/50828976669) and [portable package run](https://github.com/heaterzero/Martini/actions/runs/50834063716) are separate from these hardware measurements.
 
-The next development goals are smoother traversal, fewer severe hitches and consistent native 60 FPS where hardware permits; these are goals, not results.
+Developer lab: GeForce RTX 5060 Ti 16 GB, Ryzen 7 8700F, 32 GB DDR5. Warm synthetic data, real mapped D3D12 upload heap, GPU readback correctness checked outside timing. Numbers are milliseconds **per benchmark batch**.
 
-## Martini Performance Intelligence — development scope
+| Condition | Guarded single detile, median | Row bands, median | Row bands, p95 | Row bands under 5 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Quiet | 8.184 | 3.530 | 3.659 | 30/30 |
+| Two competing memory workers | 19.439 | 8.960 | 9.478 | 0/30 |
 
-Use only Martini builds as the baseline and candidate. No sibling-project installations, benchmarks, or downloads are required. Retain the last validated Martini release as the reference. Record matched build identities, hardware and driver, settings, route, weather, cache state, and at least three separate sessions per group. Frame generation stays off for primary comparisons. Preserve the selected graphics quality; visual correctness and matched settings require human confirmation.
+Both paths matched on readback. The synthetic CPU image and held-lease checks also passed. This verified a quiet-machine lab target, not a universal below-5-ms result or a native FPS gain. The test does not establish how often eligible uploads occur in game, coverage on other GPUs, or a fix for building glitches.
 
-The benchmark gate now also recognizes a pacing improvement at unchanged or improved median FPS, if the repeat ranges demonstrate better 1% low, p99 or hitch rate, the other pacing medians do not regress, and both groups report zero dropped records, nonnegative memory headroom and no increase in maximum texture pressure. A zero/missing hitch threshold is not valid evidence. This is a conservative candidate-for-confirmation, not statistical proof, an automatic runtime change, or a release decision. Confirm in another scene; measure cold starts separately.
+## Offline CPU timing
 
-Development sequence: (1) offline evidence gate and tests; (2) bounded passive telemetry and correlation with optional PresentMon; (3) hardware/driver-scoped calibration for existing quality-preserving policies, with safe-boundary application and last-known-good rollback; (4) capability-gated memory, pipeline cache, streaming and shader experiments. Unknown, stale or contradictory data cannot authorize a change. Heavy GPU crash diagnostics remain development-only. Do not change graphics settings, bypass resource dependencies or automatically upload telemetry.
+- [Range aggregation harness](https://github.com/heaterzero/Martini/blob/5b0a143ea36c0dd7f332d3ef8ffd066c50472fa0/scripts/martini-range-timing.rs): 12 parity cases. In the tested overlapping scenario, two reuses brought the median from 4.72 to 3.21 μs per modeled submission, including summary creation and destruction. Fresh summaries lost time; dense inputs did not win through 16 reuses. No real submission lock, GPU, or game measured.
+- [Top-mip timing example](https://github.com/heaterzero/Martini/blob/350978fa50db23e41920d791e667cf4c536b99cf/crates/larp-formats/examples/top_mip_timing.rs): synthetic inputs through Martini's detile layout in ordinary CPU RAM, not a D3D12 upload heap. Seven valid cases matched bytes and ten rejected inputs preserved the destination. Keep these results separate from the hardware lab.
 
-The first change extends the existing benchmark rather than adding another advisor. Runtime integration, hardware validation, and measured FPS improvements remain unverified.
+To repeat the range harness, check out its pinned commit and run `rustc --edition=2024 -C opt-level=3 .\scripts\martini-range-timing.rs -o .\MartiniRangeTiming.exe`, then `.\MartiniRangeTiming.exe`. For the top-mip example, use its pinned commit and run `cargo test --locked -p larp-formats --example top_mip_timing` followed by `cargo run --locked --release -p larp-formats --example top_mip_timing`. Neither launches the game.
 
-### Scheduler fast-path changes
+## Run a matched gameplay comparison
 
-The deferred-list calibration now stores its six paired windows and verdict ratios in fixed-size arrays. Samples that cross the settling boundary, duplicate or out-of-order frame timestamps, counter resets, and pauses longer than two seconds are excluded; interrupted trials restart instead of comparing across a pause. Single-chunk worker notification avoids waking the entire pool when all workers are eligible. Restricted pools still broadcast to avoid lost eligible-worker wakeups, and every cap transition broadcasts under the existing READY lock. These changes do not alter GPU submission order, resource dependencies, quality settings, or the manual override. They target calibration overhead and worker contention; the gameplay impact requires matched measurements. The branch runs scheduler and governor tests without packaging a new release.
+1. Record each build's source commit, executable hash, and shader pack; note driver, GPU/VRAM, CPU/RAM, OS, and display mode. Keep caches per build and measure warmed runs separately from cold starts.
+2. Match the save, route, scene/weather, duration, Series profile, internal and output resolution, upscaler, graphics, mods, cap, and VSync. For native measurements, disable Frame Generation and hold RR, Neural Rendering, and Frame Warp off across builds. If an exact condition cannot be matched, report the difference rather than declaring a winner.
+3. Alternate baseline/candidate for at least three distinct warm runs each. Use the same capture method for both and compare equivalent route segments. Record build-level medians and repeat ranges, native FPS, frame-time p95/p99, 1% lows, hitches at 65/100 ms per minute, drops, and VRAM headroom. State how any 1% low was calculated. Label displayed/generated and app-native results separately.
+4. Check the same scenes for missing geometry, texture pop-in, and other visual regressions in a separate pass. Crash, dropped work, or changed fidelity invalidates a performance win. A result inside normal repeat variation is inconclusive.
+5. Use the [v0.6.0 graphics guide](../development/V060-GRAPHICS.md) and [offline Frame Report](../../tools/Frame-Report.html) for compatible logs; use `node tools/Benchmark.mjs your-benchmark.json` with a compatible manifest as described in the [historical tool notes](../history/BENCHMARK-NOTES.md#martini-050-three-build-release-comparison). Diagnostic tracing can affect timing: run it separately or hold it identical and say so. Do not upload raw logs or personal paths.
 
-### Passive bottleneck detection and actual adapter capabilities
-
-The selected D3D12 device's UMA and cache-coherent UMA flags are queried once at startup, and reported separately from dedicated/shared capacity. Unknown or contradictory flags stay unknown. Existing CPU topology and placement detection are retained, not duplicated. The passive detector reuses native frame and queued-work counters once per existing one-second report, uses fixed storage and try_lock, and emits only transitions after three consecutive valid context-matched observations. Pause, context changes, unknown/invalid inputs, dropped draws and ineligible calibration windows invalidate evidence. Empty clock observations cannot justify a GPU limit; positive queue-time observations remain estimates, not hardware occupancy or a causal diagnosis. No new runtime optimization is selected from these signals; no graphics quality, queue ordering or memory lifetimes change. Logging remains on the existing reporting path, so its real cost still needs measurement. The existing experimental adaptive-quality governor is unchanged. Initial detection is restricted to verified native upscaler context (no FG, RR or warp), with wider support and actual hardware profiling still pending.
-
-## Martini 0.5.0 three-build release comparison
-
-The previous Martini-only tuning workflow remains supported. For the v0.5.0 release gate, add an `upstream` run list for stock VODKA 0.7.7 to the same manifest that uses Martini 0.4.1 as `baseline` and Martini 0.5.0 as `candidate`. Use at least three distinct sessions **per build and per case**. Run `node tools/Benchmark.mjs your-benchmark.json`. The engine rejects reused sessions, unequal requested durations, invalid evidence and mixed build IDs. The optional release case requires exact IDs from the log and these additional fields:
-
-```json
-{
-  "nativeResolutionVerified": false,
-  "frameGenerationDisabled": false,
-  "frameWarpDisabled": false,
-  "stockRuntimesVerified": false,
-  "modsDisabled": false,
-  "matchedSettingsVerified": false,
-  "visualQualityVerified": false,
-  "releaseCase": {
-    "profile": "series-x",
-    "resolution": "1920x1080",
-    "internalResolution": "1920x1080",
-    "cacheState": "warm",
-    "hardware": "record actual hardware",
-    "driver": "record actual driver",
-    "baselineBuild": "exact Martini 0.4.1 log build ID",
-    "upstreamBuild": "exact stock VODKA 0.7.7 log build ID",
-    "candidateBuild": "exact Martini 0.5.0 log build ID"
-  }
-}
-```
-
-Keep all attestations false until the setup and visual comparisons are actually verified. If a reference lacks compatible raw intervals and safety evidence, report descriptive metrics only; use matched native frame capture and validate the capture method before a release claim. The gate does not infer internal resolution or visual fidelity from FPS alone, and passing a single case is not release approval. Use both profiles at each resolution (1080p, 1440p, 4K), with separate cold/warm evidence. No runtime tuning output is generated by a three-build comparison.
+Until the same route and settings are verified across builds, report descriptive results only.
