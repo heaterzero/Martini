@@ -1812,6 +1812,12 @@ fn host_submit_trace_threshold() -> u128 {
     })
 }
 
+// If the caller owns the guard, this phase has no acquisition to time.
+// The caller reports its original acquisition once, outside the guard.
+fn submit_lock_wait_us(inherited: bool, began: std::time::Instant, locked: std::time::Instant) -> Option<u64> {
+    (!inherited).then(|| (locked - began).as_micros() as u64)
+}
+
 struct HostSubmitTrace {
     threshold_us: u128,
     began: std::time::Instant,
@@ -1853,7 +1859,7 @@ impl HostSubmitTrace {
         known_settle: std::time::Duration,
         sync_path_us: Option<u128>,
     ) {
-        let lock_wait_us = if self.inherited_lock { 0 } else { (locked - self.began).as_micros() };
+        let lock_wait_us = submit_lock_wait_us(self.inherited_lock, self.began, locked);
         let pre_prep_us = (started - locked).as_micros();
         let prep_wall_us = (prepared - started).as_micros();
         let through_prep_us = (prepared - self.began).as_micros();
@@ -1867,7 +1873,7 @@ impl HostSubmitTrace {
             request_frame = self.request_frame,
             report_frame = crate::frame::current(),
             inherited_lock = self.inherited_lock,
-            lock_wait_us = lock_wait_us as u64,
+            lock_wait_us = lock_wait_us,
             pre_prep_us = pre_prep_us as u64,
             prep_wall_us = prep_wall_us as u64,
             refresh_scan_us = self.refresh_scan_us as u64,

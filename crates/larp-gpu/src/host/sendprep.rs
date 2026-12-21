@@ -590,6 +590,62 @@ impl Drop for Clear {
     }
 }
 
+/// One observation per caller acquisition, never per group. This uses
+/// elapsed wall time: blocked time and time descheduled can both count.
+struct CallerLockTrace {
+    threshold_us: u128,
+    request_frame: u64,
+    lock_wait_us: u64,
+    plan_us: u64,
+}
+
+fn caller_lock_trace_due(threshold_us: u128, lock_wait_us: u64, plan_us: u64) -> bool {
+    threshold_us != 0 && u128::from(lock_wait_us) + u128::from(plan_us) >= threshold_us
+}
+
+impl CallerLockTrace {
+    fn report(&self, queue: usize, lists: usize, outcome: &'static str) {
+        if caller_lock_trace_due(self.threshold_us, self.lock_wait_us, self.plan_us) {
+            tracing::info!(
+                queue,
+                lists,
+                request_frame = self.request_frame,
+                lock_wait_us = self.lock_wait_us,
+                plan_us = self.plan_us,
+                outcome,
+                "host submission caller lock trace"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod lock_trace_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn inherited_wait_is_absent_not_a_measured_zero() {
+        let start = Instant::now();
+        assert_eq!(super::super::submit_lock_wait_us(true, start, start), None);
+        assert_eq!(super::super::submit_lock_wait_us(false, start, start), Some(0));
+        assert_eq!(
+            super::super::submit_lock_wait_us(false, start, start + Duration::from_millis(12)),
+            Some(12_000),
+        );
+    }
+
+    #[test]
+    fn caller_time_includes_wait_and_plan_at_exact_threshold() {
+        assert!(!caller_lock_trace_due(0, 12_000, 5_000));
+        assert!(!caller_lock_trace_due(10_000, 8_000, 1_999));
+        assert!(caller_lock_trace_due(10_000, 8_000, 2_000));
+        assert!(caller_lock_trace_due(10_000, 12_000, 0));
+        assert!(caller_lock_trace_due(10_000, 0, 10_000));
+        assert!(caller_lock_trace_due(u128::from(u64::MAX) + 1, u64::MAX, 1));
+    }
+}
+
 /// From `crate::queue`'s `submit_cut`, for the lists of a call that run at
 /// once, sent ahead ([`super::late`]): `false` with the switch off (the
 /// caller sends them as before), else they are sent here.
@@ -618,17 +674,39 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(BUSY, 1);
         return false;
     }
+    let trace_threshold = super::host_submit_trace_threshold();
+    let trace_frame = (trace_threshold != 0).then(crate::frame::current);
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+    let acquired = trace_frame.map(|_| Instant::now());
     let plan = plan_with(lists, threshold);
-    add(PLAN_US, planning.elapsed().as_micros() as u64);
+    let planned = Instant::now();
+    add(PLAN_US, (planned - planning).as_micros() as u64);
+    let caller_trace = trace_frame.zip(acquired).map(|(request_frame, acquired)| CallerLockTrace {
+        threshold_us: trace_threshold,
+        request_frame,
+        lock_wait_us: (acquired - planning).as_micros() as u64,
+        plan_us: (planned - acquired).as_micros() as u64,
+    });
+    // Report after releasing the guard. The intervals cover only this
+    // acquisition and planner, not detach, later sends, or GPU waits.
+    let report_caller = |outcome| {
+        if let Some(trace) = &caller_trace {
+            trace.report(queue, lists.len(), outcome);
+        }
+    };
     let bounds = match plan.cuts {
-        Cuts::Fallback => return false,
+        Cuts::Fallback => {
+            drop(submitted);
+            report_caller("fallback");
+            return false;
+        }
         Cuts::Whole => {
             // Returning false here would release both ordering locks. A
             // signal could pass us or another call could take the owed copy.
             let (taken, order) = crate::list::detach(lists);
             drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
+            report_caller("whole");
             return true;
         }
         Cuts::Split(bounds) => bounds,
@@ -661,6 +739,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             add(UNMATCHED, 1);
         }
         drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
+        report_caller("report");
         return true;
     }
     CALL.with(|c| {
@@ -686,6 +765,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         submitted = host.execute_late_group(taken, order, queue, [0; 2], submitted);
     }
     drop(submitted);
+    report_caller("split");
     let sends = CALL.with(|c| c.borrow_mut().as_mut().map(|call| std::mem::take(&mut call.sends))).unwrap_or_default();
     add(GROUPS, sends.len() as u64);
     if sends.len() > 1 {

@@ -1,0 +1,26 @@
+name: Martini caller-lock diagnostics (offline)
+on:
+  push:
+    branches: [martini-submit-lock-timing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-submit-lock-timing'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check lock trace evidence and send preparation
+        shell: powershell
+        run: |
+          cargo test --locked -p larp-gpu --lib host::sendprep::
+          if ($LASTEXITCODE -ne 0) { throw 'Lock and send preparation tests failed.' }
+      - name: Run GPU library regressions without starting a game
+        shell: powershell
+        run: |
+          cargo test --locked -p larp-gpu --lib
+          if ($LASTEXITCODE -ne 0) { throw 'GPU library tests failed.' }
