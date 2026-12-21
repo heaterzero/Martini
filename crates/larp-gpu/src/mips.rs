@@ -244,6 +244,14 @@ use windows::Win32::Graphics::Direct3D12::*;
 use crate::descriptor::View;
 use crate::texevents::{Hosted, Shape};
 
+mod top_mip;
+use top_mip::PreparedTopMip;
+
+fn single_cpu_top_mip() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_SINGLE_CPU_TOP_MIP").is_some_and(|value| value == "1"))
+}
+
 /// The bit every handle has set and no address has.
 pub const HANDLE: u64 = 1 << 62;
 
@@ -1830,14 +1838,35 @@ fn detile(
         let (r, in_layout) = if whole { (layout.clone(), slice) } else { (relocated(layout, slice, offset, len, &pieces, shift), 0) };
         let these: Vec<&(u32, u32, u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64, u64)> =
             cpu_parts.iter().filter(|p| p.1 == slice).collect();
-        let detile_parts: Vec<crate::texture::Part> = these
+        let mut detile_parts: Vec<crate::texture::Part> = these
             .iter()
             .map(|&&(mip, _, _, footprint, rows, _, _)| crate::texture::Part { mip: mip - shift, slice: in_layout, footprint, rows })
             .collect();
+        // Only substitute the exact CPU-readable top-mip case. Other
+        // placements, diagnostic hashing and failed preparation stay on
+        // the original path, including its error and publication behavior.
+        let single = if cpu && shift == 0 && !hashes && single_cpu_top_mip()
+            && hosted.desc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        {
+            these.iter().enumerate().find(|(_, p)| p.0 == 0).and_then(|(index, p)| {
+                PreparedTopMip::new(&r, bytes, in_layout, &p.3, p.4, p.5, p.6, total)
+                    .map(|prepared| (index, prepared))
+            })
+        } else {
+            None
+        };
+        if let Some((index, _)) = single.as_ref() {
+            detile_parts.remove(*index);
+        }
         if !crate::texture::detile_into(&r, bytes, data, &detile_parts) {
             add(NOT_DETILED, 1);
             continue;
         }
+        let single = single.map(|(_, prepared)| {
+            // SAFETY: upload_memory(total) reserved this cut and no upload
+            // has been published. Preparation checked the active footprint.
+            unsafe { prepared.write_upload(data) }
+        });
         for &&(level, slice, sub, f, rows, row_bytes, _) in &these {
             d.done.push((level, slice));
             if hashes {
@@ -1851,7 +1880,9 @@ fn detile(
             copies.push((sub, f));
         }
         // The title's CPU reads level 0: a plain image of it, tight rows.
-        if cpu && these.iter().any(|p| p.0 == 0) {
+        if let Some(image) = single {
+            d.cpu.push((slice, image));
+        } else if cpu && these.iter().any(|p| p.0 == 0) {
             let m = &layout.mips[0];
             let row_bytes = m.width as usize * layout.desc.element_bytes as usize;
             let mut image = vec![0u8; row_bytes * m.height as usize];
@@ -3996,6 +4027,41 @@ mod volume_tests;
 #[cfg(test)]
 mod row_tests {
     use super::*;
+
+    #[test]
+    fn single_top_mip_matches_legacy_on_relocated_last_array_slice() {
+        use larp_formats::texture::{Desc, Dimension, Layout, Swizzle};
+        let layout = Layout::new(&Desc {
+            dimension: Dimension::Tex2d, width: 129, height: 117, depth: 2,
+            mips: 5, element_bytes: 16, block: 4, samples: 1,
+            swizzle: Swizzle::SW_64KB_S,
+        }).unwrap();
+        assert!(!layout.thick);
+        let m = &layout.mips[0];
+        let rows = m.height;
+        let row_bytes = (m.width * layout.desc.element_bytes) as usize;
+        let len = row_bytes * rows as usize;
+        let image: Vec<_> = (0..len).map(|i| ((i * 79) ^ (i >> 5)) as u8).collect();
+        let mut tiled = vec![0u8; layout.size as usize];
+        layout.tile(&mut tiled, 0, 1, &image, row_bytes, len).unwrap();
+        let (start, end) = place(&layout, 0, 1);
+        let partial = relocated(&layout, 1, start, end - start, &[(0, 1)], 0);
+        let bytes = &tiled[start as usize..end as usize];
+        let pitch = row_bytes.next_multiple_of(256);
+        let f = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 512,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { RowPitch: pitch as u32, Depth: 1, ..Default::default() },
+        };
+        let n = (rows as usize - 1) * pitch + row_bytes;
+        let mut upload = vec![0xA5; f.Offset as usize + n + 17];
+        let mut expected = upload.clone();
+        partial.detile(bytes, 0, 0, &mut expected[f.Offset as usize..f.Offset as usize+n],
+                       pitch, pitch * rows as usize).unwrap();
+        let ready = PreparedTopMip::new(&partial, bytes, 0, &f, rows, row_bytes as u64, n as u64, upload.len() as u64).unwrap();
+        let actual = unsafe { ready.write_upload(upload.as_mut_ptr()) };
+        assert_eq!(actual, image);
+        assert_eq!(upload, expected);
+    }
 
     fn piece(sub: u32) -> (u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT) {
         (sub, D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default())
