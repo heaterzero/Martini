@@ -1,0 +1,28 @@
+name: Martini offline range timing smoke test
+on:
+  push:
+    branches: [martini-offline-range-timing]
+    paths:
+      - scripts/martini-range-timing.rs
+      - .github/workflows/martini-offline-range-timing.yml
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'heaterzero/Martini'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile optimized standalone harness and run fixture parity
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'MartiniRangeTiming.exe'
+          rustc --edition=2024 -D warnings -C opt-level=3 scripts/martini-range-timing.rs -o $exe
+          if ($LASTEXITCODE -ne 0) { throw 'Harness compilation failed.' }
+          & $exe 8
+          if ($LASTEXITCODE -ne 0) { throw 'Harness smoke/parity did not pass.' }
