@@ -1,8 +1,8 @@
-name: Martini v0.4.1 Native performance diagnostics - Windows validation and portable development build
+name: Martini Windows validation and portable development build
 
 on:
   push:
-    branches: [martini, martini-v0.4.1]
+    branches: [martini, martini-v0.4.1, martini-validation-fixes]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     # Build only in the owner's canonical repository. Do not publish releases automatically.
-    if: github.repository == 'heaterzero/Martini' && (github.ref == 'refs/heads/martini' || github.ref == 'refs/heads/martini-v0.4.1')
+    if: github.repository == 'heaterzero/Martini' && (github.ref == 'refs/heads/martini' || github.ref == 'refs/heads/martini-v0.4.1' || github.ref == 'refs/heads/martini-validation-fixes')
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -37,6 +37,7 @@ jobs:
           rustc --version
           if ($LASTEXITCODE -ne 0) { throw 'Rust compiler unavailable.' }
       - name: Check release version consistency before expensive builds
+        id: release_version
         run: |
           $expected = (Get-Content -Raw -LiteralPath 'launcher/package.json' | ConvertFrom-Json).version
           $versions = [ordered]@{
@@ -52,6 +53,7 @@ jobs:
           if ($expected -notmatch '^\d+\.\d+\.\d+$' -or @($versions.Values | Where-Object { $_ -isnot [string] -or $_ -cne $expected }).Count) {
               throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
           }
+          "version=$expected" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           Write-Host "All five release version declarations agree: $expected"
       - name: Verify exact stock shader sources and replacements
         run: .\scripts\verify-stock-shaders.ps1
@@ -104,9 +106,14 @@ jobs:
           python -B -m unittest discover -s linux/tests -p test_package.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Linux archive helper regression tests failed.' }
       - name: Export Martini-branded release archive
+        id: export
+        env:
+          MARTINI_VERSION: ${{ steps.release_version.outputs.version }}
         run: |
           .\scripts\export-martini-alpha.ps1
-          $zip = Get-Item -LiteralPath 'dist\martini-release\Martini-0.4.1-Alpha-Windows-x64.zip'
+          if ($env:MARTINI_VERSION -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Missing or invalid Martini version.' }
+          $relativeZip = "dist/martini-release/Martini-$env:MARTINI_VERSION-Alpha-Windows-x64.zip"
+          $zip = Get-Item -LiteralPath $relativeZip
           $sum = @(Get-Content -LiteralPath 'dist\martini-release\SHA256SUMS.txt')
           $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sum.Count -ne 1 -or $sum[0] -cne "$actual  $($zip.Name)") { throw 'Final Martini checksum mismatch.' }
@@ -115,16 +122,19 @@ jobs:
           New-Item -Path (Join-Path $stage 'vodka-portable.txt') -ItemType File -Force | Out-Null
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-portable.ps1 -Root $stage -ExpectedCommit $env:GITHUB_SHA -RequireMartiniNames
           if ($LASTEXITCODE -ne 0) { throw 'Final Martini executable identity check failed.' }
+          "archive=$relativeZip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Record development build identity
+        env:
+          MARTINI_VERSION: ${{ steps.release_version.outputs.version }}
         run: |
-          $manifest = [ordered]@{ version = '0.4.1'; sourceCommit = $env:GITHUB_SHA; workflowRun = $env:GITHUB_RUN_ID; kind = 'development-candidate'; hardwarePerformanceVerified = $false; fullAuditComplete = $false }
+          $manifest = [ordered]@{ version = $env:MARTINI_VERSION; sourceCommit = $env:GITHUB_SHA; workflowRun = $env:GITHUB_RUN_ID; kind = 'development-candidate'; hardwarePerformanceVerified = $false; fullAuditComplete = $false }
           $manifest | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath 'dist\martini-release\BUILD-MANIFEST.json'
       - uses: actions/upload-artifact@v4
         if: success() && github.event_name != 'pull_request'
         with:
           name: Martini-NATIVE-DEV-${{ github.sha }}-Windows-x64
           path: |
-            dist/martini-release/Martini-0.4.1-Alpha-Windows-x64.zip
+            ${{ steps.export.outputs.archive }}
             dist/martini-release/SHA256SUMS.txt
             dist/martini-release/BUILD-MANIFEST.json
           if-no-files-found: error
