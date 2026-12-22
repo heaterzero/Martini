@@ -1,0 +1,34 @@
+name: Martini DirectStorage staging budget review
+on:
+  push:
+    branches: [martini-dstorage-staging-budget-review]
+    paths:
+      - 'crates/larp-hle/src/modules/dstorage.rs'
+      - '.github/workflows/martini-dstorage-staging-budget-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: martini-dstorage-staging-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    if: github.repository == 'heaterzero/Martini' && github.ref == 'refs/heads/martini-dstorage-staging-budget-review'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stock shader replacements
+        shell: powershell
+        run: .\scripts\verify-stock-shaders.ps1
+      - name: Test actual DirectStorage scheduler module
+        shell: powershell
+        run: |
+          cargo test --locked -p larp-hle --lib modules::dstorage::queue_tests
+          if ($LASTEXITCODE -ne 0) { throw 'DirectStorage queue tests failed.' }
+      - name: Full HLE library regression tests
+        shell: powershell
+        run: |
+          cargo test --locked -p larp-hle --lib
+          if ($LASTEXITCODE -ne 0) { throw 'HLE library tests failed.' }
