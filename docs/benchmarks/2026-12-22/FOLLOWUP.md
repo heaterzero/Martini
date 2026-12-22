@@ -97,3 +97,51 @@ No production change, default flag change, cache registration, executable public
 - [AMD GPUOpen GPU upload heaps](https://gpuopen.com/learn/using-d3d12-heap-type-gpu-upload/)
 
 These documents support API requirements and measurement methodology, not the numerical experiment results. No private paths, raw cache databases, executable payloads, title assets, third-party source, or device identifiers are included.
+
+
+## 6. Final repository review and graphics PSDB replication
+
+Additional results from the same retained private source 95ee8d8a1ed6671c556e1d66a95bb98bad454649. The public default remains 10058174. No new production candidate was accepted and none of these findings changes the shipped private executable or existing defaults.
+
+### Repository-wide automated acceptance and root signature creation
+
+The separate final source review recorded an inventory of 586 source/configuration paths. Inventory is not the same as a line-by-line manual audit: individual workstreams inspected differing subsets and exercised different automated coverage. The reported aggregate is:
+
+| Automated category | Passed |
+|---|---:|
+| GPU library | 1,187 |
+| Other Rust libraries | 1,004 |
+| CLI | 72 |
+| Tauri | 309 |
+| Frontend | 194 |
+| ZIP/package validation | 3 |
+| **Total** | **2,769** |
+
+Zero reported failures. This is the sum of the reported suite counts, not a new measurement of 2,769 distinct runtime behaviors, nor evidence that every inventoried file has been manually reviewed. No full-title rendering or gameplay validation is implied.
+
+Root signature duplicate-creation work was investigated with exact keys available after shader translation. An isolated correctness proof reduced six duplicate creations to one. In actual optimized opt2 timing, the proposed path reduced creation attempts 946→240, but performance still regressed:
+
+| Metric | Existing | Proposed |
+|---|---:|---:|
+| p50 |14.2µs|30.75µs|
+| p95 |33.7µs|53µs|
+| p99 |89µs|64.5µs|
+
+Worst latency worsened and CPU cycles increased. A favorable p99 and fewer creation attempts do not justify the slower median, p95 and worst. **Rejected; no merge.** Exact root-signature identity and shader-translation ordering remain mandatory; no premature deduplication or speculative keying.
+
+### Replicated actual graphics PSDB pilot
+
+Three independent cold sets of twelve unique synthetic **graphics** PSOs, with actual observed legacy misses and explicit PSDB hit/miss counters. Equivalent rendered output verified: 216 draws and 55,296 UINT pixels matched exactly. This normal hardware fixture did not run the D3D12 debug layer. No title pipeline, game draw, or compatibility-layer integration was executed.
+
+| Cold metric (ms) | Legacy p50 / p95 / max | Explicit PSDB p50 / p95 / max |
+|---|---|---|
+| PSO creation |5.46915 /14.1589 /14.3701|.3476 /.5777 /.6139|
+| First use |6.48485 /16.8496 /17.53|1.01605 /2.7902 /3.5541|
+
+Warm creation medians .4082→.35545ms; first-use medians 1.092→1.0257ms. Only 2/6 warm full-process comparisons favored PSDB. Offline preparation approximately390–402ms, PSDB 106,496 bytes versus 27,800–27,816 bytes for legacy cached blobs. The cold graphics result supports the previously observed compute mechanism, but warm benefit is small and the preparation/storage trade-off is real. Preserve existing legacy and retained-object paths. Before an actual opt-in implementation, require title-safe exact keys, bounded reusable cache, driver/ABI invalidation, verification of graphics and RT state coverage, and amortized end-to-end startup and critical-path evidence. **No integration or default change.**
+
+### GPU_UPLOAD resource creation legality — separate from transfer tests
+
+The follow-up exact GPU_UPLOAD heap/placed resource creation probe returned S_OK and zero D3D12 debug errors for the tested creation cases. **No GPU commands were performed in this creation-only probe.** Successful heap/resource creation does not establish safe CPU-write ordering, resource state transitions, fences, queue use, lifetime or subsequent GPU access. This is distinct from the earlier timed physical transfer/compute fixture above, and from the ten production direct-path guard tests. Keep the existing guarded opt-in path off by default until actual integrated workload and dependency correctness are verified.
+
+Additional primary documentation: [Microsoft root signatures](https://learn.microsoft.com/windows/win32/direct3d12/root-signatures), [Microsoft creating a root signature](https://learn.microsoft.com/windows/win32/direct3d12/creating-a-root-signature), [Microsoft D3D12 placed resources](https://learn.microsoft.com/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource), [Explicit PSDB specification](https://microsoft.github.io/DirectX-Specs/d3d/ExplicitPSDBs.html). These references explain the APIs, not the measurements. No game assets, private caches, raw logs, executable payloads, or local system identifiers are published.
