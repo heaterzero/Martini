@@ -7,7 +7,8 @@
 //! Submitted requests of every queue run on one pool of workers, as the
 //! console's hardware runs them: in parallel, started in queue order,
 //! queues served by weighted round robin over their priorities (about 10x
-//! per level, counted in bytes). File sources share a staging budget.
+//! per level, counted in bytes). File sources and large two-stage decode
+//! intermediates share a staging budget.
 //! One oversized read can run alone. Each request reads its source (a file or
 //! memory), inflates zlib data and/or unpacks BCPack data, and writes the
 //! destination, an address (a request whose destination is physical pages
@@ -944,16 +945,28 @@ impl Lane {
     }
 }
 
-/// Staging bytes a request holds while it runs: what it buffers between
-/// the file and the destination. Plain file reads also use a bounce
-/// buffer to avoid kernel writes into guarded pages (larpcity/larp #339).
-/// Memory sources borrow their bytes directly.
+/// Staging bytes charged while a request runs. Plain file reads use a
+/// bounce buffer to avoid kernel writes into guarded pages (larpcity/larp
+/// #339); memory sources borrow their source bytes. A two-stage decode also
+/// holds an inflate intermediate alongside the source. Charge the full
+/// intermediate when it exceeds the per-worker scratch retention allowance,
+/// even for a borrowed source. Smaller intermediates keep the existing
+/// worker-pool policy; this is a staging admission budget, not total RAM use.
 fn staging_bytes(request: &Request) -> u64 {
-    if request.options & MEMORY_SOURCE == 0 {
+    let source = if request.options & MEMORY_SOURCE == 0 {
         u64::from(request.source_size)
     } else {
         0
-    }
+    };
+    let two_stage = request.options & !(ZLIB | BCPACK | MEMORY_SOURCE) == 0
+        && request.options & ZLIB != 0
+        && request.options & BCPACK != 0;
+    let intermediate = if two_stage && u64::from(request.intermediate_size) > scratch::RETAIN_CAP as u64 {
+        u64::from(request.intermediate_size)
+    } else {
+        0
+    };
+    source + intermediate
 }
 
 /// Notifies `larp_gpu::mips` that an unrun read's transient mip buffer failed
@@ -1040,7 +1053,7 @@ struct Request {
     source: *const c_void,
     offset: u64,
     source_size: u32,
-    /// Compressed size between two decompression stages; unused here.
+    /// Compressed size between the zlib and BCPack stages.
     intermediate_size: u32,
     /// Matched by cancellation; the title leaves it 0.
     tag: u64,
@@ -2061,6 +2074,113 @@ mod queue_tests {
         assert_eq!(lanes.staged, 0);
         assert_eq!(staging_bytes(&test_req(6 << 20, MEMORY_SOURCE)), 0);
         assert_eq!(staging_bytes(&test_req(6 << 20, MEMORY_SOURCE | ZLIB)), 0);
+    }
+
+    #[test]
+    fn staging_charges_large_intermediates_only_for_two_stage_decodes() {
+        const MIB: u32 = 1 << 20;
+        // Test the actual option bits: one nonzero BCPack decoder field.
+        let bc = 1 << 1;
+        let threshold = scratch::RETAIN_CAP as u32;
+        for (options, intermediate_size, expected) in [
+            (ZLIB | bc, threshold, 2 * u64::from(MIB)),
+            (ZLIB | bc, threshold + 1, 2 * u64::from(MIB) + u64::from(threshold) + 1),
+            (MEMORY_SOURCE | ZLIB | bc, threshold, 0),
+            (MEMORY_SOURCE | ZLIB | bc, threshold + 1, u64::from(threshold) + 1),
+            (ZLIB, 64 * MIB, 2 * u64::from(MIB)),
+            (bc, 64 * MIB, 2 * u64::from(MIB)),
+            (MEMORY_SOURCE | ZLIB, 64 * MIB, 0),
+            (MEMORY_SOURCE | bc, 64 * MIB, 0),
+            (PAGE_DESTINATION | ZLIB | bc, 64 * MIB, 2 * u64::from(MIB)),
+        ] {
+            let request = Request { intermediate_size, ..test_req(2 * MIB, options) };
+            assert_eq!(staging_bytes(&request), expected, "options={options:#x}, intermediate={intermediate_size}");
+        }
+        let largest = Request {
+            intermediate_size: u32::MAX,
+            ..test_req(u32::MAX, ZLIB | bc)
+        };
+        assert_eq!(staging_bytes(&largest), 2 * u64::from(u32::MAX));
+    }
+
+    #[test]
+    fn large_two_stage_requests_share_staging_and_release_exactly_once() {
+        const MIB: u32 = 1 << 20;
+        let mut lanes = test_lanes(32 * u64::from(MIB));
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        // The first request holds 4+24 MiB, the second borrows its input
+        // but would still allocate a 24 MiB intermediate, and the third
+        // requires a 40 MiB intermediate (the oversized-alone exception).
+        let lane = lanes.lanes.get_mut(&1).unwrap();
+        for (options, intermediate_size) in [
+            (ZLIB | (1 << 1), 24 * MIB),
+            (MEMORY_SOURCE | ZLIB | (1 << 1), 24 * MIB),
+            (MEMORY_SOURCE | ZLIB | (1 << 1), 40 * MIB),
+        ] {
+            let request = Request { intermediate_size, ..test_req(4 * MIB, options) };
+            lane.unsubmitted.push(Command::Read(QueuedRequest::new(request), None));
+        }
+        lanes.submit(1);
+
+        let first = lanes.start().expect("first request fits");
+        assert_eq!(first.staging, 28 * u64::from(MIB));
+        assert_eq!(lanes.staged, first.staging);
+        assert!(lanes.start().is_none(), "borrowed source still needs an intermediate");
+        lanes.finish(&first, Err(END_OF_FILE));
+        assert_eq!(lanes.staged, 0);
+
+        let mut second = lanes.start().expect("room released on failure");
+        assert_eq!(second.staging, 24 * u64::from(MIB));
+        assert!(lanes.start().is_none(), "oversized request must wait");
+        // Model the early staging release after execution and before mip landing.
+        lanes.release_staging(&mut second);
+        assert_eq!(second.staging, 0);
+        let large = lanes.start().expect("oversized request can run when staging is empty");
+        assert_eq!(large.staging, 40 * u64::from(MIB));
+        lanes.finish(&second, Ok(()));
+        assert_eq!(lanes.staged, large.staging, "completion must not refund an early release twice");
+        lanes.finish(&large, Ok(()));
+        assert_eq!(lanes.staged, 0);
+        assert_eq!(lanes.busy_primaries, 0);
+        assert!(lanes.start().is_none());
+    }
+
+    #[test]
+    fn large_intermediate_keeps_existing_bounded_cross_lane_bypass() {
+        const MIB: u32 = 1 << 20;
+        let mut lanes = test_lanes(32 * u64::from(MIB));
+        lanes.lanes.insert(1, Lane::new(1, 8));
+        lanes.lanes.insert(2, Lane::new(0, 32));
+
+        // Hold 12 MiB, then queue a high-priority borrowed read whose
+        // intermediate needs 24 MiB. The 2 MiB ordinary reads can bypass
+        // it only up to the existing fairness cap.
+        push_read(&mut lanes, 2, 12 * MIB);
+        let hold = lanes.start().expect("ordinary staging holder");
+        let request = Request {
+            intermediate_size: 24 * MIB,
+            ..test_req(1 * MIB, MEMORY_SOURCE | ZLIB | (1 << 1))
+        };
+        lanes.lanes.get_mut(&1).unwrap().unsubmitted.push(Command::Read(QueuedRequest::new(request), None));
+        lanes.submit(1);
+        for _ in 0..MAX_HOL_BYPASS + 1 {
+            push_read(&mut lanes, 2, 2 * MIB);
+        }
+        for _ in 0..MAX_HOL_BYPASS {
+            let bypass = lanes.start().expect("small read fits");
+            assert_eq!(bypass.lane, 2);
+            lanes.finish(&bypass, Ok(()));
+        }
+        assert!(lanes.start().is_none(), "do not starve the large intermediate");
+        lanes.finish(&hold, Ok(()));
+        let winner = lanes.start().expect("blocked high-priority lane gets the next turn");
+        assert_eq!(winner.lane, 1);
+        assert_eq!(winner.staging, 24 * u64::from(MIB));
+        lanes.finish(&winner, Ok(()));
+        let last = lanes.start().expect("small lane resumes");
+        assert_eq!(last.lane, 2);
+        lanes.finish(&last, Ok(()));
+        assert_eq!(lanes.staged, 0);
     }
 
     #[test]
